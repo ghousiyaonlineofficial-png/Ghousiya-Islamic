@@ -127,7 +127,8 @@ export default function App() {
       setAuthReady(true);
       return;
     }
-    return onAuthStateChanged(auth, async (current) => {
+    const currentAuth = auth;
+    return onAuthStateChanged(currentAuth, async (current) => {
       if (current) {
         const idToken = await current.getIdTokenResult();
         const hasClaim = idToken.claims.role === "super_admin";
@@ -145,7 +146,7 @@ export default function App() {
           }
           if (!backendVerified) {
             setAuthError(`Access denied. Server-verified Super Admin role required (${SUPER_ADMIN_EMAIL}).`);
-            await signOut(auth);
+            await signOut(currentAuth);
             setUser(null);
             setAuthReady(true);
             return;
@@ -168,6 +169,7 @@ export default function App() {
   // Enforce idle & absolute session expiration
   useEffect(() => {
     if (!user || !auth) return;
+    const currentAuth = auth;
     const markActive = () => { lastActivityRef.current = Date.now(); };
     window.addEventListener("pointerdown", markActive);
     window.addEventListener("keydown", markActive);
@@ -176,7 +178,7 @@ export default function App() {
       if (Date.now() - lastActivityRef.current > IDLE_TIMEOUT_MS || Date.now() - start > MAX_SESSION_MS) {
         sessionStorage.removeItem(SESSION_KEY);
         setAuthError("Your session expired for security. Please sign in again.");
-        await signOut(auth);
+        await signOut(currentAuth);
       }
     }, 30_000);
     return () => {

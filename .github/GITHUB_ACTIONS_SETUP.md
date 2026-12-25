@@ -17,7 +17,7 @@ Is repo mein **4 alag GitHub Actions workflows** add kiye gaye hain:
 
 | Secret Name | Value |
 |---|---|
-| `FIREBASE_SERVICE_ACCOUNT` | Firebase Console → Project Settings → Service accounts → **Generate new private key** (poori JSON file ka content) |
+| `FIREBASE_SERVICE_ACCOUNT` | Firebase Console → Project Settings → Service accounts → **Generate new private key** (poori JSON file ka content). **Zaroori:** Google Cloud Console → **IAM & Admin → IAM** mein is service account email ko **Firebase Admin** (`Firebase Admin`) aur **Service Account User** (`Service Account User`) roles dein taaki `403 permission` error na aaye. |
 | `VITE_FIREBASE_API_KEY` | Firebase Console → Project Settings → General → Web App config → `apiKey` |
 | `VITE_FIREBASE_APP_ID` | Firebase Console → Project Settings → General → Web App config → `appId` |
 | `SUPER_ADMIN_HOSTING_SITE` | Super Admin wali Hosting Site ka exact ID |

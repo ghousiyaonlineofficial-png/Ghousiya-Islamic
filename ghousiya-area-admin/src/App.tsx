@@ -128,6 +128,7 @@ export default function App() {
   // Enforce idle (30 min) and absolute (8 hr) session expiration
   useEffect(() => {
     if (!user || !auth) return;
+    const currentAuth = auth;
     const markActive = () => {
       lastActivityRef.current = Date.now();
     };
@@ -138,7 +139,7 @@ export default function App() {
       if (Date.now() - lastActivityRef.current > IDLE_TIMEOUT_MS || Date.now() - start > MAX_SESSION_MS) {
         sessionStorage.removeItem(AA_SESSION_KEY);
         setAuthError("Your session expired for security. Please sign in again.");
-        await signOut(auth);
+        await signOut(currentAuth);
       }
     }, 30_000);
     return () => {
