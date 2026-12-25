@@ -9,6 +9,12 @@ on:
       - "firestore.rules"
       - ".github/workflows/deploy-backend.yml"
   workflow_dispatch:
+    inputs:
+      deploy_functions:
+        description: "Deploy Cloud Functions too (requires Firebase Blaze plan)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -55,7 +61,7 @@ jobs:
       - name: Sync root Firestore rules into backend directory
         run: cp firestore.rules ghousiya-islamic-backend/firestore.rules
 
-      - name: Deploy Functions, Firestore rules & indexes
+      - name: Deploy Firestore rules & indexes (Spark plan compatible)
         working-directory: ghousiya-islamic-backend
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
@@ -64,7 +70,19 @@ jobs:
           CRED_FILE="$RUNNER_TEMP/firebase-sa.json"
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CRED_FILE"
           export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
-          npx --yes firebase-tools@13 deploy --only functions,firestore --project "$FIREBASE_PROJECT_ID" --non-interactive
+          npx --yes firebase-tools@13 deploy --only firestore --project "$FIREBASE_PROJECT_ID" --non-interactive
+
+      - name: Deploy Cloud Functions (optional, requires Blaze plan)
+        if: ${{ inputs.deploy_functions == true }}
+        working-directory: ghousiya-islamic-backend
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0636850362' }}
+        run: |
+          CRED_FILE="$RUNNER_TEMP/firebase-sa.json"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CRED_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
+          npx --yes firebase-tools@13 deploy --only functions --project "$FIREBASE_PROJECT_ID" --non-interactive
 
       - name: Remove temporary files
         if: always()

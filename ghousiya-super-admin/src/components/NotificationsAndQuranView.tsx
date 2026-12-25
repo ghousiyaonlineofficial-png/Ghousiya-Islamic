@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { addDoc, collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { Bell, BookOpenCheck, CalendarDays, Save, Send, ShieldCheck } from "lucide-react";
-import { db, functions } from "../firebase";
+import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { SuperStrings } from "../i18n";
 import type {
   AreaItem,
@@ -257,19 +257,51 @@ export function NotificationsView({
 
   const publishNotice = async (e: FormEvent) => {
     e.preventDefault();
-    if (!functions) return;
     const foundArea = areas.find((a) => a.id === areaId);
     setBusy(true);
     try {
-      const fn = httpsCallable(functions, "publishSystemNotification");
-      await fn({
-        title: title.trim(),
-        body: body.trim(),
-        category,
-        audience,
-        areaId: audience === "area" ? areaId : null,
-        areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
-      });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "publishSystemNotification");
+          await fn({
+            title: title.trim(),
+            body: body.trim(),
+            category,
+            audience,
+            areaId: audience === "area" ? areaId : null,
+            areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
+          });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled && db) {
+        const ref = await addDoc(collection(db, "system_notifications"), {
+          title: title.trim().slice(0, 120),
+          body: body.trim().slice(0, 600),
+          audience,
+          category,
+          areaId: audience === "area" ? areaId : null,
+          areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
+          deliveryStatus: "published",
+          sentBy: actorUid,
+          createdAt: serverTimestamp(),
+        });
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: "PUBLISH_NOTIFICATION",
+          targetCollection: "system_notifications",
+          targetId: ref.id,
+          areaId: audience === "area" ? areaId : null,
+          summary: `Published ${category} notification (${audience}): ${title.trim()}`,
+          newValues: { title: title.trim(), audience, category },
+          createdAt: serverTimestamp(),
+        });
+      }
       setTitle("");
       setBody("");
       onNotify("Notification published.");

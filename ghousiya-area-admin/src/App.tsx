@@ -6,7 +6,7 @@ import {
   signOut,
   User,
 } from "firebase/auth";
-import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
+import { addDoc, collection, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, where, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
   BarChart3,
@@ -29,7 +29,7 @@ import { ActivationScreen } from "./ActivationScreen";
 import { ActivityHistoryModule, AreaInfoModule, MasjidDetailsModule, ReportsModule } from "./AreaModules";
 import { DashboardOverview, NewMasjidsModule, TimingApprovalsModule } from "./components/ApprovalsModules";
 import { RamadanModule } from "./components/RamadanModule";
-import { auth, db, functions, isFirebaseConfigured } from "./firebase";
+import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError } from "./firebase";
 import { STRINGS } from "./i18n";
 import type {
   AreaActivityLog,
@@ -48,6 +48,17 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
 const AA_SESSION_KEY = "ghousiya_aa_session_start";
 const LANG_KEY = "ghousiya_aa_lang";
+const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+const cleanTime = (val: string | null | undefined, fallback: string) =>
+  val && TIME_REGEX.test(val.trim()) ? val.trim() : fallback;
+
+function tsToIso(val: unknown): string | null {
+  if (val && typeof val === "object" && "toDate" in val && typeof (val as { toDate: () => Date }).toDate === "function") {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return typeof val === "string" ? val : null;
+}
 
 export default function App() {
   const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -288,35 +299,81 @@ export default function App() {
       setAssignedArea(null);
     }
 
-    if (profile.canViewActivityHistory && functions) {
-      const fn = httpsCallable<{ areaId: string }, { logs: AreaActivityLog[] }>(functions, "getAreaActivityHistory");
-      fn({ areaId: profile.areaId })
-        .then((res) => setRecentLogs(res.data.logs))
-        .catch(() => setRecentLogs([]));
+    let cancelled = false;
+    if (profile.canViewActivityHistory) {
+      const currentDb = db;
+      const areaIdVal = profile.areaId;
+      const loadLogs = async () => {
+        if (functions) {
+          try {
+            const fn = httpsCallable<{ areaId: string }, { logs: AreaActivityLog[] }>(functions, "getAreaActivityHistory");
+            const res = await fn({ areaId: areaIdVal });
+            if (!cancelled) setRecentLogs(res.data.logs);
+            return;
+          } catch (err) {
+            if (!isFunctionUnavailableError(err)) {
+              if (!cancelled) setRecentLogs([]);
+              return;
+            }
+          }
+        }
+        try {
+          const snap = await getDocs(
+            query(collection(currentDb, "audit_logs"), where("areaId", "==", areaIdVal), orderBy("createdAt", "desc"), limit(50))
+          );
+          if (!cancelled) {
+            setRecentLogs(
+              snap.docs.map((d) => {
+                const data = d.data();
+                return {
+                  id: d.id,
+                  action: String(data.action || ""),
+                  actorRole: String(data.actorRole || ""),
+                  targetCollection: String(data.targetCollection || ""),
+                  targetId: String(data.targetId || ""),
+                  summary: String(data.summary || ""),
+                  previousValues: (data.previousValues as Record<string, unknown> | null) ?? null,
+                  newValues: (data.newValues as Record<string, unknown> | null) ?? null,
+                  createdAt: tsToIso(data.createdAt),
+                };
+              })
+            );
+          }
+        } catch {
+          if (!cancelled) setRecentLogs([]);
+        }
+      };
+      void loadLogs();
     } else {
       setRecentLogs([]);
     }
 
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      cancelled = true;
+      unsubs.forEach((u) => u());
+    };
   }, [isAuthorizedAdmin, profile]);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     if (!auth) return;
+    const currentAuth = auth;
     setAuthError(null);
     setAuthMessage(null);
     setSigningIn(true);
     const normalized = email.trim().toLowerCase();
     try {
-      await signInWithEmailAndPassword(auth, normalized, password);
+      await signInWithEmailAndPassword(currentAuth, normalized, password);
       setPassword("");
       if (functions) {
         try {
           const fn = httpsCallable(functions, "recordAreaAdminLogin");
           await fn({});
         } catch (err: unknown) {
-          setAuthError(err instanceof Error ? err.message : t.loginError);
-          await signOut(auth);
+          if (!isFunctionUnavailableError(err)) {
+            setAuthError(err instanceof Error ? err.message : t.loginError);
+            await signOut(currentAuth);
+          }
         }
       }
     } catch {
@@ -333,22 +390,29 @@ export default function App() {
   const handleForgotPassword = async (e: FormEvent) => {
     e.preventDefault();
     if (!auth) return;
+    const currentAuth = auth;
     setAuthError(null);
     setAuthMessage(null);
     setSigningIn(true);
     const normalized = email.trim().toLowerCase();
     try {
       if (functions) {
-        const fn = httpsCallable<{ email: string; panel: string }, { ok: boolean; useClientReset?: boolean }>(
-          functions,
-          "requestSecurePasswordReset"
-        );
-        const res = await fn({ email: normalized, panel: "area_admin" });
-        if (res.data.useClientReset) {
-          await sendPasswordResetEmail(auth, normalized).catch(() => {});
+        try {
+          const fn = httpsCallable<{ email: string; panel: string }, { ok: boolean; useClientReset?: boolean }>(
+            functions,
+            "requestSecurePasswordReset"
+          );
+          const res = await fn({ email: normalized, panel: "area_admin" });
+          if (res.data.useClientReset) {
+            await sendPasswordResetEmail(currentAuth, normalized).catch(() => {});
+          }
+        } catch (err) {
+          if (isFunctionUnavailableError(err)) {
+            await sendPasswordResetEmail(currentAuth, normalized).catch(() => {});
+          }
         }
       } else {
-        await sendPasswordResetEmail(auth, normalized).catch(() => {});
+        await sendPasswordResetEmail(currentAuth, normalized).catch(() => {});
       }
       setAuthMessage(t.resetSuccess);
     } finally {
@@ -357,16 +421,76 @@ export default function App() {
   };
 
   const reviewMasjid = async (submissionId: string, decision: "approved" | "rejected") => {
-    if (!functions) return;
     const note = (noteById[submissionId] || "").trim();
     if (decision === "rejected" && !note) {
       notify(t.rejectionReasonRequired, true);
       return;
     }
+    const sub = submissions.find((s) => s.id === submissionId);
+    const currentUser = user;
+    const currentProfile = profile;
     setBusyId(submissionId);
     try {
-      const fn = httpsCallable(functions, "reviewMasjidSubmission");
-      await fn({ submissionId, decision, reviewNote: note });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "reviewMasjidSubmission");
+          await fn({ submissionId, decision, reviewNote: note });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (!db || !sub || !currentUser || !currentProfile) {
+          throw new Error("Firestore client unavailable or submission missing.");
+        }
+        const batch = writeBatch(db);
+        batch.update(doc(db, "masjid_submissions", submissionId), {
+          status: decision,
+          reviewNote: note || null,
+          reviewedBy: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+        if (decision === "approved") {
+          const newMasjid: Record<string, unknown> = {
+            name: sub.name,
+            areaId: sub.areaId,
+            areaName: sub.areaName,
+            address: sub.address,
+            latitude: sub.latitude,
+            longitude: sub.longitude,
+            fajr: cleanTime(sub.fajr, "05:30"),
+            zuhr: cleanTime(sub.zuhr, "13:15"),
+            asr: cleanTime(sub.asr, "16:45"),
+            maghrib: cleanTime(sub.maghrib, "18:05"),
+            isha: cleanTime(sub.isha, "19:45"),
+            status: "approved",
+            submittedBy: sub.userId || currentUser.uid,
+            approvedBy: currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (sub.jummah && TIME_REGEX.test(sub.jummah.trim())) {
+            newMasjid.jummah = sub.jummah.trim();
+          }
+          batch.set(doc(collection(db, "masjids")), newMasjid);
+        }
+        await batch.commit();
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid: currentUser.uid,
+          actorRole: "area_admin",
+          actorEmail: currentUser.email || currentProfile.email,
+          action: decision === "approved" ? "AREA_APPROVE_MASJID" : "AREA_REJECT_MASJID",
+          targetCollection: "masjid_submissions",
+          targetId: submissionId,
+          areaId: currentProfile.areaId,
+          summary: `${decision === "approved" ? "Approved" : "Rejected"} masjid submission: ${sub.name}`,
+          previousValues: { status: sub.status },
+          newValues: { status: decision, reviewNote: note || null },
+          createdAt: serverTimestamp(),
+        });
+      }
       notify(`Masjid submission ${decision}.`);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : "Action denied.", true);
@@ -376,16 +500,67 @@ export default function App() {
   };
 
   const reviewTiming = async (requestId: string, decision: "approved" | "rejected") => {
-    if (!functions) return;
     const note = (noteById[requestId] || "").trim();
     if (decision === "rejected" && !note) {
       notify(t.rejectionReasonRequired, true);
       return;
     }
+    const req = timingRequests.find((r) => r.id === requestId);
+    const currentUser = user;
+    const currentProfile = profile;
     setBusyId(requestId);
     try {
-      const fn = httpsCallable(functions, "reviewTimingRequest");
-      await fn({ requestId, decision, reviewNote: note });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "reviewTimingRequest");
+          await fn({ requestId, decision, reviewNote: note });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (!db || !req || !currentUser || !currentProfile) {
+          throw new Error("Firestore client unavailable or timing request missing.");
+        }
+        const batch = writeBatch(db);
+        batch.update(doc(db, "timing_requests", requestId), {
+          status: decision,
+          reviewNote: note || null,
+          reviewedBy: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+        if (decision === "approved") {
+          const updateMasjid: Record<string, unknown> = {
+            fajr: req.fajr,
+            zuhr: req.zuhr,
+            asr: req.asr,
+            maghrib: req.maghrib,
+            isha: req.isha,
+            approvedBy: currentUser.uid,
+            updatedAt: serverTimestamp(),
+          };
+          if (req.jummah && TIME_REGEX.test(req.jummah.trim())) {
+            updateMasjid.jummah = req.jummah.trim();
+          }
+          batch.update(doc(db, "masjids", req.masjidId), updateMasjid);
+        }
+        await batch.commit();
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid: currentUser.uid,
+          actorRole: "area_admin",
+          actorEmail: currentUser.email || currentProfile.email,
+          action: decision === "approved" ? "AREA_APPROVE_TIMINGS" : "AREA_REJECT_TIMINGS",
+          targetCollection: "timing_requests",
+          targetId: requestId,
+          areaId: currentProfile.areaId,
+          summary: `${decision === "approved" ? "Approved" : "Rejected"} prayer timings for ${req.masjidName}`,
+          previousValues: { status: req.status },
+          newValues: { status: decision, reviewNote: note || null },
+          createdAt: serverTimestamp(),
+        });
+      }
       notify(`Prayer timing request ${decision}.`);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : "Action denied.", true);

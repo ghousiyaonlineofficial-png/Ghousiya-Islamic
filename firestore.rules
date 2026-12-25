@@ -390,9 +390,9 @@ service cloud.firestore {
     // --- Pending/Rejected Masjid Submissions (Isolated from public masjids) ---
     match /masjid_submissions/{submissionId} {
       allow get: if isValidId(submissionId) && isSignedIn() &&
-        (existing().userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(existing().areaId, 'canApproveNewMasjids'));
+        (existing().userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(existing().areaId, 'canApproveNewMasjids') || hasAreaPermission(existing().areaId, 'canViewReports'));
       allow list: if isSignedIn() &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canApproveNewMasjids'));
+        (resource.data.userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canApproveNewMasjids') || hasAreaPermission(resource.data.areaId, 'canViewReports'));
 
       allow create: if isValidId(submissionId) &&
         isSignedIn() &&
@@ -425,9 +425,9 @@ service cloud.firestore {
     // --- Pending/Rejected Prayer Timing Requests (Isolated from public masjids) ---
     match /timing_requests/{requestId} {
       allow get: if isValidId(requestId) && isSignedIn() &&
-        (existing().userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(existing().areaId, 'canApprovePrayerTimings'));
+        (existing().userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(existing().areaId, 'canApprovePrayerTimings') || hasAreaPermission(existing().areaId, 'canViewReports'));
       allow list: if isSignedIn() &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canApprovePrayerTimings'));
+        (resource.data.userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canApprovePrayerTimings') || hasAreaPermission(resource.data.areaId, 'canViewReports'));
 
       allow create: if isValidId(requestId) &&
         isSignedIn() &&

@@ -1,12 +1,13 @@
 import { FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   User,
 } from "firebase/auth";
-import { collection, doc, limit, onSnapshot, orderBy, query } from "firebase/firestore";
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
   Bell,
@@ -28,7 +29,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { auth, db, functions, isFirebaseConfigured, SUPER_ADMIN_EMAIL } from "./firebase";
+import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError, SUPER_ADMIN_EMAIL } from "./firebase";
 import { SA_STRINGS } from "./i18n";
 import { AreaAdminsView } from "./components/AreaAdminsView";
 import { AreasView } from "./components/AreasView";
@@ -133,19 +134,40 @@ export default function App() {
         const idToken = await current.getIdTokenResult();
         const hasClaim = idToken.claims.role === "super_admin";
         if (!hasClaim || !current.emailVerified) {
-          // Verify with backend callable as secondary authority check before rejecting
-          let backendVerified = false;
+          let verified = false;
           if (functions) {
             try {
               const verifyFn = httpsCallable(functions, "verifySuperAdminSession");
               await verifyFn({});
-              backendVerified = true;
+              verified = true;
+            } catch (err) {
+              if (!isFunctionUnavailableError(err)) {
+                verified = false;
+              } else if (db && current.emailVerified) {
+                // Spark-plan fallback: verified server-side by Firestore Security Rules (isSuperAdmin())
+                try {
+                  await getDocs(query(collection(db, "area_admins"), limit(1)));
+                  verified = true;
+                } catch {
+                  verified = false;
+                }
+              }
+            }
+          } else if (db && current.emailVerified) {
+            try {
+              await getDocs(query(collection(db, "area_admins"), limit(1)));
+              verified = true;
             } catch {
-              backendVerified = false;
+              verified = false;
             }
           }
-          if (!backendVerified) {
-            setAuthError(`Access denied. Server-verified Super Admin role required (${SUPER_ADMIN_EMAIL}).`);
+          if (!verified) {
+            if (current.email?.toLowerCase() === SUPER_ADMIN_EMAIL && !current.emailVerified) {
+              await sendEmailVerification(current).catch(() => {});
+              setAuthMessage(`Email verification link sent to ${SUPER_ADMIN_EMAIL}. Verify your email first, then sign in again.`);
+            } else {
+              setAuthError(`Access denied. Server-verified Super Admin role required (${SUPER_ADMIN_EMAIL}).`);
+            }
             await signOut(currentAuth);
             setUser(null);
             setAuthReady(true);
@@ -256,8 +278,10 @@ export default function App() {
           const verifyFn = httpsCallable(functions, "verifySuperAdminSession");
           await verifyFn({});
         } catch (err: unknown) {
-          setAuthError(err instanceof Error ? err.message : "Super Admin verification failed.");
-          await signOut(auth);
+          if (!isFunctionUnavailableError(err)) {
+            setAuthError(err instanceof Error ? err.message : "Super Admin verification failed.");
+            await signOut(auth);
+          }
         }
       }
     } catch {
@@ -280,12 +304,18 @@ export default function App() {
     const normalized = email.trim().toLowerCase();
     try {
       if (functions) {
-        const fn = httpsCallable<{ email: string; panel: string }, { ok: boolean; useClientReset?: boolean }>(
-          functions,
-          "requestSecurePasswordReset"
-        );
-        const res = await fn({ email: normalized, panel: "super_admin" });
-        if (res.data.useClientReset) await sendPasswordResetEmail(auth, normalized).catch(() => {});
+        try {
+          const fn = httpsCallable<{ email: string; panel: string }, { ok: boolean; useClientReset?: boolean }>(
+            functions,
+            "requestSecurePasswordReset"
+          );
+          const res = await fn({ email: normalized, panel: "super_admin" });
+          if (res.data.useClientReset) await sendPasswordResetEmail(auth, normalized).catch(() => {});
+        } catch (err) {
+          if (isFunctionUnavailableError(err)) {
+            await sendPasswordResetEmail(auth, normalized).catch(() => {});
+          }
+        }
       } else {
         await sendPasswordResetEmail(auth, normalized).catch(() => {});
       }
@@ -487,11 +517,11 @@ export default function App() {
           )}
 
           {tab === "users" && (
-            <UsersView users={users} submissions={submissions} timingRequests={timingRequests} onNotify={notify} t={t} />
+            <UsersView users={users} submissions={submissions} timingRequests={timingRequests} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
           )}
 
           {tab === "area_admins" && (
-            <AreaAdminsView areaAdmins={areaAdmins} auditLogs={auditLogs} areas={areas} onNotify={notify} />
+            <AreaAdminsView areaAdmins={areaAdmins} auditLogs={auditLogs} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
           )}
 
           {tab === "areas" && (
@@ -503,7 +533,7 @@ export default function App() {
           )}
 
           {tab === "approvals" && (
-            <ApprovalsView submissions={submissions} timingRequests={timingRequests} masjids={masjids} onNotify={notify} />
+            <ApprovalsView submissions={submissions} timingRequests={timingRequests} masjids={masjids} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
           )}
 
           {tab === "ramadan" && (

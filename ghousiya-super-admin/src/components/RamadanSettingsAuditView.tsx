@@ -2,7 +2,7 @@ import { FormEvent, Fragment, useMemo, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { Calendar, Eye, History, Plus, Save, Send, Trash2, Upload } from "lucide-react";
-import { db, functions } from "../firebase";
+import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { AreaItem, AuditLogEntry, RamadanCalendar, RamadanCalendarVersion, RamadanDayEntry } from "../types";
 
 interface RamadanProps {
@@ -91,29 +91,63 @@ export function RamadanView({ calendars, versions, areas, actorUid, actorEmail, 
     }
     setBusy(true);
     try {
+      let handled = false;
       if (functions) {
-        const fn = httpsCallable(functions, "saveAreaRamadanCalendar");
-        await fn({
-          areaId: cleanAreaId,
-          areaName: areaName.trim(),
-          yearHijri: Number(yearHijri),
-          yearGregorian: Number(yearGregorian),
-          entries,
-          status,
-        });
-      } else if (db) {
+        try {
+          const fn = httpsCallable(functions, "saveAreaRamadanCalendar");
+          await fn({
+            areaId: cleanAreaId,
+            areaName: areaName.trim(),
+            yearHijri: Number(yearHijri),
+            yearGregorian: Number(yearGregorian),
+            entries,
+            status,
+          });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled && db) {
         const docId = `${cleanAreaId}_${Number(yearHijri)}`;
-        await setDoc(doc(db, "ramadan_calendars", docId), {
+        const existing = calendars.find((c) => c.id === docId);
+        const nextVer = existing ? (existing.version || 1) + 1 : 1;
+        if (existing) {
+          await updateDoc(doc(db, "ramadan_calendars", docId), {
+            areaName: areaName.trim(),
+            yearHijri: Number(yearHijri),
+            yearGregorian: Number(yearGregorian),
+            entries,
+            status,
+            version: nextVer,
+            updatedBy: actorUid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, "ramadan_calendars", docId), {
+            areaId: cleanAreaId,
+            areaName: areaName.trim(),
+            yearHijri: Number(yearHijri),
+            yearGregorian: Number(yearGregorian),
+            entries,
+            status,
+            version: nextVer,
+            updatedBy: actorUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: status === "approved" ? "AREA_PUBLISH_RAMADAN" : "AREA_SUBMIT_RAMADAN_DRAFT",
+          targetCollection: "ramadan_calendars",
+          targetId: docId,
           areaId: cleanAreaId,
-          areaName: areaName.trim(),
-          yearHijri: Number(yearHijri),
-          yearGregorian: Number(yearGregorian),
-          entries,
-          status,
-          version: 1,
-          updatedBy: actorUid,
+          summary: `${status === "approved" ? "Published" : "Saved draft"} Ramadan ${yearHijri} v${nextVer} for ${areaName.trim()}`,
+          newValues: { version: nextVer, status, days: entries.length },
           createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
       }
       onNotify(status === "approved" ? "Ramadan calendar published." : "Ramadan calendar saved as unpublished draft.");

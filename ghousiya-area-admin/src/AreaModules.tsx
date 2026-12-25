@@ -1,9 +1,17 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { addDoc, collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { BarChart3, Edit3, ExternalLink, History, Save } from "lucide-react";
-import { functions } from "./firebase";
+import { auth, db, functions, isFunctionUnavailableError } from "./firebase";
 import type { Strings } from "./i18n";
 import type { AreaActivityLog, AreaItem, AreaReportData, Masjid } from "./types";
+
+function tsToIso(val: unknown): string | null {
+  if (val && typeof val === "object" && "toDate" in val && typeof (val as { toDate: () => Date }).toDate === "function") {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return typeof val === "string" ? val : null;
+}
 
 export function MasjidDetailsModule({
   masjids,
@@ -39,17 +47,51 @@ export function MasjidDetailsModule({
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!functions || !editing) return;
+    if (!editing) return;
     setBusy(true);
     try {
-      const fn = httpsCallable(functions, "updateMasjidDetails");
-      await fn({
-        masjidId: editing.id,
-        name: name.trim(),
-        address: address.trim(),
-        latitude: Number(lat),
-        longitude: Number(lng),
-      });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "updateMasjidDetails");
+          await fn({
+            masjidId: editing.id,
+            name: name.trim(),
+            address: address.trim(),
+            latitude: Number(lat),
+            longitude: Number(lng),
+          });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        const currentDb = db;
+        if (!currentDb) throw new Error("Firestore client unavailable.");
+        const actorUid = auth?.currentUser?.uid || "area_admin";
+        await updateDoc(doc(currentDb, "masjids", editing.id), {
+          name: name.trim(),
+          address: address.trim(),
+          latitude: Number(lat),
+          longitude: Number(lng),
+          approvedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+        await addDoc(collection(currentDb, "audit_logs"), {
+          actorUid,
+          actorRole: "area_admin",
+          actorEmail: auth?.currentUser?.email || null,
+          action: "AREA_UPDATE_MASJID_DETAILS",
+          targetCollection: "masjids",
+          targetId: editing.id,
+          areaId: editing.areaId,
+          summary: `Updated details for ${name.trim()}`,
+          previousValues: { name: editing.name, address: editing.address },
+          newValues: { name: name.trim(), address: address.trim() },
+          createdAt: serverTimestamp(),
+        });
+      }
       onNotify(`Updated details for ${name.trim()}.`);
       setEditing(null);
     } catch (err: unknown) {
@@ -189,17 +231,49 @@ export function AreaInfoModule({
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!functions) return;
     setBusy(true);
     try {
-      const fn = httpsCallable(functions, "updateAssignedAreaInfo");
-      await fn({
-        areaId: area.id,
-        nameEn: nameEn.trim(),
-        nameUr: nameUr.trim(),
-        latitude: Number(lat),
-        longitude: Number(lng),
-      });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "updateAssignedAreaInfo");
+          await fn({
+            areaId: area.id,
+            nameEn: nameEn.trim(),
+            nameUr: nameUr.trim(),
+            latitude: Number(lat),
+            longitude: Number(lng),
+          });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        const currentDb = db;
+        if (!currentDb) throw new Error("Firestore client unavailable.");
+        const actorUid = auth?.currentUser?.uid || "area_admin";
+        await updateDoc(doc(currentDb, "areas", area.id), {
+          nameEn: nameEn.trim(),
+          nameUr: nameUr.trim(),
+          latitude: Number(lat),
+          longitude: Number(lng),
+          updatedAt: serverTimestamp(),
+        });
+        await addDoc(collection(currentDb, "audit_logs"), {
+          actorUid,
+          actorRole: "area_admin",
+          actorEmail: auth?.currentUser?.email || null,
+          action: "AREA_UPDATE_INFO",
+          targetCollection: "areas",
+          targetId: area.id,
+          areaId: area.id,
+          summary: `Updated area info for ${nameEn.trim()}`,
+          previousValues: { nameEn: area.nameEn, nameUr: area.nameUr },
+          newValues: { nameEn: nameEn.trim(), nameUr: nameUr.trim() },
+          createdAt: serverTimestamp(),
+        });
+      }
       onNotify("Assigned area metadata updated.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to update area.", true);
@@ -297,11 +371,138 @@ export function ReportsModule({
   const [subTab, setSubTab] = useState<ReportSubTab>("approved");
 
   useEffect(() => {
-    if (!functions) return;
-    const fn = httpsCallable<{ areaId: string }, AreaReportData>(functions, "getAreaReports");
-    fn({ areaId })
-      .then((res) => setReport(res.data))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Unable to load reports."));
+    let cancelled = false;
+    setError(null);
+    const load = async () => {
+      if (functions) {
+        try {
+          const fn = httpsCallable<{ areaId: string }, AreaReportData>(functions, "getAreaReports");
+          const res = await fn({ areaId });
+          if (!cancelled) setReport(res.data);
+          return;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) {
+            if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load reports.");
+            return;
+          }
+        }
+      }
+      const currentDb = db;
+      if (!currentDb) {
+        if (!cancelled) setError("Firestore client unavailable.");
+        return;
+      }
+      try {
+        const [masjidsSnap, subsSnap, timingsSnap, ramadanSnap, versionsSnap] = await Promise.all([
+          getDocs(query(collection(currentDb, "masjids"), where("areaId", "==", areaId), where("status", "==", "approved"))),
+          getDocs(query(collection(currentDb, "masjid_submissions"), where("areaId", "==", areaId))),
+          getDocs(query(collection(currentDb, "timing_requests"), where("areaId", "==", areaId))),
+          getDocs(query(collection(currentDb, "ramadan_calendars"), where("areaId", "==", areaId))),
+          getDocs(query(collection(currentDb, "ramadan_calendar_versions"), where("areaId", "==", areaId))),
+        ]);
+
+        const approvedMasjidsList = masjidsSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || ""),
+            address: String(data.address || ""),
+            fajr: String(data.fajr || ""),
+            zuhr: String(data.zuhr || ""),
+            asr: String(data.asr || ""),
+            maghrib: String(data.maghrib || ""),
+            isha: String(data.isha || ""),
+            jummah: (data.jummah as string | null) ?? null,
+            updatedAt: tsToIso(data.updatedAt),
+          };
+        });
+
+        const subsAll = subsSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || ""),
+            address: String(data.address || ""),
+            status: String(data.status || "pending"),
+            reviewNote: typeof data.reviewNote === "string" ? data.reviewNote : undefined,
+            createdAt: tsToIso(data.createdAt),
+            updatedAt: tsToIso(data.updatedAt),
+          };
+        });
+
+        const timingHistoryList = timingsSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            masjidName: String(data.masjidName || ""),
+            fajr: String(data.fajr || ""),
+            zuhr: String(data.zuhr || ""),
+            asr: String(data.asr || ""),
+            maghrib: String(data.maghrib || ""),
+            isha: String(data.isha || ""),
+            jummah: (data.jummah as string | null) ?? null,
+            status: String(data.status || "pending"),
+            reviewNote: typeof data.reviewNote === "string" ? data.reviewNote : undefined,
+            updatedAt: tsToIso(data.updatedAt),
+          };
+        });
+
+        const currentRamadan = ramadanSnap.docs.map((d) => {
+          const data = d.data();
+          const entries = Array.isArray(data.entries) ? data.entries : [];
+          return {
+            id: d.id,
+            yearHijri: Number(data.yearHijri || 0),
+            yearGregorian: Number(data.yearGregorian || 0),
+            version: Number(data.version || 1),
+            status: String(data.status || "pending"),
+            days: entries.length,
+            updatedAt: tsToIso(data.updatedAt),
+            isCurrent: true,
+          };
+        });
+
+        const versionRamadan = versionsSnap.docs.map((d) => {
+          const data = d.data();
+          const entries = Array.isArray(data.entries) ? data.entries : [];
+          return {
+            id: d.id,
+            yearHijri: Number(data.yearHijri || 0),
+            yearGregorian: Number(data.yearGregorian || 0),
+            version: Number(data.version || 1),
+            status: String(data.status || "pending"),
+            days: entries.length,
+            updatedAt: tsToIso(data.archivedAt),
+            isCurrent: false,
+          };
+        });
+
+        if (!cancelled) {
+          setReport({
+            areaId,
+            approvedMasjids: approvedMasjidsList.length,
+            pendingMasjidSubmissions: subsAll.filter((s) => s.status === "pending").length,
+            approvedMasjidSubmissions: subsAll.filter((s) => s.status === "approved").length,
+            rejectedMasjidSubmissions: subsAll.filter((s) => s.status === "rejected").length,
+            pendingTimingRequests: timingHistoryList.filter((r) => r.status === "pending").length,
+            approvedTimingRequests: timingHistoryList.filter((r) => r.status === "approved").length,
+            ramadanCalendars: currentRamadan.filter((c) => c.status === "approved").length,
+            pendingRamadanCalendars: currentRamadan.filter((c) => c.status === "pending").length,
+            approvedMasjidsList,
+            rejectedSubmissionsList: subsAll.filter((s) => s.status === "rejected"),
+            pendingSubmissionsList: subsAll.filter((s) => s.status === "pending"),
+            timingHistoryList,
+            ramadanHistoryList: [...currentRamadan, ...versionRamadan],
+          });
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load reports.");
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, [areaId]);
 
   if (error) return <div className="alert alert-error">{error}</div>;
@@ -460,12 +661,69 @@ export function ActivityHistoryModule({
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    if (!functions) return;
-    const fn = httpsCallable<{ areaId: string }, { logs: AreaActivityLog[] }>(functions, "getAreaActivityHistory");
-    fn({ areaId })
-      .then((res) => setLogs(res.data.logs))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Unable to load activity history."))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const load = async () => {
+      if (functions) {
+        try {
+          const fn = httpsCallable<{ areaId: string }, { logs: AreaActivityLog[] }>(functions, "getAreaActivityHistory");
+          const res = await fn({ areaId });
+          if (!cancelled) {
+            setLogs(res.data.logs);
+            setLoading(false);
+          }
+          return;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) {
+            if (!cancelled) {
+              setError(err instanceof Error ? err.message : "Unable to load activity history.");
+              setLoading(false);
+            }
+            return;
+          }
+        }
+      }
+      const currentDb = db;
+      if (!currentDb) {
+        if (!cancelled) {
+          setError("Firestore client unavailable.");
+          setLoading(false);
+        }
+        return;
+      }
+      try {
+        const snap = await getDocs(
+          query(collection(currentDb, "audit_logs"), where("areaId", "==", areaId), orderBy("createdAt", "desc"), limit(100))
+        );
+        if (!cancelled) {
+          setLogs(
+            snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                action: String(data.action || ""),
+                actorRole: String(data.actorRole || ""),
+                targetCollection: String(data.targetCollection || ""),
+                targetId: String(data.targetId || ""),
+                summary: String(data.summary || ""),
+                previousValues: (data.previousValues as Record<string, unknown> | null) ?? null,
+                newValues: (data.newValues as Record<string, unknown> | null) ?? null,
+                createdAt: tsToIso(data.createdAt),
+              };
+            })
+          );
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load activity history.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, [areaId]);
 
   const filtered = useMemo(() => {

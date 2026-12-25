@@ -1,7 +1,9 @@
 import { FormEvent, useState } from "react";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { Copy, Edit3, History, KeyRound, Mail, ShieldCheck, Trash2, UserCheck, UserPlus, UserX } from "lucide-react";
-import { functions } from "../firebase";
+import { auth, db, functions, isFunctionUnavailableError } from "../firebase";
 import {
   ADMIN_STATUS_LABELS,
   AdminStatus,
@@ -17,10 +19,12 @@ interface Props {
   areaAdmins: AreaAdminRecord[];
   auditLogs: AuditLogEntry[];
   areas: AreaItem[];
+  actorUid: string;
+  actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props) {
+export function AreaAdminsView({ areaAdmins, auditLogs, areas, actorUid, actorEmail, onNotify }: Props) {
   const [editing, setEditing] = useState<AreaAdminRecord | null>(null);
   const [historyAdmin, setHistoryAdmin] = useState<AreaAdminRecord | null>(null);
 
@@ -33,6 +37,8 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
   const [activationDate, setActivationDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [status, setStatus] = useState<AdminStatus>("invitation_pending");
   const [preApprove, setPreApprove] = useState(false);
+  const [manualUid, setManualUid] = useState("");
+  const [showSparkUidField, setShowSparkUidField] = useState(false);
   // Strictly default ALL 7 permissions to FALSE unless explicitly enabled by Super Admin
   const [perms, setPerms] = useState<AreaAdminPermissions>({ ...DEFAULT_PERMISSIONS });
 
@@ -54,6 +60,8 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
     setAreaName("");
     setActivationDate(new Date().toISOString().slice(0, 10));
     setStatus("invitation_pending");
+    setManualUid("");
+    setShowSparkUidField(false);
     setPerms({ ...DEFAULT_PERMISSIONS });
   };
 
@@ -91,10 +99,6 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!functions) {
-      onNotify("Firebase Functions client is not configured.", true);
-      return;
-    }
     const cleanAreaId = areaId.trim().replace(/[^a-zA-Z0-9_-]/g, "_");
     if (!displayName.trim() || !cleanAreaId || !areaName.trim() || !city.trim() || !country.trim()) {
       onNotify("Please complete all required fields.", true);
@@ -105,60 +109,156 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
     setInviteResult(null);
     try {
       if (editing) {
-        const updateFn = httpsCallable(functions, "updateAreaAdminAccess");
-        await updateFn({
-          uid: editing.userId,
-          displayName: displayName.trim(),
-          country: country.trim(),
-          city: city.trim(),
-          areaId: cleanAreaId,
-          areaName: areaName.trim(),
-          activationDate: activationDate || null,
-          status,
-          ...perms,
-        });
+        let handled = false;
+        if (functions) {
+          try {
+            const updateFn = httpsCallable(functions, "updateAreaAdminAccess");
+            await updateFn({
+              uid: editing.userId,
+              displayName: displayName.trim(),
+              country: country.trim(),
+              city: city.trim(),
+              areaId: cleanAreaId,
+              areaName: areaName.trim(),
+              activationDate: activationDate || null,
+              status,
+              ...perms,
+            });
+            handled = true;
+          } catch (err) {
+            if (!isFunctionUnavailableError(err)) throw err;
+          }
+        }
+        if (!handled) {
+          if (!db) throw new Error("Firestore client is not configured.");
+          await updateDoc(doc(db, "area_admins", editing.userId), {
+            displayName: displayName.trim(),
+            country: country.trim(),
+            city: city.trim(),
+            areaId: cleanAreaId,
+            areaName: areaName.trim(),
+            activationDate: activationDate || null,
+            status,
+            ...perms,
+            updatedAt: serverTimestamp(),
+          });
+          await addDoc(collection(db, "audit_logs"), {
+            actorUid,
+            actorRole: "super_admin",
+            actorEmail,
+            action: "UPDATE_AREA_ADMIN",
+            targetCollection: "area_admins",
+            targetId: editing.userId,
+            areaId: cleanAreaId,
+            summary: `Updated Area Admin account for ${editing.email}`,
+            previousValues: { status: editing.status, areaId: editing.areaId },
+            newValues: { status, areaId: cleanAreaId, ...perms },
+            createdAt: serverTimestamp(),
+          });
+        }
         onNotify(`Updated Area Admin account for ${editing.email}.`);
         resetForm();
       } else {
-        const createFn = httpsCallable<
-          Record<string, unknown>,
-          {
-            uid: string;
-            inviteId: string;
-            status: AdminStatus;
-            emailSent: boolean;
-            emailError?: string | null;
-            expiresAt: string;
-            activationLink: string;
-          }
-        >(functions, "createAreaAdminAccount");
-
         const targetEmail = email.trim().toLowerCase();
-        const res = await createFn({
-          email: targetEmail,
-          displayName: displayName.trim(),
-          country: country.trim(),
-          city: city.trim(),
-          areaId: cleanAreaId,
-          areaName: areaName.trim(),
-          activationDate: activationDate || null,
-          superAdminApproved: preApprove,
-          ...perms,
-        });
+        let handled = false;
+        if (functions && !manualUid.trim()) {
+          try {
+            const createFn = httpsCallable<
+              Record<string, unknown>,
+              {
+                uid: string;
+                inviteId: string;
+                status: AdminStatus;
+                emailSent: boolean;
+                emailError?: string | null;
+                expiresAt: string;
+                activationLink: string;
+              }
+            >(functions, "createAreaAdminAccount");
 
-        setInviteResult({
-          email: targetEmail,
-          emailSent: res.data.emailSent,
-          emailError: res.data.emailError,
-          activationLink: res.data.activationLink,
-          expiresAt: res.data.expiresAt,
-        });
-        onNotify(
-          res.data.emailSent
-            ? `Area Admin created and invitation email sent to ${targetEmail}.`
-            : `Area Admin created. SMTP is not configured, so copy the single-use activation link below.`
-        );
-        resetForm();
+            const res = await createFn({
+              email: targetEmail,
+              displayName: displayName.trim(),
+              country: country.trim(),
+              city: city.trim(),
+              areaId: cleanAreaId,
+              areaName: areaName.trim(),
+              activationDate: activationDate || null,
+              superAdminApproved: preApprove,
+              ...perms,
+            });
+
+            setInviteResult({
+              email: targetEmail,
+              emailSent: res.data.emailSent,
+              emailError: res.data.emailError,
+              activationLink: res.data.activationLink,
+              expiresAt: res.data.expiresAt,
+            });
+            onNotify(
+              res.data.emailSent
+                ? `Area Admin created and invitation email sent to ${targetEmail}.`
+                : `Area Admin created. SMTP is not configured, so copy the single-use activation link below.`
+            );
+            handled = true;
+            resetForm();
+          } catch (err) {
+            if (!isFunctionUnavailableError(err)) throw err;
+          }
+        }
+        if (!handled) {
+          const cleanUid = manualUid.trim();
+          if (!cleanUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) {
+            setShowSparkUidField(true);
+            onNotify(
+              "Spark Plan Mode: Add the Area Admin user in Firebase Console → Authentication → Users first, paste their UID below, then submit again.",
+              true
+            );
+            return;
+          }
+          if (!db) throw new Error("Firestore client is not configured.");
+          const nextStatus: AdminStatus = preApprove ? "active" : "pending_approval";
+          const record: Record<string, unknown> = {
+            userId: cleanUid,
+            email: targetEmail,
+            displayName: displayName.trim(),
+            country: country.trim(),
+            city: city.trim(),
+            areaId: cleanAreaId,
+            areaName: areaName.trim(),
+            status: nextStatus,
+            activated: true,
+            superAdminApproved: preApprove,
+            activationDate: activationDate || null,
+            invitedBy: actorUid,
+            invitationStatus: "accepted",
+            ...perms,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (preApprove) {
+            record.approvedBy = actorEmail;
+            record.approvedAt = serverTimestamp();
+          }
+          await setDoc(doc(db, "area_admins", cleanUid), record);
+          await addDoc(collection(db, "audit_logs"), {
+            actorUid,
+            actorRole: "super_admin",
+            actorEmail,
+            action: "CREATE_AREA_ADMIN",
+            targetCollection: "area_admins",
+            targetId: cleanUid,
+            areaId: cleanAreaId,
+            summary: `Linked Area Admin ${targetEmail} for ${areaName.trim()}`,
+            newValues: { status: nextStatus, areaId: cleanAreaId, ...perms },
+            createdAt: serverTimestamp(),
+          });
+          if (auth) {
+            await sendPasswordResetEmail(auth, targetEmail).catch(() => {});
+          }
+          onNotify(`Area Admin ${targetEmail} linked (${nextStatus}) and password setup email triggered if Auth user exists.`);
+          resetForm();
+        }
       }
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Operation failed.", true);
@@ -171,12 +271,9 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
     admin: AreaAdminRecord,
     patch: Partial<{ status: AdminStatus } & AreaAdminPermissions>
   ) => {
-    if (!functions) return;
     setBusy(true);
     try {
-      const updateFn = httpsCallable(functions, "updateAreaAdminAccess");
-      await updateFn({
-        uid: admin.userId,
+      const payload = {
         status: patch.status ?? admin.status,
         canApproveNewMasjids: patch.canApproveNewMasjids ?? admin.canApproveNewMasjids,
         canApproveMasjidDetails: patch.canApproveMasjidDetails ?? admin.canApproveMasjidDetails,
@@ -185,7 +282,37 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
         canManageArea: patch.canManageArea ?? admin.canManageArea,
         canViewReports: patch.canViewReports ?? admin.canViewReports,
         canViewActivityHistory: patch.canViewActivityHistory ?? admin.canViewActivityHistory,
-      });
+      };
+      let handled = false;
+      if (functions) {
+        try {
+          const updateFn = httpsCallable(functions, "updateAreaAdminAccess");
+          await updateFn({ uid: admin.userId, ...payload });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (!db) throw new Error("Firestore client unavailable.");
+        await updateDoc(doc(db, "area_admins", admin.userId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: "UPDATE_AREA_ADMIN",
+          targetCollection: "area_admins",
+          targetId: admin.userId,
+          areaId: admin.areaId,
+          summary: `Updated permissions/status for ${admin.email}`,
+          previousValues: { status: admin.status },
+          newValues: payload,
+          createdAt: serverTimestamp(),
+        });
+      }
       onNotify(`Updated access for ${admin.email}.`);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Update failed.", true);
@@ -195,23 +322,38 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
   };
 
   const handleResendInvite = async (admin: AreaAdminRecord) => {
-    if (!functions) return;
     setBusy(true);
     setInviteResult(null);
     try {
-      const fn = httpsCallable<
-        { uid: string },
-        { emailSent: boolean; emailError?: string | null; activationLink: string; expiresAt: string }
-      >(functions, "resendAreaAdminInvitation");
-      const res = await fn({ uid: admin.userId });
-      setInviteResult({
-        email: admin.email,
-        emailSent: res.data.emailSent,
-        emailError: res.data.emailError,
-        activationLink: res.data.activationLink,
-        expiresAt: res.data.expiresAt,
-      });
-      onNotify(res.data.emailSent ? `Fresh invitation emailed to ${admin.email}.` : "Fresh single-use activation link generated.");
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable<
+            { uid: string },
+            { emailSent: boolean; emailError?: string | null; activationLink: string; expiresAt: string }
+          >(functions, "resendAreaAdminInvitation");
+          const res = await fn({ uid: admin.userId });
+          setInviteResult({
+            email: admin.email,
+            emailSent: res.data.emailSent,
+            emailError: res.data.emailError,
+            activationLink: res.data.activationLink,
+            expiresAt: res.data.expiresAt,
+          });
+          onNotify(res.data.emailSent ? `Fresh invitation emailed to ${admin.email}.` : "Fresh single-use activation link generated.");
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (auth) {
+          await sendPasswordResetEmail(auth, admin.email);
+          onNotify(`Spark Plan Mode: Password setup/reset email sent to ${admin.email} via Firebase Auth.`);
+        } else {
+          onNotify(`On Spark Plan, send a password reset for ${admin.email} from Firebase Console → Authentication → Users.`);
+        }
+      }
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Resend failed.", true);
     } finally {
@@ -220,11 +362,43 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
   };
 
   const handleApproveReject = async (admin: AreaAdminRecord, decision: "approved" | "rejected") => {
-    if (!functions) return;
     setBusy(true);
     try {
-      const fn = httpsCallable(functions, "approveOrRejectAreaAdmin");
-      await fn({ uid: admin.userId, decision });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "approveOrRejectAreaAdmin");
+          await fn({ uid: admin.userId, decision });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (!db) throw new Error("Firestore client unavailable.");
+        const isApproved = decision === "approved";
+        const nextStatus: AdminStatus = isApproved ? (admin.activated ? "active" : "awaiting_activation") : "rejected";
+        await updateDoc(doc(db, "area_admins", admin.userId), {
+          superAdminApproved: isApproved,
+          approvedBy: actorEmail,
+          approvedAt: serverTimestamp(),
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: isApproved ? "APPROVE_AREA_ADMIN" : "REJECT_AREA_ADMIN",
+          targetCollection: "area_admins",
+          targetId: admin.userId,
+          areaId: admin.areaId,
+          summary: `${isApproved ? "Approved" : "Rejected"} Area Admin ${admin.email}`,
+          previousValues: { status: admin.status, superAdminApproved: admin.superAdminApproved },
+          newValues: { status: nextStatus, superAdminApproved: isApproved },
+          createdAt: serverTimestamp(),
+        });
+      }
       onNotify(`Area Admin ${admin.email} ${decision}.`);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Action failed.", true);
@@ -234,25 +408,37 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
   };
 
   const handleRecovery = async (admin: AreaAdminRecord) => {
-    if (!functions) return;
     setBusy(true);
     setInviteResult(null);
     try {
-      const fn = httpsCallable<{ uid: string }, { emailSent: boolean; resetLink: string | null }>(
-        functions,
-        "sendAreaAdminRecoveryLink"
-      );
-      const res = await fn({ uid: admin.userId });
-      if (res.data.resetLink) {
-        setInviteResult({
-          email: admin.email,
-          emailSent: false,
-          emailError: "SMTP not configured — share recovery link securely",
-          activationLink: res.data.resetLink,
-          expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
-        });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable<{ uid: string }, { emailSent: boolean; resetLink: string | null }>(
+            functions,
+            "sendAreaAdminRecoveryLink"
+          );
+          const res = await fn({ uid: admin.userId });
+          if (res.data.resetLink) {
+            setInviteResult({
+              email: admin.email,
+              emailSent: false,
+              emailError: "SMTP not configured — share recovery link securely",
+              activationLink: res.data.resetLink,
+              expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+            });
+          }
+          onNotify(`Sessions revoked & recovery initiated for ${admin.email}.`);
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
       }
-      onNotify(`Sessions revoked & recovery initiated for ${admin.email}.`);
+      if (!handled) {
+        if (!auth) throw new Error("Firebase Auth client unavailable.");
+        await sendPasswordResetEmail(auth, admin.email);
+        onNotify(`Password reset email sent to ${admin.email} via Firebase Auth.`);
+      }
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Recovery failed.", true);
     } finally {
@@ -261,12 +447,35 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
   };
 
   const handleDelete = async (admin: AreaAdminRecord) => {
-    if (!functions) return;
     if (!window.confirm(`Permanently delete Area Admin account "${admin.email}" and revoke all sessions?`)) return;
     setBusy(true);
     try {
-      const fn = httpsCallable(functions, "deleteAreaAdminAccount");
-      await fn({ uid: admin.userId });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "deleteAreaAdminAccount");
+          await fn({ uid: admin.userId });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (!db) throw new Error("Firestore client unavailable.");
+        await deleteDoc(doc(db, "area_admins", admin.userId));
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: "DELETE_AREA_ADMIN",
+          targetCollection: "area_admins",
+          targetId: admin.userId,
+          areaId: admin.areaId,
+          summary: `Removed Area Admin access for ${admin.email}`,
+          previousValues: { email: admin.email, areaId: admin.areaId },
+          createdAt: serverTimestamp(),
+        });
+      }
       onNotify(`Deleted Area Admin ${admin.email}.`);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Delete failed.", true);
@@ -350,6 +559,17 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
               <label>Account Activation Date</label>
               <input type="date" value={activationDate} onChange={(e) => setActivationDate(e.target.value)} />
             </div>
+            {!editing && (
+              <div className="field" style={{ gridColumn: showSparkUidField ? "span 2" : undefined }}>
+                <label>Firebase Auth UID {showSparkUidField ? "(Required on Spark Plan)" : "(Spark Plan fallback)"}</label>
+                <input
+                  value={manualUid}
+                  onChange={(e) => setManualUid(e.target.value)}
+                  placeholder="Create user in Firebase Auth first, paste UID here"
+                  required={showSparkUidField}
+                />
+              </div>
+            )}
             {editing && (
               <div className="field">
                 <label>Account Status</label>
@@ -363,6 +583,13 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, onNotify }: Props
               </div>
             )}
           </div>
+          {showSparkUidField && !editing && (
+            <div className="alert alert-warn" style={{ marginTop: 12 }}>
+              Free Spark Plan uses Firebase Console Authentication instead of Cloud Functions: open{" "}
+              <strong>Firebase Console → Authentication → Users → Add user</strong>, copy that user&apos;s UID into the
+              field above, and click Create again.
+            </div>
+          )}
 
           <h4 style={{ margin: "18px 0 8px", fontSize: "0.95rem", color: "var(--emerald-900)" }}>
             Individual Permissions (all disabled by default)

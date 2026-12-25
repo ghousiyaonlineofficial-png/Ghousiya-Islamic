@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
+import { addDoc, collection, doc, serverTimestamp, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { CheckCircle2, Eye, PauseCircle, ShieldAlert, X } from "lucide-react";
-import { functions } from "../firebase";
+import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { SuperStrings } from "../i18n";
 import type { MasjidSubmission, TimingRequest, UserProfileRecord } from "../types";
 
@@ -9,12 +10,16 @@ export function UsersView({
   users,
   submissions,
   timingRequests,
+  actorUid,
+  actorEmail,
   onNotify,
   t,
 }: {
   users: UserProfileRecord[];
   submissions: MasjidSubmission[];
   timingRequests: TimingRequest[];
+  actorUid: string;
+  actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
   t: SuperStrings;
 }) {
@@ -40,11 +45,34 @@ export function UsersView({
   }, [users, search, statusFilter]);
 
   const setStatus = async (u: UserProfileRecord, status: "active" | "inactive" | "suspended") => {
-    if (!functions) return;
     setBusyId(u.id);
     try {
-      const fn = httpsCallable(functions, "setUserAccountStatus");
-      await fn({ uid: u.id, status });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "setUserAccountStatus");
+          await fn({ uid: u.id, status });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled && db) {
+        await updateDoc(doc(db, "users", u.id), { status, updatedAt: serverTimestamp() });
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: "SET_USER_STATUS",
+          targetCollection: "users",
+          targetId: u.id,
+          areaId: u.areaId || null,
+          summary: `Set user ${u.displayName || u.id} status to ${status}`,
+          previousValues: { status: u.status || "active" },
+          newValues: { status },
+          createdAt: serverTimestamp(),
+        });
+      }
       onNotify(`User ${u.displayName} is now ${status}.`);
       if (selected?.id === u.id) setSelected({ ...selected, status });
     } catch (err: unknown) {

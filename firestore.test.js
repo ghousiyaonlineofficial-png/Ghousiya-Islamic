@@ -254,6 +254,24 @@ test("All 7 individual Area Admin permissions, activation gate, cross-area denia
     await assertSucceeds(getDoc(doc(aaDb, "audit_logs", "log_a1")));
     await assertFails(getDoc(doc(aaDb, "audit_logs", "log_a2"))); // cross-area denied
 
+    // Grant ONLY canViewReports to a separate Area Admin in area_1: can read reports collections, cannot mutate
+    await assertSucceeds(
+      setDoc(doc(superDb, "area_admins", "aa_rep"), {
+        ...adminBase,
+        userId: "aa_rep",
+        email: "rep@example.com",
+        status: "active",
+        activated: true,
+        superAdminApproved: true,
+        canViewReports: true,
+      })
+    );
+    const repDb = env.authenticatedContext("aa_rep", { email: "rep@example.com", email_verified: true }).firestore();
+    await assertSucceeds(getDoc(doc(repDb, "masjid_submissions", "sub1")));
+    await assertSucceeds(getDoc(doc(repDb, "timing_requests", "tr1")));
+    await assertFails(updateDoc(doc(repDb, "masjid_submissions", "sub1"), { status: "approved", updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(repDb, "timing_requests", "tr1"), { status: "approved", updatedAt: serverTimestamp() }));
+
     // Secret fields rejected inside audit_logs
     await assertFails(
       setDoc(doc(superDb, "audit_logs", "log_bad"), {

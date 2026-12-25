@@ -26,3 +26,15 @@ export const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
 export const auth = app ? getAuth(app) : null;
 export const db = app ? getFirestore(app, databaseId) : null;
 export const functions = app ? getFunctions(app, functionsRegion) : null;
+
+export function isFunctionUnavailableError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return true;
+  const code = String((err as { code?: unknown }).code || "");
+  if (!code) return true;
+  return (
+    code === "functions/not-found" ||
+    code === "functions/unavailable" ||
+    code === "functions/unimplemented" ||
+    code === "functions/internal"
+  );
+}

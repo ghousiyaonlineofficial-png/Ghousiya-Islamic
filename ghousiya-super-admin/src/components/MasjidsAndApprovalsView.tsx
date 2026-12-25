@@ -1,8 +1,8 @@
 import { FormEvent, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { Check, Plus, Trash2, X } from "lucide-react";
-import { db, functions } from "../firebase";
+import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { AreaItem, Masjid, MasjidSubmission, TimingRequest } from "../types";
 
 const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
@@ -324,10 +324,12 @@ interface ApprovalsProps {
   submissions: MasjidSubmission[];
   timingRequests: TimingRequest[];
   masjids: Masjid[];
+  actorUid: string;
+  actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function ApprovalsView({ submissions, timingRequests, masjids, onNotify }: ApprovalsProps) {
+export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, actorEmail, onNotify }: ApprovalsProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
@@ -349,12 +351,72 @@ export function ApprovalsView({ submissions, timingRequests, masjids, onNotify }
       return !q || r.masjidName.toLowerCase().includes(q) || r.areaId.toLowerCase().includes(q);
     });
 
+  const cleanTime = (val: string | null | undefined, fallback: string) =>
+    val && TIME_REGEX.test(val.trim()) ? val.trim() : fallback;
+
   const reviewMasjid = async (id: string, decision: "approved" | "rejected") => {
-    if (!functions) return;
+    const note = (noteById[id] || "").trim();
+    const sub = submissions.find((s) => s.id === id);
     setBusyId(id);
     try {
-      const fn = httpsCallable(functions, "reviewMasjidSubmission");
-      await fn({ submissionId: id, decision, reviewNote: (noteById[id] || "").trim() });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "reviewMasjidSubmission");
+          await fn({ submissionId: id, decision, reviewNote: note });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (!db || !sub) throw new Error("Firestore client unavailable or submission missing.");
+        const batch = writeBatch(db);
+        batch.update(doc(db, "masjid_submissions", id), {
+          status: decision,
+          reviewNote: note || null,
+          reviewedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+        if (decision === "approved") {
+          const newMasjid: Record<string, unknown> = {
+            name: sub.name,
+            areaId: sub.areaId,
+            areaName: sub.areaName,
+            address: sub.address,
+            latitude: sub.latitude,
+            longitude: sub.longitude,
+            fajr: cleanTime(sub.fajr, "05:30"),
+            zuhr: cleanTime(sub.zuhr, "13:15"),
+            asr: cleanTime(sub.asr, "16:45"),
+            maghrib: cleanTime(sub.maghrib, "18:05"),
+            isha: cleanTime(sub.isha, "19:45"),
+            status: "approved",
+            submittedBy: sub.userId,
+            approvedBy: actorUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (sub.jummah && TIME_REGEX.test(sub.jummah.trim())) {
+            newMasjid.jummah = sub.jummah.trim();
+          }
+          batch.set(doc(collection(db, "masjids")), newMasjid);
+        }
+        batch.set(doc(collection(db, "audit_logs")), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: decision === "approved" ? "APPROVE_MASJID_SUBMISSION" : "REJECT_MASJID_SUBMISSION",
+          targetCollection: "masjid_submissions",
+          targetId: id,
+          areaId: sub.areaId,
+          summary: `${decision === "approved" ? "Approved" : "Rejected"} masjid submission: ${sub.name}`,
+          previousValues: { status: sub.status },
+          newValues: { status: decision, reviewNote: note || null },
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+      }
       onNotify(`Masjid submission ${decision}.`);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to review submission.", true);
@@ -364,11 +426,59 @@ export function ApprovalsView({ submissions, timingRequests, masjids, onNotify }
   };
 
   const reviewTiming = async (id: string, decision: "approved" | "rejected") => {
-    if (!functions) return;
+    const note = (noteById[id] || "").trim();
+    const req = timingRequests.find((r) => r.id === id);
     setBusyId(id);
     try {
-      const fn = httpsCallable(functions, "reviewTimingRequest");
-      await fn({ requestId: id, decision, reviewNote: (noteById[id] || "").trim() });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "reviewTimingRequest");
+          await fn({ requestId: id, decision, reviewNote: note });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        if (!db || !req) throw new Error("Firestore client unavailable or timing request missing.");
+        const batch = writeBatch(db);
+        batch.update(doc(db, "timing_requests", id), {
+          status: decision,
+          reviewNote: note || null,
+          reviewedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+        if (decision === "approved") {
+          const updateMasjid: Record<string, unknown> = {
+            fajr: req.fajr,
+            zuhr: req.zuhr,
+            asr: req.asr,
+            maghrib: req.maghrib,
+            isha: req.isha,
+            approvedBy: actorUid,
+            updatedAt: serverTimestamp(),
+          };
+          if (req.jummah && TIME_REGEX.test(req.jummah.trim())) {
+            updateMasjid.jummah = req.jummah.trim();
+          }
+          batch.update(doc(db, "masjids", req.masjidId), updateMasjid);
+        }
+        batch.set(doc(collection(db, "audit_logs")), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: decision === "approved" ? "APPROVE_TIMING_REQUEST" : "REJECT_TIMING_REQUEST",
+          targetCollection: "timing_requests",
+          targetId: id,
+          areaId: req.areaId,
+          summary: `${decision === "approved" ? "Approved" : "Rejected"} timing request for ${req.masjidName}`,
+          previousValues: { status: req.status },
+          newValues: { status: decision, reviewNote: note || null },
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+      }
       onNotify(`Timing request ${decision}.`);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to review timing request.", true);

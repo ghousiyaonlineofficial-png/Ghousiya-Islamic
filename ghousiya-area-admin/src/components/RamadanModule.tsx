@@ -1,9 +1,13 @@
 import { Fragment, useState } from "react";
+import { addDoc, collection, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { Calendar, Eye, History, Plus, Save, Send, Trash2, Upload } from "lucide-react";
-import { functions } from "../firebase";
+import { auth, db, functions, isFunctionUnavailableError } from "../firebase";
 import type { Strings } from "../i18n";
 import type { AreaAdminProfile, RamadanCalendar, RamadanCalendarVersion, RamadanDayEntry } from "../types";
+
+const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export function RamadanModule({
   profile,
@@ -90,22 +94,93 @@ export function RamadanModule({
   };
 
   const saveCalendar = async (status: "pending" | "approved") => {
-    if (!functions) return;
-    if (entries.length === 0) {
-      onNotify("Add at least one daily schedule entry.", true);
+    if (entries.length === 0 || entries.length > 30) {
+      onNotify("Provide between 1 and 30 daily schedule entries.", true);
+      return;
+    }
+    const invalidRow = entries.find(
+      (r) =>
+        !Number.isInteger(Number(r.day)) ||
+        Number(r.day) < 1 ||
+        Number(r.day) > 30 ||
+        !DATE_REGEX.test(r.gregorianDate) ||
+        !TIME_REGEX.test(r.sehri) ||
+        !TIME_REGEX.test(r.iftar)
+    );
+    if (invalidRow) {
+      onNotify("Each day requires valid day (1-30), YYYY-MM-DD date, and HH:mm Sehri/Iftar times.", true);
       return;
     }
     setBusy(true);
     try {
-      const fn = httpsCallable(functions, "saveAreaRamadanCalendar");
-      await fn({
-        areaId: profile.areaId,
-        areaName: profile.areaName,
-        yearHijri: Number(yearHijri),
-        yearGregorian: Number(yearGregorian),
-        entries,
-        status,
-      });
+      let handled = false;
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "saveAreaRamadanCalendar");
+          await fn({
+            areaId: profile.areaId,
+            areaName: profile.areaName,
+            yearHijri: Number(yearHijri),
+            yearGregorian: Number(yearGregorian),
+            entries,
+            status,
+          });
+          handled = true;
+        } catch (err) {
+          if (!isFunctionUnavailableError(err)) throw err;
+        }
+      }
+      if (!handled) {
+        const currentDb = db;
+        if (!currentDb) throw new Error("Firestore client unavailable.");
+        const docId = `${profile.areaId}_${Number(yearHijri)}`;
+        const existing = calendars.find((c) => c.id === docId);
+        const nextVersion = existing ? (existing.version || 1) + 1 : 1;
+        const cleanEntries = entries.map((e) => ({
+          day: Number(e.day),
+          gregorianDate: e.gregorianDate,
+          sehri: e.sehri,
+          iftar: e.iftar,
+        }));
+        const actorUid = auth?.currentUser?.uid || profile.userId;
+        if (existing) {
+          await updateDoc(doc(currentDb, "ramadan_calendars", docId), {
+            areaName: profile.areaName,
+            yearHijri: Number(yearHijri),
+            yearGregorian: Number(yearGregorian),
+            entries: cleanEntries,
+            status,
+            version: nextVersion,
+            updatedBy: actorUid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(currentDb, "ramadan_calendars", docId), {
+            areaId: profile.areaId,
+            areaName: profile.areaName,
+            yearHijri: Number(yearHijri),
+            yearGregorian: Number(yearGregorian),
+            entries: cleanEntries,
+            status,
+            version: nextVersion,
+            updatedBy: actorUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await addDoc(collection(currentDb, "audit_logs"), {
+          actorUid,
+          actorRole: "area_admin",
+          actorEmail: auth?.currentUser?.email || profile.email,
+          action: status === "approved" ? "AREA_PUBLISH_RAMADAN" : "AREA_SUBMIT_RAMADAN_DRAFT",
+          targetCollection: "ramadan_calendars",
+          targetId: docId,
+          areaId: profile.areaId,
+          summary: `${status === "approved" ? "Published" : "Saved draft"} Ramadan ${yearHijri} v${nextVersion} for ${profile.areaName}`,
+          newValues: { version: nextVersion, status, days: cleanEntries.length },
+          createdAt: serverTimestamp(),
+        });
+      }
       onNotify(
         status === "approved"
           ? `Ramadan ${yearHijri} calendar published for ${profile.areaName}.`
