@@ -1,0 +1,193 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account profile for Ghousiya Islamic.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "User full display name." },
+        "email": { "type": "string", "description": "User email address (PII)." },
+        "phone": { "type": "string", "description": "Optional phone number (PII)." },
+        "areaId": { "type": "string", "description": "Preferred area identifier." },
+        "areaName": { "type": "string", "description": "Preferred area display name." },
+        "language": { "type": "string", "enum": ["en", "ur"], "description": "Preferred app language." },
+        "role": { "type": "string", "enum": ["user"], "description": "Standard user role; admin roles live in dedicated admin collections." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "language", "role", "createdAt", "updatedAt"]
+    },
+    "Area": {
+      "title": "Area",
+      "description": "Admin-managed geographical area or city for masjids and Ramadan calendars.",
+      "type": "object",
+      "properties": {
+        "nameEn": { "type": "string", "description": "English area name." },
+        "nameUr": { "type": "string", "description": "Urdu area name." },
+        "city": { "type": "string", "description": "City name." },
+        "country": { "type": "string", "description": "Country name." },
+        "latitude": { "type": "number", "description": "Center latitude." },
+        "longitude": { "type": "number", "description": "Center longitude." },
+        "active": { "type": "boolean", "description": "Whether area is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": ["nameEn", "nameUr", "city", "country", "latitude", "longitude", "active", "createdAt", "updatedAt"]
+    },
+    "Masjid": {
+      "title": "Approved Masjid",
+      "description": "Verified public masjid and approved prayer timings managed by Area Admin / Super Admin.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Masjid name." },
+        "areaId": { "type": "string", "description": "Area ID." },
+        "areaName": { "type": "string", "description": "Area display name." },
+        "address": { "type": "string", "description": "Full street address." },
+        "latitude": { "type": "number", "description": "GPS latitude." },
+        "longitude": { "type": "number", "description": "GPS longitude." },
+        "fajr": { "type": "string", "description": "Approved Fajr time (HH:mm)." },
+        "zuhr": { "type": "string", "description": "Approved Zuhr time (HH:mm)." },
+        "asr": { "type": "string", "description": "Approved Asr time (HH:mm)." },
+        "maghrib": { "type": "string", "description": "Approved Maghrib time (HH:mm)." },
+        "isha": { "type": "string", "description": "Approved Isha time (HH:mm)." },
+        "jummah": { "type": "string", "description": "Optional approved Jummah time (HH:mm)." },
+        "status": { "type": "string", "enum": ["approved"], "description": "Public masjids must be approved." },
+        "submittedBy": { "type": "string", "description": "Original submitter UID." },
+        "approvedBy": { "type": "string", "description": "Approving admin UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "areaId", "areaName", "address", "latitude", "longitude", "fajr", "zuhr", "asr", "maghrib", "isha", "status", "createdAt", "updatedAt"]
+    },
+    "MasjidSubmission": {
+      "title": "Masjid Submission",
+      "description": "Pending or reviewed user submission for a new masjid.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Submitter Firebase Auth UID." },
+        "name": { "type": "string", "description": "Proposed masjid name." },
+        "areaId": { "type": "string", "description": "Area ID." },
+        "areaName": { "type": "string", "description": "Area display name." },
+        "address": { "type": "string", "description": "Full address." },
+        "latitude": { "type": "number", "description": "Selected map latitude." },
+        "longitude": { "type": "number", "description": "Selected map longitude." },
+        "fajr": { "type": "string", "description": "Optional Fajr time (HH:mm)." },
+        "zuhr": { "type": "string", "description": "Optional Zuhr time (HH:mm)." },
+        "asr": { "type": "string", "description": "Optional Asr time (HH:mm)." },
+        "maghrib": { "type": "string", "description": "Optional Maghrib time (HH:mm)." },
+        "isha": { "type": "string", "description": "Optional Isha time (HH:mm)." },
+        "jummah": { "type": "string", "description": "Optional Jummah time (HH:mm)." },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Review status." },
+        "reviewNote": { "type": "string", "description": "Optional admin review note." },
+        "reviewedBy": { "type": "string", "description": "Reviewing admin UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "areaId", "areaName", "address", "latitude", "longitude", "status", "createdAt", "updatedAt"]
+    },
+    "TimingRequest": {
+      "title": "Prayer Timing Request",
+      "description": "Pending or reviewed prayer timing update request for an approved masjid.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Requester Firebase Auth UID." },
+        "masjidId": { "type": "string", "description": "Referenced approved masjid ID." },
+        "masjidName": { "type": "string", "description": "Denormalized masjid name." },
+        "areaId": { "type": "string", "description": "Area ID for area admin scoping." },
+        "fajr": { "type": "string", "description": "Proposed Fajr time (HH:mm)." },
+        "zuhr": { "type": "string", "description": "Proposed Zuhr time (HH:mm)." },
+        "asr": { "type": "string", "description": "Proposed Asr time (HH:mm)." },
+        "maghrib": { "type": "string", "description": "Proposed Maghrib time (HH:mm)." },
+        "isha": { "type": "string", "description": "Proposed Isha time (HH:mm)." },
+        "jummah": { "type": "string", "description": "Optional proposed Jummah time (HH:mm)." },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Review status." },
+        "reviewNote": { "type": "string", "description": "Optional admin note." },
+        "reviewedBy": { "type": "string", "description": "Reviewing admin UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "masjidId", "masjidName", "areaId", "fajr", "zuhr", "asr", "maghrib", "isha", "status", "createdAt", "updatedAt"]
+    },
+    "RamadanCalendar": {
+      "title": "Ramadan Calendar",
+      "description": "Approved area-specific Ramadan Sehri and Iftar schedule.",
+      "type": "object",
+      "properties": {
+        "areaId": { "type": "string", "description": "Area ID." },
+        "areaName": { "type": "string", "description": "Area display name." },
+        "yearHijri": { "type": "integer", "description": "Hijri year." },
+        "yearGregorian": { "type": "integer", "description": "Gregorian year." },
+        "entries": { "type": "array", "description": "Up to 30 daily Sehri/Iftar entries." },
+        "status": { "type": "string", "enum": ["approved"], "description": "Approval state." },
+        "updatedBy": { "type": "string", "description": "Admin UID who last updated." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": ["areaId", "areaName", "yearHijri", "yearGregorian", "entries", "status", "createdAt", "updatedAt"]
+    },
+    "AppSetting": {
+      "title": "Global App Setting",
+      "description": "Super Admin controlled global settings (Hijri offset, global prayer notifications).",
+      "type": "object",
+      "properties": {
+        "globalOffset": { "type": "integer", "description": "Global Hijri day offset (-3 to 3)." },
+        "notificationsEnabled": { "type": "boolean", "description": "Global notifications kill switch." },
+        "fajrAllowed": { "type": "boolean", "description": "Fajr notifications permitted globally." },
+        "zuhrAllowed": { "type": "boolean", "description": "Zuhr notifications permitted globally." },
+        "asrAllowed": { "type": "boolean", "description": "Asr notifications permitted globally." },
+        "maghribAllowed": { "type": "boolean", "description": "Maghrib notifications permitted globally." },
+        "ishaAllowed": { "type": "boolean", "description": "Isha notifications permitted globally." },
+        "updatedBy": { "type": "string", "description": "Super Admin UID." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()." }
+      },
+      "required": ["updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles isolated by owner UID."
+    },
+    "/admins/{userId}": {
+      "schema": { "type": "object" },
+      "description": "Super Admin registry."
+    },
+    "/area_admins/{userId}": {
+      "schema": { "type": "object" },
+      "description": "Area Admin registry with country/city/area assignment, status (invited/active/suspended/revoked), and granular permissions (canApproveMasjids, canApproveTimings, canManageRamadan)."
+    },
+    "/admin_invitations/{inviteId}": {
+      "schema": { "type": "object" },
+      "description": "Super Admin created Area Admin invitation records (no public registration)."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable append-only audit logs readable only by Super Admin."
+    },
+    "/areas/{areaId}": {
+      "schema": { "$ref": "#/entities/Area" },
+      "description": "Approved regions/cities."
+    },
+    "/masjids/{masjidId}": {
+      "schema": { "$ref": "#/entities/Masjid" },
+      "description": "Approved public masjids and prayer timings only."
+    },
+    "/masjid_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/MasjidSubmission" },
+      "description": "Separate collection for pending/rejected new masjid submissions."
+    },
+    "/timing_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/TimingRequest" },
+      "description": "Separate collection for pending/rejected prayer timing change requests."
+    },
+    "/ramadan_calendars/{calendarId}": {
+      "schema": { "$ref": "#/entities/RamadanCalendar" },
+      "description": "Approved area-specific Ramadan calendars."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Global Hijri and notification settings controlled by Super Admin."
+    }
+  }
+}

@@ -1,0 +1,160 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.ghousiyaDataStore: DataStore<Preferences> by preferencesDataStore(name = "ghousiya_prefs")
+
+data class LocalUserPrefs(
+    val language: String = "en",
+    val tasbeehCount: Int = 0,
+    val personalHijriOffset: Int = 0,
+    val selectedMasjidId: String = "",
+    val selectedMasjidName: String = "",
+    val fajrTime: String = "",
+    val zuhrTime: String = "",
+    val asrTime: String = "",
+    val maghribTime: String = "",
+    val ishaTime: String = "",
+    val fajrNotif: Boolean = true,
+    val zuhrNotif: Boolean = true,
+    val asrNotif: Boolean = true,
+    val maghribNotif: Boolean = true,
+    val ishaNotif: Boolean = true,
+    val lastReadSurah: Int = 1,
+    val lastReadAyah: Int = 1,
+    val quranFontSizeSp: Int = 26,
+    val globalNotifAllowed: Boolean = true,
+    val globalFajrAllowed: Boolean = true,
+    val globalZuhrAllowed: Boolean = true,
+    val globalAsrAllowed: Boolean = true,
+    val globalMaghribAllowed: Boolean = true,
+    val globalIshaAllowed: Boolean = true
+)
+
+class UserPreferencesDataStore(private val context: Context) {
+    private object Keys {
+        val LANGUAGE = stringPreferencesKey("language")
+        val TASBEEH_COUNT = intPreferencesKey("tasbeeh_count")
+        val PERSONAL_HIJRI_OFFSET = intPreferencesKey("personal_hijri_offset")
+        val SELECTED_MASJID_ID = stringPreferencesKey("selected_masjid_id")
+        val SELECTED_MASJID_NAME = stringPreferencesKey("selected_masjid_name")
+        val FAJR_TIME = stringPreferencesKey("fajr_time")
+        val ZUHR_TIME = stringPreferencesKey("zuhr_time")
+        val ASR_TIME = stringPreferencesKey("asr_time")
+        val MAGHRIB_TIME = stringPreferencesKey("maghrib_time")
+        val ISHA_TIME = stringPreferencesKey("isha_time")
+        val FAJR_NOTIF = booleanPreferencesKey("fajr_notif")
+        val ZUHR_NOTIF = booleanPreferencesKey("zuhr_notif")
+        val ASR_NOTIF = booleanPreferencesKey("asr_notif")
+        val MAGHRIB_NOTIF = booleanPreferencesKey("maghrib_notif")
+        val ISHA_NOTIF = booleanPreferencesKey("isha_notif")
+        val LAST_READ_SURAH = intPreferencesKey("last_read_surah")
+        val LAST_READ_AYAH = intPreferencesKey("last_read_ayah")
+        val QURAN_FONT_SIZE = intPreferencesKey("quran_font_size_sp")
+        val GLOBAL_NOTIF_ALLOWED = booleanPreferencesKey("global_notif_allowed")
+        val GLOBAL_FAJR_ALLOWED = booleanPreferencesKey("global_fajr_allowed")
+        val GLOBAL_ZUHR_ALLOWED = booleanPreferencesKey("global_zuhr_allowed")
+        val GLOBAL_ASR_ALLOWED = booleanPreferencesKey("global_asr_allowed")
+        val GLOBAL_MAGHRIB_ALLOWED = booleanPreferencesKey("global_maghrib_allowed")
+        val GLOBAL_ISHA_ALLOWED = booleanPreferencesKey("global_isha_allowed")
+    }
+
+    val prefsFlow: Flow<LocalUserPrefs> = context.ghousiyaDataStore.data.map { p ->
+        LocalUserPrefs(
+            language = p[Keys.LANGUAGE] ?: "en",
+            tasbeehCount = (p[Keys.TASBEEH_COUNT] ?: 0).coerceAtLeast(0),
+            personalHijriOffset = (p[Keys.PERSONAL_HIJRI_OFFSET] ?: 0).coerceIn(-2, 2),
+            selectedMasjidId = p[Keys.SELECTED_MASJID_ID] ?: "",
+            selectedMasjidName = p[Keys.SELECTED_MASJID_NAME] ?: "",
+            fajrTime = p[Keys.FAJR_TIME] ?: "",
+            zuhrTime = p[Keys.ZUHR_TIME] ?: "",
+            asrTime = p[Keys.ASR_TIME] ?: "",
+            maghribTime = p[Keys.MAGHRIB_TIME] ?: "",
+            ishaTime = p[Keys.ISHA_TIME] ?: "",
+            fajrNotif = p[Keys.FAJR_NOTIF] ?: true,
+            zuhrNotif = p[Keys.ZUHR_NOTIF] ?: true,
+            asrNotif = p[Keys.ASR_NOTIF] ?: true,
+            maghribNotif = p[Keys.MAGHRIB_NOTIF] ?: true,
+            ishaNotif = p[Keys.ISHA_NOTIF] ?: true,
+            lastReadSurah = (p[Keys.LAST_READ_SURAH] ?: 1).coerceIn(1, 114),
+            lastReadAyah = (p[Keys.LAST_READ_AYAH] ?: 1).coerceAtLeast(1),
+            quranFontSizeSp = (p[Keys.QURAN_FONT_SIZE] ?: 26).coerceIn(18, 42),
+            globalNotifAllowed = p[Keys.GLOBAL_NOTIF_ALLOWED] ?: true,
+            globalFajrAllowed = p[Keys.GLOBAL_FAJR_ALLOWED] ?: true,
+            globalZuhrAllowed = p[Keys.GLOBAL_ZUHR_ALLOWED] ?: true,
+            globalAsrAllowed = p[Keys.GLOBAL_ASR_ALLOWED] ?: true,
+            globalMaghribAllowed = p[Keys.GLOBAL_MAGHRIB_ALLOWED] ?: true,
+            globalIshaAllowed = p[Keys.GLOBAL_ISHA_ALLOWED] ?: true
+        )
+    }
+
+    suspend fun getSnapshot(): LocalUserPrefs = prefsFlow.first()
+
+    suspend fun setLanguage(lang: String) {
+        context.ghousiyaDataStore.edit { it[Keys.LANGUAGE] = if (lang == "ur") "ur" else "en" }
+    }
+
+    suspend fun setTasbeehCount(count: Int) {
+        context.ghousiyaDataStore.edit { it[Keys.TASBEEH_COUNT] = count.coerceAtLeast(0) }
+    }
+
+    suspend fun setPersonalHijriOffset(offset: Int) {
+        context.ghousiyaDataStore.edit { it[Keys.PERSONAL_HIJRI_OFFSET] = offset.coerceIn(-2, 2) }
+    }
+
+    suspend fun saveSelectedApprovedMasjid(masjid: Masjid) {
+        context.ghousiyaDataStore.edit {
+            it[Keys.SELECTED_MASJID_ID] = masjid.id
+            it[Keys.SELECTED_MASJID_NAME] = masjid.name
+            it[Keys.FAJR_TIME] = masjid.fajr
+            it[Keys.ZUHR_TIME] = masjid.zuhr
+            it[Keys.ASR_TIME] = masjid.asr
+            it[Keys.MAGHRIB_TIME] = masjid.maghrib
+            it[Keys.ISHA_TIME] = masjid.isha
+        }
+    }
+
+    suspend fun setPrayerNotifEnabled(prayer: String, enabled: Boolean) {
+        context.ghousiyaDataStore.edit {
+            when (prayer.lowercase()) {
+                "fajr" -> it[Keys.FAJR_NOTIF] = enabled
+                "zuhr" -> it[Keys.ZUHR_NOTIF] = enabled
+                "asr" -> it[Keys.ASR_NOTIF] = enabled
+                "maghrib" -> it[Keys.MAGHRIB_NOTIF] = enabled
+                "isha" -> it[Keys.ISHA_NOTIF] = enabled
+            }
+        }
+    }
+
+    suspend fun syncGlobalNotificationFlags(settings: GlobalNotificationSettings) {
+        context.ghousiyaDataStore.edit {
+            it[Keys.GLOBAL_NOTIF_ALLOWED] = settings.notificationsEnabled
+            it[Keys.GLOBAL_FAJR_ALLOWED] = settings.fajrAllowed
+            it[Keys.GLOBAL_ZUHR_ALLOWED] = settings.zuhrAllowed
+            it[Keys.GLOBAL_ASR_ALLOWED] = settings.asrAllowed
+            it[Keys.GLOBAL_MAGHRIB_ALLOWED] = settings.maghribAllowed
+            it[Keys.GLOBAL_ISHA_ALLOWED] = settings.ishaAllowed
+        }
+    }
+
+    suspend fun setLastReadQuran(surah: Int, ayah: Int) {
+        context.ghousiyaDataStore.edit {
+            it[Keys.LAST_READ_SURAH] = surah.coerceIn(1, 114)
+            it[Keys.LAST_READ_AYAH] = ayah.coerceAtLeast(1)
+        }
+    }
+
+    suspend fun setQuranFontSize(sizeSp: Int) {
+        context.ghousiyaDataStore.edit { it[Keys.QURAN_FONT_SIZE] = sizeSp.coerceIn(18, 42) }
+    }
+}

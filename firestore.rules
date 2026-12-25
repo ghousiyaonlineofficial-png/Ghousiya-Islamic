@@ -1,0 +1,531 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email == 'ghousiyaonlineofficial@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() ||
+        (isSignedIn() &&
+          'role' in request.auth.token &&
+          request.auth.token.role == 'super_admin' &&
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function areaAdminDocPath() {
+      return /databases/$(database)/documents/area_admins/$(request.auth.uid);
+    }
+
+    function isActiveAreaAdmin() {
+      return isSignedIn() &&
+        exists(areaAdminDocPath()) &&
+        get(areaAdminDocPath()).data.status == 'active' &&
+        get(areaAdminDocPath()).data.activated == true &&
+        get(areaAdminDocPath()).data.superAdminApproved == true;
+    }
+
+    function hasAreaPermission(areaId, permissionField) {
+      return isActiveAreaAdmin() &&
+        get(areaAdminDocPath()).data.areaId == areaId &&
+        permissionField in get(areaAdminDocPath()).data &&
+        get(areaAdminDocPath()).data[permissionField] == true;
+    }
+
+    function isValidTimeStr(val) {
+      return val is string && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isOptionalTimeStr(data, field) {
+      return !(field in data) || data[field] == null || data[field] == '' || isValidTimeStr(data[field]);
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidCoord(lat, lng) {
+      return lat is number && lat >= -90 && lat <= 90 &&
+             lng is number && lng >= -180 && lng <= 180;
+    }
+
+    function containsNoSecrets(data) {
+      return !data.keys().hasAny([
+        'password', 'plainPassword', 'passwordHash', 'token', 'rawToken',
+        'invitationToken', 'tokenHash', 'secret', 'apiKey', 'accessToken', 'refreshToken'
+      ]);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160)) &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('areaId' in data) || data.areaId == null || (data.areaId is string && data.areaId.size() <= 128)) &&
+        (!('areaName' in data) || data.areaName == null || (data.areaName is string && data.areaName.size() <= 120)) &&
+        data.language in ['en', 'ur'] &&
+        data.role == 'user' &&
+        (!('status' in data) || data.status in ['active', 'inactive', 'suspended']) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAreaAdmin(data) {
+      return containsNoSecrets(data) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 100 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 100 &&
+        isValidId(data.areaId) &&
+        data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 120 &&
+        data.status in ['invitation_pending', 'awaiting_activation', 'pending_approval', 'active', 'rejected', 'suspended', 'revoked'] &&
+        data.activated is bool &&
+        data.superAdminApproved is bool &&
+        data.canApproveNewMasjids is bool &&
+        data.canApproveMasjidDetails is bool &&
+        data.canApprovePrayerTimings is bool &&
+        data.canManageRamadan is bool &&
+        data.canManageArea is bool &&
+        data.canViewReports is bool &&
+        data.canViewActivityHistory is bool &&
+        (!('activationDate' in data) || data.activationDate == null || (data.activationDate is string && data.activationDate.size() <= 40)) &&
+        (!('invitedBy' in data) || data.invitedBy == null || (data.invitedBy is string && data.invitedBy.size() <= 128)) &&
+        (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 160)) &&
+        (!('approvedAt' in data) || data.approvedAt == null || data.approvedAt is timestamp) &&
+        (!('activatedBy' in data) || data.activatedBy == null || (data.activatedBy is string && data.activatedBy.size() <= 160)) &&
+        (!('activatedAt' in data) || data.activatedAt == null || data.activatedAt is timestamp) &&
+        (!('lastLoginAt' in data) || data.lastLoginAt == null || data.lastLoginAt is timestamp) &&
+        (!('invitationId' in data) || data.invitationId == null || (data.invitationId is string && data.invitationId.size() <= 128)) &&
+        (!('invitationStatus' in data) || data.invitationStatus == null || data.invitationStatus in ['pending', 'sent', 'email_failed', 'accepted', 'expired', 'revoked']) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return containsNoSecrets(data) &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorRole in ['super_admin', 'area_admin', 'system'] &&
+        (!('actorEmail' in data) || data.actorEmail == null || (data.actorEmail is string && data.actorEmail.size() <= 160)) &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+        data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 80 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        (!('areaId' in data) || data.areaId == null || (data.areaId is string && data.areaId.size() <= 128)) &&
+        (!('summary' in data) || data.summary == null || (data.summary is string && data.summary.size() <= 500)) &&
+        (!('previousValues' in data) || data.previousValues == null || (data.previousValues is map && containsNoSecrets(data.previousValues))) &&
+        (!('newValues' in data) || data.newValues == null || (data.newValues is map && containsNoSecrets(data.newValues))) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidArea(data) {
+      return data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120 &&
+        data.nameUr is string && data.nameUr.size() >= 1 && data.nameUr.size() <= 120 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 100 &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 100 &&
+        isValidCoord(data.latitude, data.longitude) &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMasjid(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidId(data.areaId) &&
+        data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 120 &&
+        data.address is string && data.address.size() >= 4 && data.address.size() <= 300 &&
+        isValidCoord(data.latitude, data.longitude) &&
+        isValidTimeStr(data.fajr) &&
+        isValidTimeStr(data.zuhr) &&
+        isValidTimeStr(data.asr) &&
+        isValidTimeStr(data.maghrib) &&
+        isValidTimeStr(data.isha) &&
+        isOptionalTimeStr(data, 'jummah') &&
+        data.status == 'approved' &&
+        (!('submittedBy' in data) || data.submittedBy == null || (data.submittedBy is string && data.submittedBy.size() <= 128)) &&
+        (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMasjidSubmission(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidId(data.areaId) &&
+        data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 120 &&
+        data.address is string && data.address.size() >= 4 && data.address.size() <= 300 &&
+        isValidCoord(data.latitude, data.longitude) &&
+        isOptionalTimeStr(data, 'fajr') &&
+        isOptionalTimeStr(data, 'zuhr') &&
+        isOptionalTimeStr(data, 'asr') &&
+        isOptionalTimeStr(data, 'maghrib') &&
+        isOptionalTimeStr(data, 'isha') &&
+        isOptionalTimeStr(data, 'jummah') &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('reviewNote' in data) || data.reviewNote == null || (data.reviewNote is string && data.reviewNote.size() <= 300)) &&
+        (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTimingRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isValidId(data.masjidId) &&
+        data.masjidName is string && data.masjidName.size() >= 2 && data.masjidName.size() <= 120 &&
+        isValidId(data.areaId) &&
+        isValidTimeStr(data.fajr) &&
+        isValidTimeStr(data.zuhr) &&
+        isValidTimeStr(data.asr) &&
+        isValidTimeStr(data.maghrib) &&
+        isValidTimeStr(data.isha) &&
+        isOptionalTimeStr(data, 'jummah') &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('reviewNote' in data) || data.reviewNote == null || (data.reviewNote is string && data.reviewNote.size() <= 300)) &&
+        (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRamadanCalendar(data) {
+      return isValidId(data.areaId) &&
+        data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 120 &&
+        data.yearHijri is int && data.yearHijri >= 1440 && data.yearHijri <= 1600 &&
+        data.yearGregorian is int && data.yearGregorian >= 2020 && data.yearGregorian <= 2200 &&
+        data.entries is list && data.entries.size() <= 30 &&
+        (data.entries.size() == 0 || data.entries[0] is map) &&
+        data.status in ['pending', 'approved'] &&
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        (!('version' in data) || (data.version is int && data.version >= 1)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppSetting(data) {
+      return isValidTimestamp(data.updatedAt) &&
+        (!('globalOffset' in data) || (data.globalOffset is int && data.globalOffset >= -3 && data.globalOffset <= 3)) &&
+        (!('maxPersonalOffset' in data) || (data.maxPersonalOffset is int && data.maxPersonalOffset >= 0 && data.maxPersonalOffset <= 3)) &&
+        (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+        (!('fajrAllowed' in data) || data.fajrAllowed is bool) &&
+        (!('zuhrAllowed' in data) || data.zuhrAllowed is bool) &&
+        (!('asrAllowed' in data) || data.asrAllowed is bool) &&
+        (!('maghribAllowed' in data) || data.maghribAllowed is bool) &&
+        (!('ishaAllowed' in data) || data.ishaAllowed is bool) &&
+        (!('ramadanNotificationsAllowed' in data) || data.ramadanNotificationsAllowed is bool) &&
+        (!('sourceId' in data) || (data.sourceId is string && data.sourceId.size() <= 80)) &&
+        (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 240)) &&
+        (!('surahCount' in data) || data.surahCount == 114) &&
+        (!('paraCount' in data) || data.paraCount == 30) &&
+        (!('ayahCount' in data) || data.ayahCount == 6236) &&
+        (!('arabicOnlyVerified' in data) || data.arabicOnlyVerified is bool) &&
+        (!('checksumSha256' in data) || (data.checksumSha256 is string && data.checksumSha256.size() <= 128)) &&
+        (!('published' in data) || data.published is bool) &&
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    // --- Admin Registries (Super Admin managed only) ---
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create, update, delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    match /area_admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId) && isSuperAdmin() &&
+        incoming().keys().hasAll([
+          'userId', 'email', 'displayName', 'country', 'city', 'areaId', 'areaName',
+          'status', 'activated', 'superAdminApproved', 'canApproveNewMasjids', 'canApproveMasjidDetails',
+          'canApprovePrayerTimings', 'canManageRamadan', 'canManageArea',
+          'canViewReports', 'canViewActivityHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidAreaAdmin(incoming());
+      allow update: if isValidId(userId) && isSuperAdmin() &&
+        isValidAreaAdmin(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // --- Admin Invitations (Server-side Admin SDK writes only; hashed tokens hidden from all clients) ---
+    match /admin_invitations/{inviteId} {
+      allow read, write: if false;
+    }
+
+    // --- Server-side Rate Limit Buckets (strictly inaccessible to all clients) ---
+    match /rate_limits/{bucketId} {
+      allow read, write: if false;
+    }
+
+    // --- Protected Immutable Audit Logs (append-only, zero secrets allowed) ---
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && (
+        isSuperAdmin() ||
+        (resource.data.areaId is string && hasAreaPermission(resource.data.areaId, 'canViewActivityHistory'))
+      );
+      allow list: if isSuperAdmin() ||
+        (resource.data.areaId is string && hasAreaPermission(resource.data.areaId, 'canViewActivityHistory'));
+      allow create: if isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        (
+          (isSuperAdmin() && incoming().actorRole == 'super_admin') ||
+          (isActiveAreaAdmin() && incoming().actorRole == 'area_admin' &&
+            'areaId' in incoming() &&
+            incoming().areaId == get(areaAdminDocPath()).data.areaId)
+        );
+      allow update, delete: if false;
+    }
+
+    // --- Users (Private PII isolated per user) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().role == 'user' &&
+        incoming().keys().hasAll(['userId', 'displayName', 'language', 'role', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'areaId', 'areaName', 'language', 'role', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'areaId', 'areaName', 'language', 'updatedAt'])) ||
+          (isSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+    }
+
+    // --- Areas (Super Admin creates/deletes; Area Admin with canManageArea can update name/coords only) ---
+    match /areas/{areaId} {
+      allow get: if isSignedIn() && isValidId(areaId);
+      allow list: if isSignedIn() && (resource.data.active == true || isSuperAdmin());
+      allow create: if isValidId(areaId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['nameEn', 'nameUr', 'city', 'country', 'latitude', 'longitude', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['nameEn', 'nameUr', 'city', 'country', 'latitude', 'longitude', 'active', 'createdAt', 'updatedAt']) &&
+        isValidArea(incoming());
+      allow update: if isValidId(areaId) && isValidArea(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isSuperAdmin() ||
+          (hasAreaPermission(areaId, 'canManageArea') &&
+            incoming().active == existing().active &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameUr', 'latitude', 'longitude', 'updatedAt']))
+        );
+      allow delete: if isValidId(areaId) && isSuperAdmin();
+    }
+
+    // --- Approved Public Masjids (Granular per-permission enforcement) ---
+    match /masjids/{masjidId} {
+      allow get: if isSignedIn() && isValidId(masjidId) && (resource.data.status == 'approved' || isSuperAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'approved' || isSuperAdmin());
+
+      allow create: if isValidId(masjidId) &&
+        isSignedIn() &&
+        incoming().keys().hasAll(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'status', 'submittedBy', 'approvedBy', 'createdAt', 'updatedAt']) &&
+        isValidMasjid(incoming()) &&
+        (isSuperAdmin() || hasAreaPermission(incoming().areaId, 'canApproveNewMasjids'));
+
+      allow update: if isValidId(masjidId) &&
+        isSignedIn() &&
+        isValidMasjid(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isSuperAdmin() ||
+          (incoming().areaId == existing().areaId &&
+            hasAreaPermission(existing().areaId, 'canApproveMasjidDetails') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'areaName', 'address', 'latitude', 'longitude', 'approvedBy', 'updatedAt'])) ||
+          (incoming().areaId == existing().areaId &&
+            hasAreaPermission(existing().areaId, 'canApprovePrayerTimings') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'approvedBy', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(masjidId) && isSuperAdmin();
+    }
+
+    // --- Pending/Rejected Masjid Submissions (Isolated from public masjids) ---
+    match /masjid_submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isSignedIn() &&
+        (existing().userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(existing().areaId, 'canApproveNewMasjids'));
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canApproveNewMasjids'));
+
+      allow create: if isValidId(submissionId) &&
+        isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().keys().hasAll(['userId', 'name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'status', 'createdAt', 'updatedAt']) &&
+        isValidMasjidSubmission(incoming());
+
+      allow update: if isValidId(submissionId) &&
+        isSignedIn() &&
+        isValidMasjidSubmission(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isSuperAdmin() ||
+          (hasAreaPermission(existing().areaId, 'canApproveNewMasjids') &&
+            existing().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedBy', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(submissionId) && isSignedIn() &&
+        ((existing().userId == request.auth.uid && existing().status == 'pending') || isSuperAdmin());
+    }
+
+    // --- Pending/Rejected Prayer Timing Requests (Isolated from public masjids) ---
+    match /timing_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() &&
+        (existing().userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(existing().areaId, 'canApprovePrayerTimings'));
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canApprovePrayerTimings'));
+
+      allow create: if isValidId(requestId) &&
+        isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().keys().hasAll(['userId', 'masjidId', 'masjidName', 'areaId', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'masjidId', 'masjidName', 'areaId', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'status', 'createdAt', 'updatedAt']) &&
+        isValidTimingRequest(incoming()) &&
+        exists(/databases/$(database)/documents/masjids/$(incoming().masjidId));
+
+      allow update: if isValidId(requestId) &&
+        isSignedIn() &&
+        isValidTimingRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().masjidId == existing().masjidId &&
+        incoming().areaId == existing().areaId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isSuperAdmin() ||
+          (hasAreaPermission(existing().areaId, 'canApprovePrayerTimings') &&
+            existing().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedBy', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(requestId) && isSignedIn() &&
+        ((existing().userId == request.auth.uid && existing().status == 'pending') || isSuperAdmin());
+    }
+
+    // --- Ramadan Calendars (Permission-gated for Area Admins; public Android app sees approved ONLY) ---
+    match /ramadan_calendars/{calendarId} {
+      allow get: if isValidId(calendarId) && isSignedIn() &&
+        (resource.data.status == 'approved' || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canManageRamadan') || hasAreaPermission(resource.data.areaId, 'canViewReports'));
+      allow list: if isSignedIn() &&
+        (resource.data.status == 'approved' || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canManageRamadan') || hasAreaPermission(resource.data.areaId, 'canViewReports'));
+
+      allow create: if isValidId(calendarId) &&
+        isSignedIn() &&
+        incoming().keys().hasAll(['areaId', 'areaName', 'yearHijri', 'yearGregorian', 'entries', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['areaId', 'areaName', 'yearHijri', 'yearGregorian', 'entries', 'status', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidRamadanCalendar(incoming()) &&
+        (isSuperAdmin() || hasAreaPermission(incoming().areaId, 'canManageRamadan'));
+
+      allow update: if isValidId(calendarId) &&
+        isSignedIn() &&
+        isValidRamadanCalendar(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (isSuperAdmin() || (incoming().areaId == existing().areaId && hasAreaPermission(existing().areaId, 'canManageRamadan')));
+
+      allow delete: if isValidId(calendarId) && isSuperAdmin();
+    }
+
+    // --- Immutable Ramadan Calendar Version History (Server-side writes only) ---
+    match /ramadan_calendar_versions/{versionId} {
+      allow get: if isValidId(versionId) && isSignedIn() && (
+        isSuperAdmin() ||
+        (resource.data.areaId is string &&
+          (hasAreaPermission(resource.data.areaId, 'canManageRamadan') || hasAreaPermission(resource.data.areaId, 'canViewReports')))
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        (resource.data.areaId is string &&
+          (hasAreaPermission(resource.data.areaId, 'canManageRamadan') || hasAreaPermission(resource.data.areaId, 'canViewReports')))
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- Global App Settings (Super Admin write only) ---
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(settingId) && isSuperAdmin() &&
+        incoming().keys().hasOnly([
+          'globalOffset', 'maxPersonalOffset',
+          'notificationsEnabled', 'fajrAllowed', 'zuhrAllowed', 'asrAllowed', 'maghribAllowed', 'ishaAllowed', 'ramadanNotificationsAllowed',
+          'sourceId', 'sourceUrl', 'surahCount', 'paraCount', 'ayahCount', 'arabicOnlyVerified', 'checksumSha256', 'published',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        isValidAppSetting(incoming());
+      allow delete: if isValidId(settingId) && isSuperAdmin();
+    }
+
+    // --- System & Area Notifications (Super Admin write only; signed-in read) ---
+    match /system_notifications/{notificationId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(notificationId) && isSuperAdmin() &&
+        incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
+        incoming().body is string && incoming().body.size() >= 2 && incoming().body.size() <= 600 &&
+        incoming().audience in ['all', 'area'] &&
+        incoming().category in ['general', 'prayer', 'ramadan'] &&
+        (!('areaId' in incoming()) || incoming().areaId == null || (incoming().areaId is string && incoming().areaId.size() <= 128)) &&
+        (!('areaName' in incoming()) || incoming().areaName == null || (incoming().areaName is string && incoming().areaName.size() <= 120)) &&
+        incoming().deliveryStatus in ['queued', 'published', 'sent', 'failed'] &&
+        isValidTimestamp(incoming().createdAt);
+      allow delete: if isValidId(notificationId) && isSuperAdmin();
+    }
+  }
+}

@@ -1,0 +1,422 @@
+package com.example.ui.navigation
+
+import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Mosque
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.data.GhousiyaRepository
+import com.example.data.QuranRepository
+import com.example.data.UiState
+import com.example.data.UserPreferencesDataStore
+import com.example.ui.GhousiyaViewModel
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.HijriCalendarScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MasjidDetailScreen
+import com.example.ui.screens.MasjidsScreen
+import com.example.ui.screens.MyRequestsScreen
+import com.example.ui.screens.NotificationsSettingsScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.QiblaScreen
+import com.example.ui.screens.QuranScreen
+import com.example.ui.screens.RamadanCalendarScreen
+import com.example.ui.screens.SubmitMasjidScreen
+import com.example.ui.screens.SubmitTimingRequestScreen
+import com.example.ui.screens.TasbeehScreen
+import com.example.ui.theme.GhousiyaIslamicTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val HOME = "home"
+    const val MASJIDS = "masjids"
+    const val QURAN = "quran"
+    const val QIBLA = "qibla"
+    const val PROFILE = "profile"
+    const val TASBEEH = "tasbeeh"
+    const val HIJRI = "hijri_calendar"
+    const val RAMADAN = "ramadan_calendar"
+    const val NOTIFICATIONS = "notifications_settings"
+    const val MY_REQUESTS = "my_requests"
+    const val SUBMIT_MASJID = "submit_masjid"
+    const val MASJID_DETAIL = "masjid_detail/{masjidId}"
+    const val SUBMIT_TIMING = "submit_timing/{masjidId}"
+
+    fun masjidDetail(id: String) = "masjid_detail/$id"
+    fun submitTiming(id: String) = "submit_timing/$id"
+}
+
+private data class BottomNavTab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val tag: String
+)
+
+@Composable
+fun GhousiyaAppRoot() {
+    val context = LocalContext.current
+    val prefsStore = remember(context) { UserPreferencesDataStore(context.applicationContext) }
+    val preAuthPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = com.example.data.LocalUserPrefs())
+    val scope = rememberCoroutineScope()
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val isUrdu = preAuthPrefs.language == "ur"
+
+    GhousiyaIslamicTheme(isUrdu = isUrdu) {
+        val user = currentUser
+        if (user == null) {
+            AuthScreen(
+                isUrdu = isUrdu,
+                onToggleLanguage = {
+                    scope.launch { prefsStore.setLanguage(if (isUrdu) "en" else "ur") }
+                },
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+            )
+        } else {
+            key(user.uid) {
+                AuthenticatedAppContent(
+                    firebaseUser = user,
+                    onSignedOut = { currentUser = null }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedAppContent(
+    firebaseUser: FirebaseUser,
+    onSignedOut: () -> Unit
+) {
+    val currentUserId = firebaseUser.uid
+    val vm: GhousiyaViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) as Application
+                val dbId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                GhousiyaViewModel(
+                    repository = GhousiyaRepository(db),
+                    prefsStore = UserPreferencesDataStore(app),
+                    quranRepository = QuranRepository(app),
+                    currentUserId = currentUserId,
+                    appContext = app
+                )
+            }
+        }
+    )
+
+    LaunchedEffect(currentUserId) {
+        vm.ensureProfile(firebaseUser)
+    }
+
+    val strings = LocalAppStrings.current
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    val localPrefs by vm.localPrefs.collectAsStateWithLifecycle()
+    val userProfileState by vm.userProfile.collectAsStateWithLifecycle()
+    val areasState by vm.areas.collectAsStateWithLifecycle()
+    val masjidsState by vm.approvedMasjids.collectAsStateWithLifecycle()
+    val mySubmissionsState by vm.myMasjidSubmissions.collectAsStateWithLifecycle()
+    val myTimingRequestsState by vm.myTimingRequests.collectAsStateWithLifecycle()
+    val ramadanState by vm.ramadanCalendars.collectAsStateWithLifecycle()
+    val globalHijri by vm.globalHijriSettings.collectAsStateWithLifecycle()
+    val globalNotif by vm.globalNotificationSettings.collectAsStateWithLifecycle()
+    val surahs by vm.surahs.collectAsStateWithLifecycle()
+    val paras by vm.paras.collectAsStateWithLifecycle()
+    val quranLoading by vm.quranLoading.collectAsStateWithLifecycle()
+
+    val toggleLanguage = {
+        vm.setLanguage(if (localPrefs.language == "ur") "en" else "ur")
+    }
+
+    val topLevelTabs = remember(strings) {
+        listOf(
+            BottomNavTab(Routes.HOME, strings.navHome, Icons.Default.Home, "tab_home"),
+            BottomNavTab(Routes.MASJIDS, strings.navMasjids, Icons.Default.Mosque, "tab_masjids"),
+            BottomNavTab(Routes.QURAN, strings.navQuran, Icons.Default.MenuBook, "tab_quran"),
+            BottomNavTab(Routes.QIBLA, strings.navQibla, Icons.Default.Explore, "tab_qibla"),
+            BottomNavTab(Routes.PROFILE, strings.navProfile, Icons.Default.Person, "tab_profile")
+        )
+    }
+
+    val showChrome = currentRoute in topLevelTabs.map { it.route }
+
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        val navHostContent: @Composable (Modifier) -> Unit = { mod ->
+            NavHost(
+                navController = navController,
+                startDestination = Routes.HOME,
+                modifier = mod
+            ) {
+                composable(Routes.HOME) {
+                    HomeScreen(
+                        prefs = localPrefs,
+                        globalHijriOffset = globalHijri.globalOffset.toInt(),
+                        onToggleLanguage = toggleLanguage,
+                        onOpenMasjids = { navigateToTab(Routes.MASJIDS) },
+                        onOpenPrayerTimings = {
+                            if (localPrefs.selectedMasjidId.isNotBlank()) {
+                                navController.navigate(Routes.masjidDetail(localPrefs.selectedMasjidId))
+                            } else {
+                                navigateToTab(Routes.MASJIDS)
+                            }
+                        },
+                        onOpenQibla = { navigateToTab(Routes.QIBLA) },
+                        onOpenTasbeeh = { navController.navigate(Routes.TASBEEH) },
+                        onOpenHijriCalendar = { navController.navigate(Routes.HIJRI) },
+                        onOpenQuran = { navigateToTab(Routes.QURAN) },
+                        onOpenRamadan = { navController.navigate(Routes.RAMADAN) },
+                        onOpenMyRequests = { navController.navigate(Routes.MY_REQUESTS) },
+                        onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) }
+                    )
+                }
+
+                composable(Routes.MASJIDS) {
+                    MasjidsScreen(
+                        masjidsState = masjidsState,
+                        onSelectMasjid = { navController.navigate(Routes.masjidDetail(it.id)) },
+                        onSubmitNewMasjid = { navController.navigate(Routes.SUBMIT_MASJID) }
+                    )
+                }
+
+                composable(Routes.QURAN) {
+                    QuranScreen(
+                        surahs = surahs,
+                        paras = paras,
+                        isLoading = quranLoading,
+                        lastReadSurah = localPrefs.lastReadSurah,
+                        lastReadAyah = localPrefs.lastReadAyah,
+                        fontSizeSp = localPrefs.quranFontSizeSp,
+                        onLoadQuran = { vm.loadQuranIfNeeded() },
+                        onChangeFontSize = { vm.setQuranFontSize(it) },
+                        onBookmark = { s, a -> vm.saveQuranBookmark(s, a) }
+                    )
+                }
+
+                composable(Routes.QIBLA) {
+                    QiblaScreen()
+                }
+
+                composable(Routes.PROFILE) {
+                    ProfileScreen(
+                        firebaseUser = firebaseUser,
+                        profileState = userProfileState,
+                        currentLanguage = localPrefs.language,
+                        onToggleLanguage = toggleLanguage,
+                        onSaveProfile = { name, phone, areaId, areaName, lang ->
+                            vm.updateProfile(name, phone, areaId, areaName, lang)
+                        },
+                        onOpenMyRequests = { navController.navigate(Routes.MY_REQUESTS) },
+                        onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                        onSignedOut = onSignedOut
+                    )
+                }
+
+                composable(Routes.TASBEEH) {
+                    TasbeehScreen(
+                        count = localPrefs.tasbeehCount,
+                        onIncrement = { vm.incrementTasbeeh() },
+                        onReset = { vm.resetTasbeeh() },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.HIJRI) {
+                    HijriCalendarScreen(
+                        globalOffset = globalHijri.globalOffset.toInt(),
+                        personalOffset = localPrefs.personalHijriOffset,
+                        onChangePersonalOffset = { vm.setPersonalHijriOffset(it) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.RAMADAN) {
+                    RamadanCalendarScreen(
+                        areasState = areasState,
+                        calendarsState = ramadanState,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.NOTIFICATIONS) {
+                    NotificationsSettingsScreen(
+                        prefs = localPrefs,
+                        globalSettings = globalNotif,
+                        onTogglePrayer = { p, enabled -> vm.setPrayerNotification(p, enabled) },
+                        onOpenMasjids = { navigateToTab(Routes.MASJIDS) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.MY_REQUESTS) {
+                    MyRequestsScreen(
+                        masjidSubmissionsState = mySubmissionsState,
+                        timingRequestsState = myTimingRequestsState,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.SUBMIT_MASJID) {
+                    SubmitMasjidScreen(
+                        areasState = areasState,
+                        onSubmit = { name, areaId, areaName, address, lat, lng, f, z, a, m, i, j ->
+                            vm.submitNewMasjid(name, areaId, areaName, address, lat, lng, f, z, a, m, i, j)
+                        },
+                        onSubmitted = {
+                            navController.popBackStack()
+                            navController.navigate(Routes.MY_REQUESTS)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.MASJID_DETAIL) { entry ->
+                    val masjidId = entry.arguments?.getString("masjidId") ?: ""
+                    val list = (masjidsState as? UiState.Success)?.data.orEmpty()
+                    val masjid = list.firstOrNull { it.id == masjidId }
+                    if (masjid != null) {
+                        val pendingReq = (myTimingRequestsState as? UiState.Success)?.data
+                            ?.firstOrNull { it.masjidId == masjid.id && it.status == "pending" }
+                        MasjidDetailScreen(
+                            masjid = masjid,
+                            isSelectedForNotifications = localPrefs.selectedMasjidId == masjid.id,
+                            pendingRequestForMasjid = pendingReq,
+                            onEnableNotifications = { vm.selectMasjidForNotifications(masjid) },
+                            onRequestTimingChange = { navController.navigate(Routes.submitTiming(masjid.id)) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize())
+                    }
+                }
+
+                composable(Routes.SUBMIT_TIMING) { entry ->
+                    val masjidId = entry.arguments?.getString("masjidId") ?: ""
+                    val list = (masjidsState as? UiState.Success)?.data.orEmpty()
+                    val masjid = list.firstOrNull { it.id == masjidId }
+                    if (masjid != null) {
+                        SubmitTimingRequestScreen(
+                            masjid = masjid,
+                            onSubmit = { m, f, z, a, mg, i, j ->
+                                vm.submitTimingRequest(m, f, z, a, mg, i, j)
+                            },
+                            onSubmitted = {
+                                navController.popBackStack()
+                                navController.navigate(Routes.MY_REQUESTS)
+                            },
+                            onBack = { navController.popBackStack() }
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+
+        if (useRail && showChrome) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                    topLevelTabs.forEach { tab ->
+                        NavigationRailItem(
+                            selected = currentRoute == tab.route,
+                            onClick = { navigateToTab(tab.route) },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                            modifier = Modifier.testTag(tab.tag)
+                        )
+                    }
+                }
+                navHostContent(Modifier.weight(1f))
+            }
+        } else {
+            Scaffold(
+                bottomBar = {
+                    if (showChrome) {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            topLevelTabs.forEach { tab ->
+                                NavigationBarItem(
+                                    selected = currentRoute == tab.route,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    modifier = Modifier.testTag(tab.tag)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                navHostContent(Modifier.padding(innerPadding))
+            }
+        }
+    }
+}

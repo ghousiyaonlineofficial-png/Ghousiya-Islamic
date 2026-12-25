@@ -1,0 +1,528 @@
+import { FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  User,
+} from "firebase/auth";
+import { collection, doc, limit, onSnapshot, orderBy, query } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import {
+  Bell,
+  BookOpenCheck,
+  Building2,
+  Calendar,
+  CalendarDays,
+  CheckSquare,
+  ClipboardList,
+  Globe,
+  KeyRound,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  MapPin,
+  Menu,
+  Shield,
+  UserCheck,
+  Users,
+  X,
+} from "lucide-react";
+import { auth, db, functions, isFirebaseConfigured, SUPER_ADMIN_EMAIL } from "./firebase";
+import { SA_STRINGS } from "./i18n";
+import { AreaAdminsView } from "./components/AreaAdminsView";
+import { AreasView } from "./components/AreasView";
+import { ApprovalsView, MasjidsView } from "./components/MasjidsAndApprovalsView";
+import { HijriCalendarView, NotificationsView, QuranManagementView } from "./components/NotificationsAndQuranView";
+import { AuditView, RamadanView } from "./components/RamadanSettingsAuditView";
+import { UsersView } from "./components/UsersView";
+import type {
+  AreaAdminRecord,
+  AreaItem,
+  AuditLogEntry,
+  GlobalHijriSettings,
+  GlobalNotificationSettings,
+  Language,
+  Masjid,
+  MasjidSubmission,
+  QuranSourceSettings,
+  RamadanCalendar,
+  RamadanCalendarVersion,
+  SuperTab,
+  SystemNotificationRecord,
+  TimingRequest,
+  UserProfileRecord,
+} from "./types";
+
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
+const SESSION_KEY = "ghousiya_sa_session_start";
+const LANG_KEY = "ghousiya_sa_lang";
+
+export default function App() {
+  const [lang, setLang] = useState<Language>(() => (localStorage.getItem(LANG_KEY) === "ur" ? "ur" : "en"));
+  const t = SA_STRINGS[lang];
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"login" | "forgot">("login");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<SuperTab>("overview");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  const [users, setUsers] = useState<UserProfileRecord[]>([]);
+  const [areaAdmins, setAreaAdmins] = useState<AreaAdminRecord[]>([]);
+  const [areas, setAreas] = useState<AreaItem[]>([]);
+  const [masjids, setMasjids] = useState<Masjid[]>([]);
+  const [submissions, setSubmissions] = useState<MasjidSubmission[]>([]);
+  const [timingRequests, setTimingRequests] = useState<TimingRequest[]>([]);
+  const [ramadanCalendars, setRamadanCalendars] = useState<RamadanCalendar[]>([]);
+  const [ramadanVersions, setRamadanVersions] = useState<RamadanCalendarVersion[]>([]);
+  const [sentNotifications, setSentNotifications] = useState<SystemNotificationRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [hijriSettings, setHijriSettings] = useState<GlobalHijriSettings>({ globalOffset: 0, maxPersonalOffset: 2 });
+  const [notifSettings, setNotifSettings] = useState<GlobalNotificationSettings>({
+    notificationsEnabled: true,
+    fajrAllowed: true,
+    zuhrAllowed: true,
+    asrAllowed: true,
+    maghribAllowed: true,
+    ishaAllowed: true,
+    ramadanNotificationsAllowed: true,
+  });
+  const [quranSettings, setQuranSettings] = useState<QuranSourceSettings>({
+    sourceId: "quran-uthmani",
+    sourceUrl: "https://api.alquran.cloud/v1/quran/quran-uthmani",
+    surahCount: 114,
+    paraCount: 30,
+    ayahCount: 6236,
+    arabicOnlyVerified: true,
+    checksumSha256: "",
+    published: true,
+  });
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "ur" ? "rtl" : "ltr";
+    localStorage.setItem(LANG_KEY, lang);
+  }, [lang]);
+
+  const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
+
+  const notify = (msg: string, isError = false) => {
+    setToast({ msg, isError });
+    window.setTimeout(() => setToast(null), 5000);
+  };
+
+  // Strict server-enforced claim / backend verification (no email-only frontend bypass!)
+  useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
+    return onAuthStateChanged(auth, async (current) => {
+      if (current) {
+        const idToken = await current.getIdTokenResult();
+        const hasClaim = idToken.claims.role === "super_admin";
+        if (!hasClaim || !current.emailVerified) {
+          // Verify with backend callable as secondary authority check before rejecting
+          let backendVerified = false;
+          if (functions) {
+            try {
+              const verifyFn = httpsCallable(functions, "verifySuperAdminSession");
+              await verifyFn({});
+              backendVerified = true;
+            } catch {
+              backendVerified = false;
+            }
+          }
+          if (!backendVerified) {
+            setAuthError(`Access denied. Server-verified Super Admin role required (${SUPER_ADMIN_EMAIL}).`);
+            await signOut(auth);
+            setUser(null);
+            setAuthReady(true);
+            return;
+          }
+        }
+        if (!sessionStorage.getItem(SESSION_KEY)) {
+          sessionStorage.setItem(SESSION_KEY, String(Date.now()));
+        }
+        lastActivityRef.current = Date.now();
+        setAuthError(null);
+        setUser(current);
+      } else {
+        sessionStorage.removeItem(SESSION_KEY);
+        setUser(null);
+      }
+      setAuthReady(true);
+    });
+  }, []);
+
+  // Enforce idle & absolute session expiration
+  useEffect(() => {
+    if (!user || !auth) return;
+    const markActive = () => { lastActivityRef.current = Date.now(); };
+    window.addEventListener("pointerdown", markActive);
+    window.addEventListener("keydown", markActive);
+    const interval = window.setInterval(async () => {
+      const start = Number(sessionStorage.getItem(SESSION_KEY) || Date.now());
+      if (Date.now() - lastActivityRef.current > IDLE_TIMEOUT_MS || Date.now() - start > MAX_SESSION_MS) {
+        sessionStorage.removeItem(SESSION_KEY);
+        setAuthError("Your session expired for security. Please sign in again.");
+        await signOut(auth);
+      }
+    }, 30_000);
+    return () => {
+      window.removeEventListener("pointerdown", markActive);
+      window.removeEventListener("keydown", markActive);
+      window.clearInterval(interval);
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || !db) return;
+    const unsubs = [
+      onSnapshot(collection(db, "users"), (s) =>
+        setUsers(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserProfileRecord, "id">) })))
+      ),
+      onSnapshot(collection(db, "area_admins"), (s) =>
+        setAreaAdmins(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AreaAdminRecord, "id">) })))
+      ),
+      onSnapshot(collection(db, "areas"), (s) =>
+        setAreas(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AreaItem, "id">) })))
+      ),
+      onSnapshot(collection(db, "masjids"), (s) =>
+        setMasjids(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Masjid, "id">) })))
+      ),
+      onSnapshot(collection(db, "masjid_submissions"), (s) =>
+        setSubmissions(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MasjidSubmission, "id">) })))
+      ),
+      onSnapshot(collection(db, "timing_requests"), (s) =>
+        setTimingRequests(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TimingRequest, "id">) })))
+      ),
+      onSnapshot(collection(db, "ramadan_calendars"), (s) =>
+        setRamadanCalendars(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RamadanCalendar, "id">) })))
+      ),
+      onSnapshot(collection(db, "ramadan_calendar_versions"), (s) => {
+        const list = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RamadanCalendarVersion, "id">) }));
+        list.sort((a, b) => (b.archivedAt?.seconds ?? 0) - (a.archivedAt?.seconds ?? 0));
+        setRamadanVersions(list);
+      }),
+      onSnapshot(query(collection(db, "system_notifications"), orderBy("createdAt", "desc"), limit(50)), (s) =>
+        setSentNotifications(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SystemNotificationRecord, "id">) })))
+      ),
+      onSnapshot(query(collection(db, "audit_logs"), orderBy("createdAt", "desc"), limit(200)), (s) =>
+        setAuditLogs(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLogEntry, "id">) })))
+      ),
+      onSnapshot(doc(db, "app_settings", "hijri_global"), (snap) => {
+        if (snap.exists()) setHijriSettings(snap.data() as GlobalHijriSettings);
+      }),
+      onSnapshot(doc(db, "app_settings", "notifications_global"), (snap) => {
+        if (snap.exists()) setNotifSettings(snap.data() as GlobalNotificationSettings);
+      }),
+      onSnapshot(doc(db, "app_settings", "quran_source"), (snap) => {
+        if (snap.exists()) setQuranSettings(snap.data() as QuranSourceSettings);
+      }),
+    ];
+    return () => unsubs.forEach((u) => u());
+  }, [user]);
+
+  const pendingMasjids = submissions.filter((s) => s.status === "pending").length;
+  const pendingTimings = timingRequests.filter((r) => r.status === "pending").length;
+  const pendingAdminApps = areaAdmins.filter((a) => !a.superAdminApproved && a.status !== "rejected" && a.status !== "revoked").length;
+  const pendingTotal = useMemo(() => pendingMasjids + pendingTimings + pendingAdminApps, [pendingMasjids, pendingTimings, pendingAdminApps]);
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!auth) return;
+    setAuthError(null);
+    setAuthMessage(null);
+    setAuthBusy(true);
+    const normalized = email.trim().toLowerCase();
+    try {
+      await signInWithEmailAndPassword(auth, normalized, password);
+      setPassword("");
+      if (functions) {
+        try {
+          const verifyFn = httpsCallable(functions, "verifySuperAdminSession");
+          await verifyFn({});
+        } catch (err: unknown) {
+          setAuthError(err instanceof Error ? err.message : "Super Admin verification failed.");
+          await signOut(auth);
+        }
+      }
+    } catch {
+      setAuthError("Invalid email or password, or account not yet provisioned as Super Admin.");
+      if (functions) {
+        const logFail = httpsCallable(functions, "reportFailedLogin");
+        logFail({ email: normalized, panel: "super_admin" }).catch(() => {});
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!auth) return;
+    setAuthError(null);
+    setAuthMessage(null);
+    setAuthBusy(true);
+    const normalized = email.trim().toLowerCase();
+    try {
+      if (functions) {
+        const fn = httpsCallable<{ email: string; panel: string }, { ok: boolean; useClientReset?: boolean }>(
+          functions,
+          "requestSecurePasswordReset"
+        );
+        const res = await fn({ email: normalized, panel: "super_admin" });
+        if (res.data.useClientReset) await sendPasswordResetEmail(auth, normalized).catch(() => {});
+      } else {
+        await sendPasswordResetEmail(auth, normalized).catch(() => {});
+      }
+      setAuthMessage("If this email is registered with the Super Admin Panel, a secure password reset link has been sent.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  if (!isFirebaseConfigured) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card">
+          <div className="auth-crest"><Shield size={28} /></div>
+          <h1>{t.brandTitle}</h1>
+          <span className="auth-badge">{t.panelTitle}</span>
+          <p className="auth-desc">Copy <code>.env.example</code> to <code>.env.local</code> and add your Firebase Web App credentials.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <div className="auth-wrapper"><div className="auth-card"><h1>{t.loading}</h1></div></div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card" style={{ textAlign: "start" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+            <button type="button" className="btn btn-outline btn-sm" onClick={toggleLanguage}>
+              <Globe size={14} /> {t.langSwitch}
+            </button>
+          </div>
+          <div style={{ textAlign: "center" }}>
+            <div className="auth-crest"><Shield size={28} /></div>
+            <h1>{t.brandTitle}</h1>
+            <span className="auth-badge">{t.panelTitle}</span>
+            <p className="auth-desc" style={{ marginBottom: 18 }}>{t.signInTitle}</p>
+          </div>
+
+          {authError && <div className="alert alert-error">{authError}</div>}
+          {authMessage && <div className="alert alert-ok">{authMessage}</div>}
+
+          {authMode === "login" ? (
+            <form onSubmit={handleLogin}>
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label htmlFor="sa-email">Super Admin Email</label>
+                <input id="sa-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </div>
+              <div className="field" style={{ marginBottom: 16 }}>
+                <label htmlFor="sa-password">Password</label>
+                <input id="sa-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              </div>
+              <button type="submit" className="btn btn-primary btn-full" disabled={authBusy}>
+                <Lock size={16} /> {authBusy ? t.verifying : t.signInBtn}
+              </button>
+              <button type="button" className="btn btn-outline btn-full" style={{ marginTop: 10 }} onClick={() => { setAuthMode("forgot"); setAuthError(null); setAuthMessage(null); }}>
+                <KeyRound size={15} /> {t.forgotPassword}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleForgotPassword}>
+              <div className="field" style={{ marginBottom: 16 }}>
+                <label htmlFor="sa-reset-email">Super Admin Email</label>
+                <input id="sa-reset-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </div>
+              <button type="submit" className="btn btn-primary btn-full" disabled={authBusy}>
+                {authBusy ? t.sending : t.sendReset}
+              </button>
+              <button type="button" className="btn btn-outline btn-full" style={{ marginTop: 10 }} onClick={() => { setAuthMode("login"); setAuthError(null); setAuthMessage(null); }}>
+                {t.backToSignIn}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const navItems: { id: SuperTab; label: string; icon: ReactNode; badge?: number }[] = [
+    { id: "overview", label: t.navOverview, icon: <LayoutDashboard size={18} /> },
+    { id: "users", label: t.navUsers, icon: <UserCheck size={18} /> },
+    { id: "area_admins", label: t.navAreaAdmins, icon: <Users size={18} />, badge: pendingAdminApps },
+    { id: "areas", label: t.navAreas, icon: <MapPin size={18} /> },
+    { id: "masjids", label: t.navMasjids, icon: <Building2 size={18} /> },
+    { id: "approvals", label: t.navApprovals, icon: <CheckSquare size={18} />, badge: pendingMasjids + pendingTimings },
+    { id: "ramadan", label: t.navRamadan, icon: <Calendar size={18} /> },
+    { id: "hijri", label: t.navHijri, icon: <CalendarDays size={18} /> },
+    { id: "notifications", label: t.navNotifications, icon: <Bell size={18} /> },
+    { id: "quran", label: t.navQuran, icon: <BookOpenCheck size={18} /> },
+    { id: "audit", label: t.navAudit, icon: <ClipboardList size={18} /> },
+  ];
+
+  return (
+    <>
+      <div className="mobile-topbar">
+        <strong className="brand-title">{t.brandTitle}</strong>
+        <div className="actions-row">
+          <button className="btn btn-outline btn-sm" style={{ color: "#fff", borderColor: "rgba(255,255,255,0.3)" }} onClick={toggleLanguage}>
+            <Globe size={14} /> {t.langSwitch}
+          </button>
+          <button className="btn btn-outline btn-sm" style={{ color: "#fff", borderColor: "rgba(255,255,255,0.3)" }} onClick={() => setMenuOpen(!menuOpen)}>
+            {menuOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
+        </div>
+      </div>
+
+      <div className="shell">
+        <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
+          <div className="brand">
+            <div className="brand-title">{t.brandTitle}</div>
+            <div className="brand-sub">{t.panelTitle}</div>
+          </div>
+
+          <nav className="nav-list">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                className={`nav-item ${tab === item.id ? "active" : ""}`}
+                onClick={() => { setTab(item.id); setMenuOpen(false); }}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+                {item.badge && item.badge > 0 ? <span className="nav-badge">{item.badge}</span> : null}
+              </button>
+            ))}
+          </nav>
+
+          <div className="sidebar-footer">
+            <div className="sidebar-user">{user.email}</div>
+            <button className="btn btn-outline btn-full" style={{ color: "#fff", borderColor: "rgba(255,255,255,0.28)", marginBottom: 8 }} onClick={toggleLanguage}>
+              <Globe size={15} /> {t.langSwitch}
+            </button>
+            <button className="btn btn-outline btn-full" style={{ color: "#fff", borderColor: "rgba(255,255,255,0.28)" }} onClick={() => auth && signOut(auth)}>
+              <LogOut size={16} /> {t.signOut}
+            </button>
+          </div>
+        </aside>
+
+        <main className="main">
+          {toast && <div className={`alert ${toast.isError ? "alert-error" : "alert-ok"}`}>{toast.msg}</div>}
+
+          {tab === "overview" && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h2>{t.overviewTitle}</h2>
+                  <p>{t.overviewSub}</p>
+                </div>
+              </div>
+
+              <div className="stats-grid">
+                <div className="stat-card"><div className="stat-label">{t.kpiUsers}</div><div className="stat-value">{users.length}</div></div>
+                <div className="stat-card"><div className="stat-label">{t.kpiApprovedMasjids}</div><div className="stat-value">{masjids.length}</div></div>
+                <div className="stat-card gold"><div className="stat-label">{t.kpiPendingMasjids}</div><div className="stat-value">{pendingMasjids}</div></div>
+                <div className="stat-card gold"><div className="stat-label">{t.kpiPendingTimings}</div><div className="stat-value">{pendingTimings}</div></div>
+                <div className="stat-card"><div className="stat-label">{t.kpiTotalAreaAdmins}</div><div className="stat-value">{areaAdmins.length}</div></div>
+                <div className="stat-card"><div className="stat-label">{t.kpiActiveAreaAdmins}</div><div className="stat-value">{areaAdmins.filter((a) => a.status === "active").length}</div></div>
+                <div className="stat-card gold"><div className="stat-label">{t.kpiPendingAdminApps}</div><div className="stat-value">{pendingAdminApps}</div></div>
+                <div className="stat-card"><div className="stat-label">{t.kpiAreas}</div><div className="stat-value">{areas.length}</div></div>
+                <div className="stat-card"><div className="stat-label">{t.kpiRamadan}</div><div className="stat-value">{ramadanCalendars.filter((c) => c.status === "approved").length} / {ramadanCalendars.length}</div></div>
+                <div className="stat-card gold">
+                  <div className="stat-label">{t.kpiNotifications}</div>
+                  <div className="stat-value" style={{ fontSize: "1.45rem" }}>
+                    {notifSettings.notificationsEnabled ? t.enabled : t.disabled}
+                  </div>
+                </div>
+              </div>
+
+              <div className="card">
+                <h3>{t.recentAudit} ({pendingTotal} pending total)</h3>
+                {auditLogs.length === 0 ? (
+                  <div className="empty-state">No activity logged yet.</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Action</th><th>Role</th><th>Summary</th><th>Time</th></tr></thead>
+                      <tbody>
+                        {auditLogs.slice(0, 8).map((log) => (
+                          <tr key={log.id}>
+                            <td><span className="pill pill-neutral">{log.action}</span></td>
+                            <td>{log.actorRole}</td>
+                            <td>{log.summary || "—"}</td>
+                            <td style={{ color: "var(--muted)", fontSize: "0.82rem" }}>
+                              {log.createdAt?.toDate ? log.createdAt.toDate().toLocaleString() : "Just now"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === "users" && (
+            <UsersView users={users} submissions={submissions} timingRequests={timingRequests} onNotify={notify} t={t} />
+          )}
+
+          {tab === "area_admins" && (
+            <AreaAdminsView areaAdmins={areaAdmins} auditLogs={auditLogs} areas={areas} onNotify={notify} />
+          )}
+
+          {tab === "areas" && (
+            <AreasView areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+          )}
+
+          {tab === "masjids" && (
+            <MasjidsView masjids={masjids} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+          )}
+
+          {tab === "approvals" && (
+            <ApprovalsView submissions={submissions} timingRequests={timingRequests} masjids={masjids} onNotify={notify} />
+          )}
+
+          {tab === "ramadan" && (
+            <RamadanView calendars={ramadanCalendars} versions={ramadanVersions} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+          )}
+
+          {tab === "hijri" && (
+            <HijriCalendarView hijri={hijriSettings} auditLogs={auditLogs} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
+          )}
+
+          {tab === "notifications" && (
+            <NotificationsView notifications={notifSettings} sentList={sentNotifications} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
+          )}
+
+          {tab === "quran" && (
+            <QuranManagementView quran={quranSettings} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
+          )}
+
+          {tab === "audit" && <AuditView logs={auditLogs} />}
+        </main>
+      </div>
+    </>
+  );
+}

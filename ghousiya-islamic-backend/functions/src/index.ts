@@ -1,0 +1,1524 @@
+import * as admin from "firebase-admin";
+import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
+import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
+import { sendMailViaSmtp } from "./email";
+import {
+  ADMIN_STATUSES,
+  AdminStatus,
+  INVITATION_TTL_HOURS,
+  PERMISSION_KEYS,
+  PermissionKey,
+  PermissionMap,
+  buildInvitationEmail,
+  buildPasswordResetEmail,
+  extractEnabledPermissionLabels,
+  generateInviteToken,
+  isValidSlug,
+  isValidTime,
+  normalizePermissions,
+  sanitizeAuditMap,
+  timingSafeHashMatch,
+  validateStrongPassword,
+} from "./security";
+
+admin.initializeApp();
+
+const DATABASE_ID =
+  process.env.FIRESTORE_DATABASE_ID ||
+  "ai-studio-android-ghousiya-aca9c3a3-7865-4f1a-9487-487f7dcd47ec";
+const SUPER_ADMIN_EMAIL = (
+  process.env.SUPER_ADMIN_EMAIL || "ghousiyaonlineofficial@gmail.com"
+).toLowerCase();
+const SUPER_ADMIN_APP_URL = (
+  process.env.SUPER_ADMIN_APP_URL || "https://super-admin.ghousiyaislamic.example"
+).replace(/\/+$/, "");
+const AREA_ADMIN_APP_URL = (
+  process.env.AREA_ADMIN_APP_URL || "https://area-admin.ghousiyaislamic.example"
+).replace(/\/+$/, "");
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || SUPER_ADMIN_EMAIL;
+
+const db = getFirestore(DATABASE_ID);
+
+async function enforceRateLimit(bucketKey: string, maxRequests: number, windowSeconds: number) {
+  const ref = db.collection("rate_limits").doc(bucketKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120));
+  const nowMs = Date.now();
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) {
+      tx.set(ref, { count: 1, resetAtMs: nowMs + windowSeconds * 1000 });
+      return;
+    }
+    const data = snap.data()!;
+    if (nowMs >= Number(data.resetAtMs || 0)) {
+      tx.set(ref, { count: 1, resetAtMs: nowMs + windowSeconds * 1000 });
+      return;
+    }
+    const next = Number(data.count || 0) + 1;
+    if (next > maxRequests) {
+      throw new HttpsError("resource-exhausted", "Too many requests. Please wait and try again.");
+    }
+    tx.update(ref, { count: next });
+  });
+}
+
+async function requireSuperAdmin(request: CallableRequest<unknown>): Promise<{ uid: string; email: string }> {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Authentication is required.");
+  }
+  const email = (request.auth.token.email || "").toLowerCase();
+  const emailVerified = request.auth.token.email_verified === true;
+  if (email === SUPER_ADMIN_EMAIL && emailVerified) {
+    return { uid: request.auth.uid, email };
+  }
+  if (request.auth.token.role === "super_admin") {
+    const adminDoc = await db.collection("admins").doc(request.auth.uid).get();
+    if (adminDoc.exists) {
+      return { uid: request.auth.uid, email };
+    }
+  }
+  throw new HttpsError("permission-denied", "Super Admin authority is required.");
+}
+
+async function requireActiveAreaAdminPermission(
+  request: CallableRequest<unknown>,
+  areaId: string,
+  permission: PermissionKey
+): Promise<{ uid: string; email: string; isSuper: boolean }> {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Authentication is required.");
+  }
+  const email = (request.auth.token.email || "").toLowerCase();
+  const isSuper =
+    (email === SUPER_ADMIN_EMAIL && request.auth.token.email_verified === true) ||
+    (request.auth.token.role === "super_admin" &&
+      (await db.collection("admins").doc(request.auth.uid).get()).exists);
+
+  if (isSuper) {
+    return { uid: request.auth.uid, email, isSuper: true };
+  }
+
+  const snap = await db.collection("area_admins").doc(request.auth.uid).get();
+  const aa = snap.data();
+  if (!aa || aa.status !== "active" || aa.activated !== true || aa.superAdminApproved !== true) {
+    throw new HttpsError("permission-denied", "Approved, activated, and active Area Admin account required.");
+  }
+  if (aa.areaId !== areaId) {
+    throw new HttpsError("permission-denied", "Access denied outside your assigned area.");
+  }
+  if (aa[permission] !== true) {
+    throw new HttpsError("permission-denied", `Missing required permission: ${permission}.`);
+  }
+  return { uid: request.auth.uid, email, isSuper: false };
+}
+
+async function writeAuditLog(params: {
+  actorUid: string;
+  actorRole: "super_admin" | "area_admin" | "system";
+  actorEmail?: string;
+  action: string;
+  targetCollection: string;
+  targetId: string;
+  areaId?: string;
+  summary: string;
+  previousValues?: Record<string, unknown> | null;
+  newValues?: Record<string, unknown> | null;
+}) {
+  await db.collection("audit_logs").add({
+    actorUid: params.actorUid,
+    actorRole: params.actorRole,
+    actorEmail: params.actorEmail || null,
+    action: params.action,
+    targetCollection: params.targetCollection,
+    targetId: params.targetId,
+    areaId: params.areaId || null,
+    summary: params.summary.slice(0, 500),
+    previousValues: sanitizeAuditMap(params.previousValues),
+    newValues: sanitizeAuditMap(params.newValues),
+    createdAt: FieldValue.serverTimestamp(),
+  });
+}
+
+async function issueSingleUseInvitation(params: {
+  userId: string;
+  email: string;
+  displayName: string;
+  country: string;
+  city: string;
+  areaId: string;
+  areaName: string;
+  permissions: PermissionMap;
+  createdBy: string;
+}) {
+  // Revoke any previous pending invitations for this user so only the latest link works
+  const oldInvites = await db
+    .collection("admin_invitations")
+    .where("userId", "==", params.userId)
+    .where("status", "==", "pending")
+    .get();
+
+  const batch = db.batch();
+  oldInvites.forEach((docSnap) => {
+    batch.update(docSnap.ref, { status: "revoked", used: true, updatedAt: FieldValue.serverTimestamp() });
+  });
+
+  const { rawToken, tokenHash } = generateInviteToken();
+  const expiresAt = Timestamp.fromMillis(Date.now() + INVITATION_TTL_HOURS * 3600 * 1000);
+  const inviteRef = db.collection("admin_invitations").doc();
+
+  batch.set(inviteRef, {
+    userId: params.userId,
+    email: params.email,
+    displayName: params.displayName,
+    country: params.country,
+    city: params.city,
+    areaId: params.areaId,
+    areaName: params.areaName,
+    ...params.permissions,
+    tokenHash, // SHA-256 hash ONLY; raw token is never persisted anywhere
+    used: false,
+    status: "pending",
+    expiresAt,
+    createdBy: params.createdBy,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+
+  const activationLink = `${AREA_ADMIN_APP_URL}/?activate=${encodeURIComponent(rawToken)}&invite=${encodeURIComponent(inviteRef.id)}`;
+  const emailContent = buildInvitationEmail({
+    adminName: params.displayName,
+    email: params.email,
+    country: params.country,
+    city: params.city,
+    areaName: params.areaName,
+    permissions: params.permissions,
+    activationLink,
+    loginUrl: AREA_ADMIN_APP_URL,
+    supportEmail: SUPPORT_EMAIL,
+    expiresInHours: INVITATION_TTL_HOURS,
+  });
+
+  const sendRes = await sendMailViaSmtp({
+    to: params.email,
+    subject: emailContent.subject,
+    text: emailContent.text,
+    html: emailContent.html,
+  });
+
+  return {
+    inviteId: inviteRef.id,
+    expiresAtIso: expiresAt.toDate().toISOString(),
+    emailSent: sendRes.sent,
+    emailError: sendRes.reason,
+    activationLink,
+  };
+}
+
+/**
+ * 1. Super Admin ONLY: Create an Area Admin account + send single-use expiring email invitation.
+ *    Account stays disabled & unactivated until password setup completes via the secure link.
+ */
+export const createAreaAdminAccount = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  await enforceRateLimit(`create_admin_${actor.uid}`, 20, 600);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+
+  const email = String(data.email ?? "").trim().toLowerCase();
+  const displayName = String(data.displayName ?? "").trim();
+  const country = String(data.country ?? "").trim();
+  const city = String(data.city ?? "").trim();
+  const areaId = String(data.areaId ?? "").trim();
+  const areaName = String(data.areaName ?? "").trim();
+  const activationDate = data.activationDate ? String(data.activationDate).trim().slice(0, 40) : null;
+  const permissions = normalizePermissions(data);
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+    throw new HttpsError("invalid-argument", "A valid email address is required.");
+  }
+  if (!displayName || displayName.length > 80) {
+    throw new HttpsError("invalid-argument", "Display name must be 1–80 characters.");
+  }
+  if (!country || !city || !areaName || !isValidSlug(areaId)) {
+    throw new HttpsError("invalid-argument", "Valid country, city, areaId, and areaName are required.");
+  }
+
+  let userRecord: admin.auth.UserRecord;
+  try {
+    userRecord = await admin.auth().getUserByEmail(email);
+  } catch {
+    userRecord = await admin.auth().createUser({
+      email,
+      displayName,
+      emailVerified: false,
+      disabled: true, // Blocked until single-use invitation activation sets permanent password
+    });
+  }
+
+  await admin.auth().setCustomUserClaims(userRecord.uid, {
+    role: "area_admin_pending",
+    areaId,
+  });
+
+  const invite = await issueSingleUseInvitation({
+    userId: userRecord.uid,
+    email,
+    displayName,
+    country,
+    city,
+    areaId,
+    areaName,
+    permissions,
+    createdBy: actor.uid,
+  });
+
+  const initialStatus: AdminStatus = invite.emailSent ? "awaiting_activation" : "invitation_pending";
+  const now = FieldValue.serverTimestamp();
+
+  const requireApprovalFirst = data.superAdminApproved !== true;
+  const superAdminApproved = !requireApprovalFirst;
+
+  await db.collection("area_admins").doc(userRecord.uid).set({
+    userId: userRecord.uid,
+    email,
+    displayName,
+    country,
+    city,
+    areaId,
+    areaName,
+    status: initialStatus,
+    activated: false,
+    superAdminApproved,
+    approvedBy: superAdminApproved ? actor.email : null,
+    approvedAt: superAdminApproved ? now : null,
+    activationDate,
+    ...permissions,
+    invitedBy: actor.uid,
+    activatedBy: null,
+    activatedAt: null,
+    lastLoginAt: null,
+    invitationId: invite.inviteId,
+    invitationStatus: invite.emailSent ? "sent" : "email_failed",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "CREATE_AREA_ADMIN",
+    targetCollection: "area_admins",
+    targetId: userRecord.uid,
+    areaId,
+    summary: `Created Area Admin ${email} for ${areaName}, ${city}, ${country} (emailSent=${invite.emailSent})`,
+    previousValues: null,
+    newValues: {
+      email,
+      displayName,
+      country,
+      city,
+      areaId,
+      areaName,
+      status: initialStatus,
+      activationDate,
+      ...permissions,
+    },
+  });
+
+  return {
+    uid: userRecord.uid,
+    inviteId: invite.inviteId,
+    status: initialStatus,
+    emailSent: invite.emailSent,
+    emailError: invite.emailError || null,
+    expiresAt: invite.expiresAtIso,
+    activationLink: invite.activationLink,
+  };
+});
+
+/**
+ * 2. Super Admin ONLY: Resend a fresh single-use expiring invitation link to an Area Admin.
+ */
+export const resendAreaAdminInvitation = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  await enforceRateLimit(`resend_invite_${actor.uid}`, 15, 600);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+  if (!isValidSlug(targetUid)) {
+    throw new HttpsError("invalid-argument", "Invalid target UID.");
+  }
+
+  const ref = db.collection("area_admins").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Area Admin account not found.");
+  }
+  const aa = snap.data()!;
+  if (aa.status === "suspended" || aa.status === "revoked") {
+    throw new HttpsError("failed-precondition", "Cannot invite a suspended or revoked account.");
+  }
+
+  const permissions = normalizePermissions(aa);
+  const invite = await issueSingleUseInvitation({
+    userId: targetUid,
+    email: aa.email,
+    displayName: aa.displayName,
+    country: aa.country,
+    city: aa.city,
+    areaId: aa.areaId,
+    areaName: aa.areaName,
+    permissions,
+    createdBy: actor.uid,
+  });
+
+  const nextStatus: AdminStatus = aa.activated ? aa.status : invite.emailSent ? "awaiting_activation" : "invitation_pending";
+  await ref.update({
+    status: nextStatus,
+    invitationId: invite.inviteId,
+    invitationStatus: invite.emailSent ? "sent" : "email_failed",
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "RESEND_AREA_ADMIN_INVITATION",
+    targetCollection: "area_admins",
+    targetId: targetUid,
+    areaId: aa.areaId,
+    summary: `Resent invitation to ${aa.email} (emailSent=${invite.emailSent})`,
+    previousValues: { invitationId: aa.invitationId, status: aa.status },
+    newValues: { invitationId: invite.inviteId, status: nextStatus, emailSent: invite.emailSent },
+  });
+
+  return {
+    inviteId: invite.inviteId,
+    emailSent: invite.emailSent,
+    emailError: invite.emailError || null,
+    expiresAt: invite.expiresAtIso,
+    activationLink: invite.activationLink,
+  };
+});
+
+/**
+ * 3. Public (token-verified & rate-limited): Preview non-secret invitation details for password setup page.
+ */
+export const getInvitationPreview = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const inviteId = String(data.inviteId ?? "").trim();
+  const rawToken = String(data.token ?? "").trim();
+  await enforceRateLimit(`invite_preview_${inviteId || "anon"}`, 20, 300);
+
+  if (!isValidSlug(inviteId) || rawToken.length < 20) {
+    throw new HttpsError("invalid-argument", "Invalid invitation link.");
+  }
+
+  const snap = await db.collection("admin_invitations").doc(inviteId).get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Invitation not found or invalid.");
+  }
+  const inv = snap.data()!;
+  if (!timingSafeHashMatch(rawToken, String(inv.tokenHash || ""))) {
+    throw new HttpsError("permission-denied", "Invalid or corrupted invitation token.");
+  }
+  if (inv.used === true || inv.status !== "pending") {
+    throw new HttpsError("failed-precondition", "This invitation link has already been used or revoked.");
+  }
+  const expiresMs = inv.expiresAt?.toMillis ? inv.expiresAt.toMillis() : 0;
+  if (Date.now() > expiresMs) {
+    throw new HttpsError("deadline-exceeded", "This invitation link has expired. Ask Super Admin to resend.");
+  }
+
+  const permissions = normalizePermissions(inv);
+  return {
+    displayName: inv.displayName,
+    email: inv.email,
+    country: inv.country,
+    city: inv.city,
+    areaName: inv.areaName,
+    grantedPermissions: extractEnabledPermissionLabels(permissions),
+    expiresAt: new Date(expiresMs).toISOString(),
+  };
+});
+
+/**
+ * 4. Public (single-use token-verified & rate-limited): Set permanent password and activate Area Admin.
+ *    Never stores or logs passwords or raw tokens anywhere.
+ */
+export const activateAreaAdminAccount = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const inviteId = String(data.inviteId ?? "").trim();
+  const rawToken = String(data.token ?? "").trim();
+  const newPassword = data.password;
+  await enforceRateLimit(`activate_${inviteId || "anon"}`, 10, 600);
+
+  if (!isValidSlug(inviteId) || rawToken.length < 20) {
+    throw new HttpsError("invalid-argument", "Invalid invitation link.");
+  }
+  const pwCheck = validateStrongPassword(newPassword);
+  if (!pwCheck.ok) {
+    throw new HttpsError("invalid-argument", pwCheck.reason || "Weak password.");
+  }
+
+  const invRef = db.collection("admin_invitations").doc(inviteId);
+  let targetUserId = "";
+  let targetEmail = "";
+  let targetAreaId = "";
+  let targetAreaName = "";
+
+  // Atomic transaction claims the single-use invitation strictly once
+  await db.runTransaction(async (tx) => {
+    const invSnap = await tx.get(invRef);
+    if (!invSnap.exists) {
+      throw new HttpsError("not-found", "Invitation not found.");
+    }
+    const inv = invSnap.data()!;
+    if (!timingSafeHashMatch(rawToken, String(inv.tokenHash || ""))) {
+      throw new HttpsError("permission-denied", "Invalid invitation token.");
+    }
+    if (inv.used === true || inv.status !== "pending") {
+      throw new HttpsError("failed-precondition", "This invitation has already been used or revoked.");
+    }
+    const expiresMs = inv.expiresAt?.toMillis ? inv.expiresAt.toMillis() : 0;
+    if (Date.now() > expiresMs) {
+      tx.update(invRef, { status: "expired", updatedAt: FieldValue.serverTimestamp() });
+      throw new HttpsError("deadline-exceeded", "This invitation has expired.");
+    }
+
+    const aaRef = db.collection("area_admins").doc(inv.userId);
+    const aaSnap = await tx.get(aaRef);
+    if (!aaSnap.exists) {
+      throw new HttpsError("not-found", "Area Admin record no longer exists.");
+    }
+    const aa = aaSnap.data()!;
+    if (aa.status === "suspended" || aa.status === "revoked" || aa.status === "rejected") {
+      throw new HttpsError("permission-denied", "This account has been rejected, suspended, or revoked.");
+    }
+
+    targetUserId = inv.userId;
+    targetEmail = aa.email;
+    targetAreaId = aa.areaId;
+    targetAreaName = aa.areaName;
+
+    const approvedAlready = aa.superAdminApproved === true;
+    const nextStatus: AdminStatus = approvedAlready ? "active" : "pending_approval";
+
+    tx.update(invRef, {
+      used: true,
+      status: "accepted",
+      acceptedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    tx.update(aaRef, {
+      status: nextStatus,
+      activated: true,
+      activatedBy: targetEmail,
+      activatedAt: FieldValue.serverTimestamp(),
+      invitationStatus: "accepted",
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  const refreshed = (await db.collection("area_admins").doc(targetUserId).get()).data()!;
+  const canLoginNow = refreshed.superAdminApproved === true && refreshed.status === "active";
+
+  // Set permanent password, verify email ownership; unlock Auth ONLY if already approved by Super Admin
+  await admin.auth().updateUser(targetUserId, {
+    password: String(newPassword),
+    emailVerified: true,
+    disabled: !canLoginNow,
+  });
+  await admin.auth().setCustomUserClaims(targetUserId, {
+    role: canLoginNow ? "area_admin" : "area_admin_pending_approval",
+    areaId: targetAreaId,
+  });
+
+  await writeAuditLog({
+    actorUid: targetUserId,
+    actorRole: "area_admin",
+    actorEmail: targetEmail,
+    action: "ACTIVATE_AREA_ADMIN",
+    targetCollection: "area_admins",
+    targetId: targetUserId,
+    areaId: targetAreaId,
+    summary: canLoginNow
+      ? `Area Admin ${targetEmail} completed password setup and activated account for ${targetAreaName}`
+      : `Area Admin ${targetEmail} completed password setup; awaiting Super Admin approval`,
+    previousValues: { activated: false, invitationStatus: "sent" },
+    newValues: { status: refreshed.status, activated: true, superAdminApproved: refreshed.superAdminApproved },
+  });
+
+  return { ok: true, email: targetEmail, awaitingApproval: !canLoginNow };
+});
+
+/**
+ * 5. Super Admin ONLY: Approve or Reject an Area Admin account.
+ */
+export const approveOrRejectAreaAdmin = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+  const decision = String(data.decision ?? "");
+  if (!isValidSlug(targetUid) || !["approved", "rejected"].includes(decision)) {
+    throw new HttpsError("invalid-argument", "Invalid target UID or decision.");
+  }
+
+  const ref = db.collection("area_admins").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "Area Admin not found.");
+  const prev = snap.data()!;
+
+  const isApproved = decision === "approved";
+  const nextStatus: AdminStatus = isApproved
+    ? prev.activated === true
+      ? "active"
+      : prev.invitationStatus === "sent"
+      ? "awaiting_activation"
+      : "invitation_pending"
+    : "rejected";
+
+  await ref.update({
+    superAdminApproved: isApproved,
+    approvedBy: actor.email,
+    approvedAt: FieldValue.serverTimestamp(),
+    status: nextStatus,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  const canSignIn = isApproved && prev.activated === true;
+  await admin.auth().updateUser(targetUid, { disabled: !canSignIn });
+  if (!canSignIn) {
+    await admin.auth().revokeRefreshTokens(targetUid);
+  }
+  await admin.auth().setCustomUserClaims(targetUid, {
+    role: canSignIn ? "area_admin" : "disabled",
+    areaId: prev.areaId,
+  });
+
+  if (!isApproved) {
+    const invites = await db.collection("admin_invitations").where("userId", "==", targetUid).where("status", "==", "pending").get();
+    const batch = db.batch();
+    invites.forEach((d) => batch.update(d.ref, { status: "revoked", used: true, updatedAt: FieldValue.serverTimestamp() }));
+    await batch.commit();
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: isApproved ? "APPROVE_AREA_ADMIN" : "REJECT_AREA_ADMIN",
+    targetCollection: "area_admins",
+    targetId: targetUid,
+    areaId: prev.areaId,
+    summary: `${decision.toUpperCase()} Area Admin ${prev.email}`,
+    previousValues: { status: prev.status, superAdminApproved: prev.superAdminApproved },
+    newValues: { status: nextStatus, superAdminApproved: isApproved },
+  });
+
+  return { ok: true, status: nextStatus };
+});
+
+/**
+ * 5b. Super Admin login verification & audit logger (rate-limited).
+ */
+export const verifySuperAdminSession = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  await enforceRateLimit(`super_login_${actor.uid}`, 30, 600);
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "SUPER_ADMIN_LOGIN",
+    targetCollection: "admins",
+    targetId: actor.uid,
+    summary: `Super Admin ${actor.email} signed in with verified credentials`,
+  });
+  return { ok: true, email: actor.email, role: "super_admin" };
+});
+
+/**
+ * 5c. Authenticated Area Admin: Verify approved+activated+active status & record login audit.
+ */
+export const recordAreaAdminLogin = onCall(async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign-in required.");
+  await enforceRateLimit(`aa_login_${request.auth.uid}`, 30, 600);
+  const ref = db.collection("area_admins").doc(request.auth.uid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("permission-denied", "No Area Admin assignment found.");
+  }
+  const aa = snap.data()!;
+  if (aa.status !== "active" || aa.activated !== true || aa.superAdminApproved !== true) {
+    throw new HttpsError("permission-denied", `Access denied (status: ${aa.status}, approved: ${aa.superAdminApproved === true}).`);
+  }
+  await ref.update({ lastLoginAt: FieldValue.serverTimestamp() });
+  await writeAuditLog({
+    actorUid: request.auth.uid,
+    actorRole: "area_admin",
+    actorEmail: aa.email,
+    action: "AREA_ADMIN_LOGIN",
+    targetCollection: "area_admins",
+    targetId: request.auth.uid,
+    areaId: aa.areaId,
+    summary: `Area Admin ${aa.email} logged in for ${aa.areaName}`,
+  });
+  return { ok: true, areaId: aa.areaId, status: aa.status };
+});
+
+/**
+ * 5d. Super Admin ONLY: Initiate secure password recovery for an Area Admin & revoke active sessions.
+ */
+export const sendAreaAdminRecoveryLink = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+  if (!isValidSlug(targetUid)) throw new HttpsError("invalid-argument", "Invalid target UID.");
+
+  const snap = await db.collection("area_admins").doc(targetUid).get();
+  if (!snap.exists) throw new HttpsError("not-found", "Area Admin not found.");
+  const aa = snap.data()!;
+
+  await admin.auth().revokeRefreshTokens(targetUid);
+  const resetLink = await admin.auth().generatePasswordResetLink(aa.email, { url: AREA_ADMIN_APP_URL });
+  const emailContent = buildPasswordResetEmail({
+    panelTitle: "Area Admin Panel",
+    email: aa.email,
+    resetLink,
+    supportEmail: SUPPORT_EMAIL,
+  });
+  const sendRes = await sendMailViaSmtp({ to: aa.email, subject: emailContent.subject, text: emailContent.text, html: emailContent.html });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "ADMIN_RECOVERY_INITIATED",
+    targetCollection: "area_admins",
+    targetId: targetUid,
+    areaId: aa.areaId,
+    summary: `Initiated password recovery and revoked sessions for ${aa.email} (emailSent=${sendRes.sent})`,
+  });
+
+  return { ok: true, emailSent: sendRes.sent, resetLink: sendRes.sent ? null : resetLink };
+});
+
+/**
+ * 5e. Public (rate-limited, non-enumerating): Forgot-password handler for both admin panels.
+ */
+export const requestSecurePasswordReset = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const email = String(data.email ?? "").trim().toLowerCase();
+  const panel = data.panel === "super_admin" ? "super_admin" : "area_admin";
+  await enforceRateLimit(`pw_reset_${email || "anon"}`, 5, 600);
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: true, useClientReset: false };
+  }
+
+  let resetSent = false;
+  try {
+    const user = await admin.auth().getUserByEmail(email);
+    const resetLink = await admin.auth().generatePasswordResetLink(email, {
+      url: panel === "super_admin" ? SUPER_ADMIN_APP_URL : AREA_ADMIN_APP_URL,
+    });
+    const emailContent = buildPasswordResetEmail({
+      panelTitle: panel === "super_admin" ? "Super Admin Panel" : "Area Admin Panel",
+      email,
+      resetLink,
+      supportEmail: SUPPORT_EMAIL,
+    });
+    const sendRes = await sendMailViaSmtp({ to: email, subject: emailContent.subject, text: emailContent.text, html: emailContent.html });
+    resetSent = sendRes.sent;
+    await writeAuditLog({
+      actorUid: user.uid,
+      actorRole: "system",
+      actorEmail: email,
+      action: "PASSWORD_RESET_REQUESTED",
+      targetCollection: panel === "super_admin" ? "admins" : "area_admins",
+      targetId: user.uid,
+      summary: `Password reset requested for ${panel} (smtpSent=${sendRes.sent})`,
+    });
+  } catch {
+    // Always return identical success payload to prevent account enumeration
+  }
+  return { ok: true, useClientReset: !resetSent };
+});
+
+/**
+ * 5f. Public (rate-limited): Record sanitized failed authentication event (never accepts passwords!).
+ */
+export const reportFailedLogin = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const email = String(data.email ?? "").trim().toLowerCase().slice(0, 160);
+  const panel = data.panel === "super_admin" ? "super_admin" : "area_admin";
+  await enforceRateLimit(`failed_login_${email || "anon"}`, 15, 600);
+
+  await writeAuditLog({
+    actorUid: "unauthenticated",
+    actorRole: "system",
+    actorEmail: email || null,
+    action: "AUTH_LOGIN_FAILED",
+    targetCollection: panel === "super_admin" ? "admins" : "area_admins",
+    targetId: panel,
+    summary: `Failed sign-in attempt on ${panel} panel`,
+  });
+  return { ok: true };
+});
+
+/**
+ * 6. Super Admin ONLY: Edit Area Admin info, area assignment, status, and all 7 individual permissions.
+ *    Immediately disables Auth & revokes refresh tokens when suspended or revoked.
+ */
+export const updateAreaAdminAccess = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+
+  if (!isValidSlug(targetUid)) {
+    throw new HttpsError("invalid-argument", "Invalid target UID.");
+  }
+
+  const docRef = db.collection("area_admins").doc(targetUid);
+  const existing = await docRef.get();
+  if (!existing.exists) {
+    throw new HttpsError("not-found", "Area Admin record not found.");
+  }
+
+  const prev = existing.data()!;
+  const status = String(data.status ?? prev.status) as AdminStatus;
+  if (!(ADMIN_STATUSES as readonly string[]).includes(status)) {
+    throw new HttpsError("invalid-argument", "Invalid status value.");
+  }
+
+  const displayName = String(data.displayName ?? prev.displayName).trim().slice(0, 80);
+  const country = String(data.country ?? prev.country).trim().slice(0, 100);
+  const city = String(data.city ?? prev.city).trim().slice(0, 100);
+  const areaId = String(data.areaId ?? prev.areaId).trim();
+  const areaName = String(data.areaName ?? prev.areaName).trim().slice(0, 120);
+  const activationDate =
+    data.activationDate !== undefined
+      ? data.activationDate
+        ? String(data.activationDate).trim().slice(0, 40)
+        : null
+      : prev.activationDate ?? null;
+
+  if (!isValidSlug(areaId)) {
+    throw new HttpsError("invalid-argument", "Invalid areaId.");
+  }
+
+  const prevPerms = normalizePermissions(prev);
+  const newPerms: PermissionMap = { ...prevPerms };
+  for (const key of PERMISSION_KEYS) {
+    if (typeof data[key] === "boolean") {
+      newPerms[key] = data[key] as boolean;
+    }
+  }
+
+  await docRef.update({
+    displayName,
+    country,
+    city,
+    areaId,
+    areaName,
+    status,
+    activationDate,
+    ...newPerms,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  const shouldDisableAuth =
+    status === "suspended" ||
+    status === "revoked" ||
+    status === "rejected" ||
+    status === "pending_approval" ||
+    prev.activated !== true ||
+    prev.superAdminApproved !== true;
+  await admin.auth().updateUser(targetUid, { disabled: shouldDisableAuth });
+  if (status === "suspended" || status === "revoked" || status === "rejected") {
+    await admin.auth().revokeRefreshTokens(targetUid);
+  }
+  await admin.auth().setCustomUserClaims(targetUid, {
+    role:
+      status === "active" && prev.activated === true && prev.superAdminApproved === true
+        ? "area_admin"
+        : "disabled",
+    areaId,
+  });
+
+  const action =
+    status === "suspended" && prev.status !== "suspended"
+      ? "SUSPEND_AREA_ADMIN"
+      : status === "revoked" && prev.status !== "revoked"
+      ? "REVOKE_AREA_ADMIN"
+      : status === "rejected" && prev.status !== "rejected"
+      ? "REJECT_AREA_ADMIN"
+      : "UPDATE_AREA_ADMIN_ACCESS";
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action,
+    targetCollection: "area_admins",
+    targetId: targetUid,
+    areaId,
+    summary: `Updated ${prev.email}: status ${prev.status} -> ${status}, area ${prev.areaId} -> ${areaId}`,
+    previousValues: {
+      status: prev.status,
+      country: prev.country,
+      city: prev.city,
+      areaId: prev.areaId,
+      areaName: prev.areaName,
+      ...prevPerms,
+    },
+    newValues: {
+      status,
+      country,
+      city,
+      areaId,
+      areaName,
+      ...newPerms,
+    },
+  });
+
+  return { ok: true };
+});
+
+/**
+ * 7. Super Admin ONLY: Permanently delete an Area Admin account, revoke tokens & open invitations.
+ */
+export const deleteAreaAdminAccount = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+  if (!isValidSlug(targetUid)) {
+    throw new HttpsError("invalid-argument", "Invalid target UID.");
+  }
+
+  const ref = db.collection("area_admins").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Area Admin account not found.");
+  }
+  const prev = snap.data()!;
+
+  try {
+    await admin.auth().revokeRefreshTokens(targetUid);
+    await admin.auth().deleteUser(targetUid);
+  } catch {
+    // User might already be removed from Firebase Auth
+  }
+
+  const openInvites = await db.collection("admin_invitations").where("userId", "==", targetUid).get();
+  const batch = db.batch();
+  openInvites.forEach((d) => batch.update(d.ref, { status: "revoked", used: true, updatedAt: FieldValue.serverTimestamp() }));
+  batch.delete(ref);
+  await batch.commit();
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "DELETE_AREA_ADMIN",
+    targetCollection: "area_admins",
+    targetId: targetUid,
+    areaId: prev.areaId,
+    summary: `Deleted Area Admin account ${prev.email} (${prev.areaName})`,
+    previousValues: { email: prev.email, status: prev.status, areaId: prev.areaId },
+    newValues: null,
+  });
+
+  return { ok: true };
+});
+
+/**
+ * 8. Super Admin OR Active Area Admin (canApproveNewMasjids): Review pending masjid submission.
+ */
+export const reviewMasjidSubmission = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const submissionId = String(data.submissionId ?? "").trim();
+  const decision = String(data.decision ?? "");
+  const reviewNote = String(data.reviewNote ?? "").trim().slice(0, 300);
+
+  if (!isValidSlug(submissionId) || !["approved", "rejected"].includes(decision)) {
+    throw new HttpsError("invalid-argument", "Invalid submissionId or decision.");
+  }
+
+  const subRef = db.collection("masjid_submissions").doc(submissionId);
+  const subSnap = await subRef.get();
+  if (!subSnap.exists) throw new HttpsError("not-found", "Submission not found.");
+  const sub = subSnap.data()!;
+
+  const actor = await requireActiveAreaAdminPermission(request, sub.areaId, "canApproveNewMasjids");
+  if (!actor.isSuper && sub.status !== "pending") {
+    throw new HttpsError("failed-precondition", "Only Super Admin can override a reviewed submission.");
+  }
+  if (decision === "rejected" && !reviewNote && !actor.isSuper) {
+    throw new HttpsError("invalid-argument", "A rejection reason is required.");
+  }
+
+  // Prevent accidental duplicate masjid creation in the same area
+  if (decision === "approved" && !actor.isSuper && data.allowDuplicate !== true) {
+    const existingSnap = await db
+      .collection("masjids")
+      .where("areaId", "==", sub.areaId)
+      .where("status", "==", "approved")
+      .get();
+    const norm = String(sub.name || "").trim().toLowerCase();
+    const dup = existingSnap.docs.find((d) => String(d.data().name || "").trim().toLowerCase() === norm);
+    if (dup) {
+      throw new HttpsError(
+        "already-exists",
+        `A masjid named "${dup.data().name}" is already approved in this area. Verify before overriding.`
+      );
+    }
+  }
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  batch.update(subRef, { status: decision, reviewNote, reviewedBy: actor.uid, updatedAt: now });
+
+  if (decision === "approved") {
+    const masjidRef = db.collection("masjids").doc();
+    batch.set(masjidRef, {
+      name: sub.name,
+      areaId: sub.areaId,
+      areaName: sub.areaName,
+      address: sub.address,
+      latitude: sub.latitude,
+      longitude: sub.longitude,
+      fajr: isValidTime(sub.fajr) ? sub.fajr : "05:30",
+      zuhr: isValidTime(sub.zuhr) ? sub.zuhr : "13:15",
+      asr: isValidTime(sub.asr) ? sub.asr : "16:45",
+      maghrib: isValidTime(sub.maghrib) ? sub.maghrib : "18:05",
+      isha: isValidTime(sub.isha) ? sub.isha : "19:45",
+      ...(isValidTime(sub.jummah) ? { jummah: sub.jummah } : {}),
+      status: "approved",
+      submittedBy: sub.userId,
+      approvedBy: actor.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  await batch.commit();
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: actor.isSuper ? "super_admin" : "area_admin",
+    actorEmail: actor.email,
+    action: decision === "approved" ? "APPROVE_NEW_MASJID" : "REJECT_NEW_MASJID",
+    targetCollection: "masjid_submissions",
+    targetId: submissionId,
+    areaId: sub.areaId,
+    summary: `${decision.toUpperCase()} masjid submission: ${sub.name}${reviewNote ? ` — ${reviewNote}` : ""}`,
+    previousValues: { status: sub.status },
+    newValues: { status: decision, name: sub.name, address: sub.address, reviewNote },
+  });
+
+  return { ok: true, decision };
+});
+
+/**
+ * 9. Super Admin OR Active Area Admin (canApproveMasjidDetails): Update approved Masjid details.
+ */
+export const updateMasjidDetails = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const masjidId = String(data.masjidId ?? "").trim();
+  if (!isValidSlug(masjidId)) throw new HttpsError("invalid-argument", "Invalid masjidId.");
+
+  const ref = db.collection("masjids").doc(masjidId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "Masjid not found.");
+  const prev = snap.data()!;
+
+  const actor = await requireActiveAreaAdminPermission(request, prev.areaId, "canApproveMasjidDetails");
+  const name = String(data.name ?? prev.name).trim().slice(0, 120);
+  const address = String(data.address ?? prev.address).trim().slice(0, 300);
+  const latitude = Number(data.latitude ?? prev.latitude);
+  const longitude = Number(data.longitude ?? prev.longitude);
+
+  if (name.length < 2 || address.length < 4 || Number.isNaN(latitude) || Number.isNaN(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+    throw new HttpsError("invalid-argument", "Invalid masjid details or coordinates.");
+  }
+
+  await ref.update({ name, address, latitude, longitude, approvedBy: actor.uid, updatedAt: FieldValue.serverTimestamp() });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: actor.isSuper ? "super_admin" : "area_admin",
+    actorEmail: actor.email,
+    action: "UPDATE_MASJID_DETAILS",
+    targetCollection: "masjids",
+    targetId: masjidId,
+    areaId: prev.areaId,
+    summary: `Updated masjid details for ${name}`,
+    previousValues: { name: prev.name, address: prev.address, latitude: prev.latitude, longitude: prev.longitude },
+    newValues: { name, address, latitude, longitude },
+  });
+
+  return { ok: true };
+});
+
+/**
+ * 10. Super Admin OR Active Area Admin (canApprovePrayerTimings): Review prayer timing update request.
+ */
+export const reviewTimingRequest = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const requestId = String(data.requestId ?? "").trim();
+  const decision = String(data.decision ?? "");
+  const reviewNote = String(data.reviewNote ?? "").trim().slice(0, 300);
+
+  if (!isValidSlug(requestId) || !["approved", "rejected"].includes(decision)) {
+    throw new HttpsError("invalid-argument", "Invalid requestId or decision.");
+  }
+
+  const reqRef = db.collection("timing_requests").doc(requestId);
+  const reqSnap = await reqRef.get();
+  if (!reqSnap.exists) throw new HttpsError("not-found", "Timing request not found.");
+  const req = reqSnap.data()!;
+
+  const actor = await requireActiveAreaAdminPermission(request, req.areaId, "canApprovePrayerTimings");
+  if (!actor.isSuper && req.status !== "pending") {
+    throw new HttpsError("failed-precondition", "Only Super Admin can override a reviewed request.");
+  }
+  if (decision === "rejected" && !reviewNote && !actor.isSuper) {
+    throw new HttpsError("invalid-argument", "A rejection reason is required.");
+  }
+
+  const masjidRef = db.collection("masjids").doc(req.masjidId);
+  const masjidSnap = await masjidRef.get();
+  const prevMasjid = masjidSnap.exists ? masjidSnap.data()! : {};
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  batch.update(reqRef, { status: decision, reviewNote, reviewedBy: actor.uid, updatedAt: now });
+
+  if (decision === "approved" && masjidSnap.exists) {
+    batch.update(masjidRef, {
+      fajr: req.fajr,
+      zuhr: req.zuhr,
+      asr: req.asr,
+      maghrib: req.maghrib,
+      isha: req.isha,
+      ...(isValidTime(req.jummah) ? { jummah: req.jummah } : {}),
+      approvedBy: actor.uid,
+      updatedAt: now,
+    });
+  }
+  await batch.commit();
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: actor.isSuper ? "super_admin" : "area_admin",
+    actorEmail: actor.email,
+    action: decision === "approved" ? "APPROVE_PRAYER_TIMINGS" : "REJECT_PRAYER_TIMINGS",
+    targetCollection: "timing_requests",
+    targetId: requestId,
+    areaId: req.areaId,
+    summary: `${decision.toUpperCase()} timings for ${req.masjidName}${reviewNote ? ` — ${reviewNote}` : ""}`,
+    previousValues: {
+      status: req.status,
+      fajr: prevMasjid.fajr || null,
+      zuhr: prevMasjid.zuhr || null,
+      asr: prevMasjid.asr || null,
+      maghrib: prevMasjid.maghrib || null,
+      isha: prevMasjid.isha || null,
+      jummah: prevMasjid.jummah || null,
+    },
+    newValues: {
+      status: decision,
+      fajr: req.fajr,
+      zuhr: req.zuhr,
+      asr: req.asr,
+      maghrib: req.maghrib,
+      isha: req.isha,
+      jummah: req.jummah || null,
+      reviewNote,
+    },
+  });
+
+  return { ok: true, decision };
+});
+
+/**
+ * 10b. Super Admin OR Active Area Admin (canManageRamadan): Save draft/pending or publish Ramadan calendar with version history.
+ */
+export const saveAreaRamadanCalendar = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const areaId = String(data.areaId ?? "").trim();
+  const areaName = String(data.areaName ?? "").trim().slice(0, 120);
+  const yearHijri = Number(data.yearHijri);
+  const yearGregorian = Number(data.yearGregorian);
+  const status = data.status === "pending" ? "pending" : "approved";
+  const rawEntries = Array.isArray(data.entries) ? data.entries : [];
+
+  if (!isValidSlug(areaId) || !areaName) {
+    throw new HttpsError("invalid-argument", "Valid areaId and areaName are required.");
+  }
+  if (!Number.isInteger(yearHijri) || yearHijri < 1440 || yearHijri > 1600) {
+    throw new HttpsError("invalid-argument", "Hijri year must be between 1440 and 1600.");
+  }
+  if (!Number.isInteger(yearGregorian) || yearGregorian < 2020 || yearGregorian > 2200) {
+    throw new HttpsError("invalid-argument", "Gregorian year must be between 2020 and 2200.");
+  }
+  if (rawEntries.length === 0 || rawEntries.length > 30) {
+    throw new HttpsError("invalid-argument", "Provide between 1 and 30 daily Ramadan entries.");
+  }
+
+  const actor = await requireActiveAreaAdminPermission(request, areaId, "canManageRamadan");
+
+  const entries = rawEntries.map((item, idx) => {
+    const row = (item ?? {}) as Record<string, unknown>;
+    const day = Number(row.day) || idx + 1;
+    const gregorianDate = String(row.gregorianDate ?? "").trim();
+    const sehri = String(row.sehri ?? "").trim();
+    const iftar = String(row.iftar ?? "").trim();
+    if (day < 1 || day > 30 || !/^\d{4}-\d{2}-\d{2}$/.test(gregorianDate) || !isValidTime(sehri) || !isValidTime(iftar)) {
+      throw new HttpsError(
+        "invalid-argument",
+        `Invalid entry at row ${idx + 1}: use date YYYY-MM-DD and HH:mm for Sehri/Iftar.`
+      );
+    }
+    return { day, gregorianDate, sehri, iftar };
+  });
+
+  const docId = `${areaId}_${yearHijri}`;
+  const calRef = db.collection("ramadan_calendars").doc(docId);
+  const existing = await calRef.get();
+  const prevData = existing.exists ? existing.data()! : null;
+  const nextVersion = prevData ? Number(prevData.version || 1) + 1 : 1;
+  const now = FieldValue.serverTimestamp();
+
+  const batch = db.batch();
+  if (prevData) {
+    const verRef = db.collection("ramadan_calendar_versions").doc();
+    batch.set(verRef, {
+      calendarId: docId,
+      areaId,
+      areaName: prevData.areaName || areaName,
+      yearHijri,
+      yearGregorian: prevData.yearGregorian || yearGregorian,
+      version: Number(prevData.version || 1),
+      status: prevData.status || "approved",
+      entries: prevData.entries || [],
+      savedBy: prevData.updatedBy || null,
+      archivedBy: actor.uid,
+      archivedAt: now,
+    });
+  }
+
+  batch.set(calRef, {
+    areaId,
+    areaName,
+    yearHijri,
+    yearGregorian,
+    entries,
+    status,
+    version: nextVersion,
+    updatedBy: actor.uid,
+    createdAt: prevData?.createdAt || now,
+    updatedAt: now,
+  });
+  await batch.commit();
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: actor.isSuper ? "super_admin" : "area_admin",
+    actorEmail: actor.email,
+    action: status === "approved" ? "AREA_PUBLISH_RAMADAN" : "AREA_SUBMIT_RAMADAN_DRAFT",
+    targetCollection: "ramadan_calendars",
+    targetId: docId,
+    areaId,
+    summary: `${status === "approved" ? "Published" : "Submitted pending"} Ramadan ${yearHijri} v${nextVersion} for ${areaName} (${entries.length} days)`,
+    previousValues: prevData ? { version: prevData.version || 1, status: prevData.status, days: prevData.entries?.length || 0 } : null,
+    newValues: { version: nextVersion, status, days: entries.length },
+  });
+
+  return { ok: true, id: docId, version: nextVersion, status };
+});
+
+/**
+ * 11. Super Admin OR Active Area Admin (canManageArea): Update permitted assigned area details.
+ */
+export const updateAssignedAreaInfo = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const areaId = String(data.areaId ?? "").trim();
+  if (!isValidSlug(areaId)) throw new HttpsError("invalid-argument", "Invalid areaId.");
+
+  const actor = await requireActiveAreaAdminPermission(request, areaId, "canManageArea");
+  const ref = db.collection("areas").doc(areaId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "Area not found.");
+  const prev = snap.data()!;
+
+  const nameEn = String(data.nameEn ?? prev.nameEn).trim().slice(0, 120);
+  const nameUr = String(data.nameUr ?? prev.nameUr).trim().slice(0, 120);
+  const latitude = Number(data.latitude ?? prev.latitude);
+  const longitude = Number(data.longitude ?? prev.longitude);
+
+  if (!nameEn || !nameUr || Number.isNaN(latitude) || Number.isNaN(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+    throw new HttpsError("invalid-argument", "Invalid area fields.");
+  }
+
+  await ref.update({ nameEn, nameUr, latitude, longitude, updatedAt: FieldValue.serverTimestamp() });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: actor.isSuper ? "super_admin" : "area_admin",
+    actorEmail: actor.email,
+    action: "UPDATE_ASSIGNED_AREA",
+    targetCollection: "areas",
+    targetId: areaId,
+    areaId,
+    summary: `Updated area metadata for ${nameEn}`,
+    previousValues: { nameEn: prev.nameEn, nameUr: prev.nameUr, latitude: prev.latitude, longitude: prev.longitude },
+    newValues: { nameEn, nameUr, latitude, longitude },
+  });
+
+  return { ok: true };
+});
+
+/**
+ * 12. Super Admin OR Active Area Admin (canViewReports): Assigned-area summary report + detailed lists.
+ */
+export const getAreaReports = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const areaId = String(data.areaId ?? "").trim();
+  if (!isValidSlug(areaId)) throw new HttpsError("invalid-argument", "Invalid areaId.");
+
+  await requireActiveAreaAdminPermission(request, areaId, "canViewReports");
+
+  const [masjidsSnap, subsSnap, timingsSnap, ramadanSnap, versionsSnap] = await Promise.all([
+    db.collection("masjids").where("areaId", "==", areaId).where("status", "==", "approved").get(),
+    db.collection("masjid_submissions").where("areaId", "==", areaId).get(),
+    db.collection("timing_requests").where("areaId", "==", areaId).get(),
+    db.collection("ramadan_calendars").where("areaId", "==", areaId).get(),
+    db.collection("ramadan_calendar_versions").where("areaId", "==", areaId).limit(50).get(),
+  ]);
+
+  const toIso = (val: unknown): string | null =>
+    val && typeof val === "object" && "toDate" in val && typeof (val as { toDate: () => Date }).toDate === "function"
+      ? (val as { toDate: () => Date }).toDate().toISOString()
+      : null;
+
+  const approvedMasjidsList = masjidsSnap.docs.map((d) => {
+    const m = d.data();
+    return {
+      id: d.id,
+      name: m.name,
+      address: m.address,
+      fajr: m.fajr,
+      zuhr: m.zuhr,
+      asr: m.asr,
+      maghrib: m.maghrib,
+      isha: m.isha,
+      jummah: m.jummah || null,
+      updatedAt: toIso(m.updatedAt),
+    };
+  });
+
+  const subsAll = subsSnap.docs.map((d) => {
+    const s = d.data();
+    return {
+      id: d.id,
+      name: s.name,
+      address: s.address,
+      status: s.status,
+      reviewNote: s.reviewNote || "",
+      createdAt: toIso(s.createdAt),
+      updatedAt: toIso(s.updatedAt),
+    };
+  });
+
+  const timingsAll = timingsSnap.docs.map((d) => {
+    const r = d.data();
+    return {
+      id: d.id,
+      masjidName: r.masjidName,
+      fajr: r.fajr,
+      zuhr: r.zuhr,
+      asr: r.asr,
+      maghrib: r.maghrib,
+      isha: r.isha,
+      jummah: r.jummah || null,
+      status: r.status,
+      reviewNote: r.reviewNote || "",
+      updatedAt: toIso(r.updatedAt),
+    };
+  });
+
+  const ramadanHistoryList = [
+    ...ramadanSnap.docs.map((d) => {
+      const c = d.data();
+      return {
+        id: d.id,
+        yearHijri: c.yearHijri,
+        yearGregorian: c.yearGregorian,
+        version: Number(c.version || 1),
+        status: c.status,
+        days: Array.isArray(c.entries) ? c.entries.length : 0,
+        updatedAt: toIso(c.updatedAt),
+        isCurrent: true,
+      };
+    }),
+    ...versionsSnap.docs.map((d) => {
+      const v = d.data();
+      return {
+        id: d.id,
+        yearHijri: v.yearHijri,
+        yearGregorian: v.yearGregorian,
+        version: Number(v.version || 1),
+        status: v.status || "approved",
+        days: Array.isArray(v.entries) ? v.entries.length : 0,
+        updatedAt: toIso(v.archivedAt),
+        isCurrent: false,
+      };
+    }),
+  ].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+
+  return {
+    areaId,
+    approvedMasjids: masjidsSnap.size,
+    pendingMasjidSubmissions: subsAll.filter((d) => d.status === "pending").length,
+    approvedMasjidSubmissions: subsAll.filter((d) => d.status === "approved").length,
+    rejectedMasjidSubmissions: subsAll.filter((d) => d.status === "rejected").length,
+    pendingTimingRequests: timingsAll.filter((d) => d.status === "pending").length,
+    approvedTimingRequests: timingsAll.filter((d) => d.status === "approved").length,
+    ramadanCalendars: ramadanSnap.docs.filter((d) => d.data().status === "approved").length,
+    pendingRamadanCalendars: ramadanSnap.docs.filter((d) => d.data().status === "pending").length,
+    approvedMasjidsList,
+    rejectedSubmissionsList: subsAll.filter((d) => d.status === "rejected"),
+    pendingSubmissionsList: subsAll.filter((d) => d.status === "pending"),
+    timingHistoryList: timingsAll,
+    ramadanHistoryList,
+  };
+});
+
+/**
+ * 13. Super Admin OR Active Area Admin (canViewActivityHistory): Sanitized area-scoped audit logs.
+ */
+export const getAreaActivityHistory = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const areaId = String(data.areaId ?? "").trim();
+  if (!isValidSlug(areaId)) throw new HttpsError("invalid-argument", "Invalid areaId.");
+
+  const actor = await requireActiveAreaAdminPermission(request, areaId, "canViewActivityHistory");
+  const snap = await db
+    .collection("audit_logs")
+    .where("areaId", "==", areaId)
+    .orderBy("createdAt", "desc")
+    .limit(100)
+    .get();
+
+  return {
+    logs: snap.docs.map((d) => {
+      const log = d.data();
+      return {
+        id: d.id,
+        action: log.action,
+        actorRole: log.actorRole,
+        actorEmail: actor.isSuper ? log.actorEmail || null : null,
+        targetCollection: log.targetCollection,
+        targetId: log.targetId,
+        summary: log.summary || "",
+        previousValues: sanitizeAuditMap(log.previousValues),
+        newValues: sanitizeAuditMap(log.newValues),
+        createdAt: log.createdAt?.toDate ? log.createdAt.toDate().toISOString() : null,
+      };
+    }),
+  };
+});
+
+/**
+ * 14. Super Admin ONLY: Activate, deactivate, suspend, or restore a community user account.
+ */
+export const setUserAccountStatus = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+  const status = String(data.status ?? "");
+  if (!isValidSlug(targetUid) || !["active", "inactive", "suspended"].includes(status)) {
+    throw new HttpsError("invalid-argument", "Invalid user ID or status.");
+  }
+
+  const ref = db.collection("users").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "User profile not found.");
+  const prev = snap.data()!;
+
+  try {
+    await admin.auth().updateUser(targetUid, { disabled: status !== "active" });
+    if (status !== "active") {
+      await admin.auth().revokeRefreshTokens(targetUid);
+    }
+  } catch {
+    // Allow Firestore profile status update even if user record was managed externally
+  }
+
+  await ref.update({ status, updatedAt: FieldValue.serverTimestamp() });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "SET_USER_STATUS",
+    targetCollection: "users",
+    targetId: targetUid,
+    areaId: prev.areaId || undefined,
+    summary: `Set user ${prev.displayName || targetUid} status to ${status}`,
+    previousValues: { status: prev.status || "active" },
+    newValues: { status },
+  });
+
+  return { ok: true, status };
+});
+
+/**
+ * 15. Super Admin ONLY: Publish a system, prayer, or Ramadan notification to all users or a selected area.
+ */
+export const publishSystemNotification = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const title = String(data.title ?? "").trim().slice(0, 120);
+  const body = String(data.body ?? "").trim().slice(0, 600);
+  const audience = data.audience === "area" ? "area" : "all";
+  const category = ["prayer", "ramadan", "general"].includes(String(data.category))
+    ? String(data.category)
+    : "general";
+  const areaId = audience === "area" ? String(data.areaId ?? "").trim() : null;
+  const areaName = audience === "area" ? String(data.areaName ?? "").trim().slice(0, 120) : null;
+
+  if (title.length < 2 || body.length < 2) {
+    throw new HttpsError("invalid-argument", "Notification title and message are required.");
+  }
+  if (audience === "area" && (!areaId || !isValidSlug(areaId))) {
+    throw new HttpsError("invalid-argument", "Select a valid target area.");
+  }
+
+  const ref = await db.collection("system_notifications").add({
+    title,
+    body,
+    audience,
+    category,
+    areaId,
+    areaName,
+    deliveryStatus: "published",
+    sentBy: actor.uid,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "PUBLISH_NOTIFICATION",
+    targetCollection: "system_notifications",
+    targetId: ref.id,
+    areaId: areaId || undefined,
+    summary: `Published ${category} notification (${audience}${areaName ? `: ${areaName}` : ""}): ${title}`,
+    newValues: { title, audience, category, areaId },
+  });
+
+  return { ok: true, id: ref.id, deliveryStatus: "published" };
+});

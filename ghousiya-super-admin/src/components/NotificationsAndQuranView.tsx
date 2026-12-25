@@ -1,0 +1,531 @@
+import { FormEvent, useEffect, useState } from "react";
+import { addDoc, collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { Bell, BookOpenCheck, CalendarDays, Save, Send, ShieldCheck } from "lucide-react";
+import { db, functions } from "../firebase";
+import type { SuperStrings } from "../i18n";
+import type {
+  AreaItem,
+  AuditLogEntry,
+  GlobalHijriSettings,
+  GlobalNotificationSettings,
+  QuranSourceSettings,
+  SystemNotificationRecord,
+} from "../types";
+
+const HIJRI_MONTHS_EN = [
+  "Muharram", "Safar", "Rabi' al-Awwal", "Rabi' al-Thani",
+  "Jumada al-Ula", "Jumada al-Thani", "Rajab", "Sha'ban",
+  "Ramadan", "Shawwal", "Dhul Qa'dah", "Dhul Hijjah",
+];
+
+function computeHijriPreview(offsetDays: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  let y = d.getFullYear();
+  let m = d.getMonth() + 1;
+  const day = d.getDate();
+  if (m < 3) { y -= 1; m += 12; }
+  const a = Math.floor(y / 100);
+  const b = 2 - a + Math.floor(a / 4);
+  const jd = Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + day + b - 1524.5;
+  const z = Math.floor(jd + 0.5);
+  let l = z - 1948440 + 10632;
+  const n = Math.floor((l - 1) / 10631);
+  l = l - 10631 * n + 354;
+  const j = Math.floor((10985 - l) / 5316) * Math.floor((50 * l) / 17719) + Math.floor(l / 5670) * Math.floor((43 * l) / 15238);
+  l = l - Math.floor((30 - j) / 15) * Math.floor((17719 * j) / 50) - Math.floor(j / 16) * Math.floor((15238 * j) / 43) + 29;
+  const hm = Math.min(12, Math.max(1, Math.floor((24 * l) / 709)));
+  const hd = Math.min(30, Math.max(1, l - Math.floor((709 * hm) / 24)));
+  const hy = 30 * n + j - 30;
+  return `${hd} ${HIJRI_MONTHS_EN[hm - 1]} ${hy} AH`;
+}
+
+export function HijriCalendarView({
+  hijri,
+  auditLogs,
+  actorUid,
+  actorEmail,
+  onNotify,
+  t,
+}: {
+  hijri: GlobalHijriSettings;
+  auditLogs: AuditLogEntry[];
+  actorUid: string;
+  actorEmail: string;
+  onNotify: (msg: string, isError?: boolean) => void;
+  t: SuperStrings;
+}) {
+  const [offset, setOffset] = useState(hijri.globalOffset);
+  const [maxPersonal, setMaxPersonal] = useState(hijri.maxPersonalOffset ?? 2);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setOffset(hijri.globalOffset);
+    setMaxPersonal(hijri.maxPersonalOffset ?? 2);
+  }, [hijri.globalOffset, hijri.maxPersonalOffset]);
+
+  const history = auditLogs.filter((l) => l.targetId === "hijri_global" || l.action.includes("HIJRI"));
+
+  const handleSave = async () => {
+    if (!db) return;
+    setBusy(true);
+    try {
+      const nextGlobal = Math.max(-3, Math.min(3, Math.trunc(offset)));
+      const nextMax = Math.max(0, Math.min(3, Math.trunc(maxPersonal)));
+      await setDoc(doc(db, "app_settings", "hijri_global"), {
+        globalOffset: nextGlobal,
+        maxPersonalOffset: nextMax,
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "UPDATE_HIJRI_GLOBAL",
+        targetCollection: "app_settings",
+        targetId: "hijri_global",
+        summary: `Updated global Hijri offset to ${nextGlobal} (max personal: ±${nextMax})`,
+        previousValues: { globalOffset: hijri.globalOffset, maxPersonalOffset: hijri.maxPersonalOffset ?? 2 },
+        newValues: { globalOffset: nextGlobal, maxPersonalOffset: nextMax },
+        createdAt: serverTimestamp(),
+      });
+      onNotify("Global Hijri date settings saved.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to save Hijri settings.", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <h2>{t.hijriTitle}</h2>
+          <p>{t.hijriSub}</p>
+        </div>
+      </div>
+
+      <div className="stats-grid">
+        <div className="stat-card gold">
+          <div className="stat-label">{t.currentHijriDate}</div>
+          <div className="stat-value" style={{ fontSize: "1.45rem" }}>{computeHijriPreview(offset)}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">{t.globalOffset}</div>
+          <div className="stat-value">{offset > 0 ? `+${offset}` : offset} d</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">{t.maxPersonalOffset}</div>
+          <div className="stat-value">±{maxPersonal} d</div>
+        </div>
+      </div>
+
+      <div className="card">
+        <h3><CalendarDays size={18} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />{t.hijriTitle}</h3>
+        <div className="form-grid">
+          <div className="field">
+            <label>{t.globalOffset}</label>
+            <select value={offset} onChange={(e) => setOffset(Number(e.target.value))}>
+              {[-3, -2, -1, 0, 1, 2, 3].map((v) => (
+                <option key={v} value={v}>{v > 0 ? `+${v} day(s)` : `${v} day(s)`}</option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label>{t.maxPersonalOffset}</label>
+            <select value={maxPersonal} onChange={(e) => setMaxPersonal(Number(e.target.value))}>
+              {[0, 1, 2, 3].map((v) => (
+                <option key={v} value={v}>±{v} day(s)</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={handleSave}>
+            <Save size={16} /> {t.save}
+          </button>
+        </div>
+      </div>
+
+      <div className="card">
+        <h3>{t.hijriHistory}</h3>
+        {history.length === 0 ? (
+          <div className="empty-state">No Hijri date adjustments recorded yet.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Action</th><th>Summary</th><th>Prev → New</th><th>Time</th></tr></thead>
+              <tbody>
+                {history.map((h) => (
+                  <tr key={h.id}>
+                    <td><span className="pill pill-neutral">{h.action}</span></td>
+                    <td>{h.summary}</td>
+                    <td style={{ fontSize: "0.75rem", fontFamily: "ui-monospace, monospace" }}>
+                      {h.previousValues ? JSON.stringify(h.previousValues) : "—"} → {h.newValues ? JSON.stringify(h.newValues) : "—"}
+                    </td>
+                    <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem", color: "var(--muted)" }}>
+                      {h.createdAt?.toDate ? h.createdAt.toDate().toLocaleString() : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function NotificationsView({
+  notifications,
+  sentList,
+  areas,
+  actorUid,
+  actorEmail,
+  onNotify,
+  t,
+}: {
+  notifications: GlobalNotificationSettings;
+  sentList: SystemNotificationRecord[];
+  areas: AreaItem[];
+  actorUid: string;
+  actorEmail: string;
+  onNotify: (msg: string, isError?: boolean) => void;
+  t: SuperStrings;
+}) {
+  const [notif, setNotif] = useState<GlobalNotificationSettings>(notifications);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [category, setCategory] = useState<"general" | "prayer" | "ramadan">("general");
+  const [audience, setAudience] = useState<"all" | "area">("all");
+  const [areaId, setAreaId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setNotif({ ...notifications, ramadanNotificationsAllowed: notifications.ramadanNotificationsAllowed ?? true });
+  }, [
+    notifications.notificationsEnabled,
+    notifications.fajrAllowed,
+    notifications.zuhrAllowed,
+    notifications.asrAllowed,
+    notifications.maghribAllowed,
+    notifications.ishaAllowed,
+    notifications.ramadanNotificationsAllowed,
+  ]);
+
+  const savePolicies = async () => {
+    if (!db) return;
+    setBusy(true);
+    try {
+      await setDoc(doc(db, "app_settings", "notifications_global"), {
+        notificationsEnabled: notif.notificationsEnabled,
+        fajrAllowed: notif.fajrAllowed,
+        zuhrAllowed: notif.zuhrAllowed,
+        asrAllowed: notif.asrAllowed,
+        maghribAllowed: notif.maghribAllowed,
+        ishaAllowed: notif.ishaAllowed,
+        ramadanNotificationsAllowed: notif.ramadanNotificationsAllowed ?? true,
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "UPDATE_NOTIFICATIONS_GLOBAL",
+        targetCollection: "app_settings",
+        targetId: "notifications_global",
+        summary: `Updated global notifications (master=${notif.notificationsEnabled})`,
+        previousValues: { notificationsEnabled: notifications.notificationsEnabled },
+        newValues: {
+          notificationsEnabled: notif.notificationsEnabled,
+          ramadanNotificationsAllowed: notif.ramadanNotificationsAllowed ?? true,
+        },
+        createdAt: serverTimestamp(),
+      });
+      onNotify("Global notification policies saved.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to save notification settings.", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const publishNotice = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!functions) return;
+    const foundArea = areas.find((a) => a.id === areaId);
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "publishSystemNotification");
+      await fn({
+        title: title.trim(),
+        body: body.trim(),
+        category,
+        audience,
+        areaId: audience === "area" ? areaId : null,
+        areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
+      });
+      setTitle("");
+      setBody("");
+      onNotify("Notification published.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to publish notification.", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <h2>{t.notifTitle}</h2>
+          <p>{t.notifSub}</p>
+        </div>
+      </div>
+
+      <div className="card">
+        <h3><Bell size={18} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />Global Prayer &amp; Ramadan Controls</h3>
+        {[
+          { key: "notificationsEnabled", label: "Master Notification System Enabled" },
+          { key: "fajrAllowed", label: "Allow Fajr Notifications" },
+          { key: "zuhrAllowed", label: "Allow Zuhr Notifications" },
+          { key: "asrAllowed", label: "Allow Asr Notifications" },
+          { key: "maghribAllowed", label: "Allow Maghrib Notifications" },
+          { key: "ishaAllowed", label: "Allow Isha Notifications" },
+          { key: "ramadanNotificationsAllowed", label: "Allow Ramadan Sehri / Iftar Alerts" },
+        ].map((item) => {
+          const k = item.key as keyof Pick<
+            GlobalNotificationSettings,
+            | "notificationsEnabled"
+            | "fajrAllowed"
+            | "zuhrAllowed"
+            | "asrAllowed"
+            | "maghribAllowed"
+            | "ishaAllowed"
+            | "ramadanNotificationsAllowed"
+          >;
+          return (
+            <div className="switch-row" key={item.key}>
+              <span>{item.label}</span>
+              <input
+                type="checkbox"
+                checked={Boolean(notif[k] ?? true)}
+                onChange={(e) => setNotif((prev) => ({ ...prev, [k]: e.target.checked }))}
+                style={{ width: 20, height: 20, accentColor: "var(--emerald-800)" }}
+              />
+            </div>
+          );
+        })}
+        <p style={{ color: "var(--muted)", fontSize: "0.8rem", marginTop: 12 }}>
+          Android notification permissions and device Do-Not-Disturb settings are always respected on user devices.
+        </p>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={savePolicies}>
+          <Save size={16} /> {t.save}
+        </button>
+      </div>
+
+      <div className="card">
+        <h3>{t.broadcastTitle}</h3>
+        <form onSubmit={publishNotice}>
+          <div className="form-grid">
+            <div className="field">
+              <label>Title</label>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} minLength={2} maxLength={120} required />
+            </div>
+            <div className="field">
+              <label>Category</label>
+              <select value={category} onChange={(e) => setCategory(e.target.value as "general" | "prayer" | "ramadan")}>
+                <option value="general">General</option>
+                <option value="prayer">Prayer Timing</option>
+                <option value="ramadan">Ramadan</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Target Audience</label>
+              <select value={audience} onChange={(e) => setAudience(e.target.value as "all" | "area")}>
+                <option value="all">{t.audienceAll}</option>
+                <option value="area">{t.audienceArea}</option>
+              </select>
+            </div>
+            {audience === "area" && (
+              <div className="field">
+                <label>Area</label>
+                <select value={areaId} onChange={(e) => setAreaId(e.target.value)} required>
+                  <option value="">-- Select Area --</option>
+                  {areas.map((a) => (
+                    <option key={a.id} value={a.id}>{a.nameEn} ({a.city})</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          <div className="field" style={{ marginTop: 12 }}>
+            <label>Message</label>
+            <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} minLength={2} maxLength={600} required />
+          </div>
+          <button type="submit" className="btn btn-gold" disabled={busy} style={{ marginTop: 12 }}>
+            <Send size={15} /> {t.sendNotification}
+          </button>
+        </form>
+      </div>
+
+      <div className="card">
+        <h3>{t.deliveryHistory} ({sentList.length})</h3>
+        {sentList.length === 0 ? (
+          <div className="empty-state">No system notifications published yet.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Title</th><th>Category</th><th>Audience</th><th>Delivery</th><th>Time</th></tr></thead>
+              <tbody>
+                {sentList.map((n) => (
+                  <tr key={n.id}>
+                    <td><strong>{n.title}</strong><div style={{ color: "var(--muted)", fontSize: "0.78rem" }}>{n.body}</div></td>
+                    <td><span className="pill pill-neutral">{n.category}</span></td>
+                    <td>{n.audience === "all" ? t.audienceAll : n.areaName || n.areaId}</td>
+                    <td><span className="pill pill-ok">{n.deliveryStatus}</span></td>
+                    <td style={{ whiteSpace: "nowrap", fontSize: "0.78rem", color: "var(--muted)" }}>
+                      {n.createdAt?.toDate ? n.createdAt.toDate().toLocaleString() : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function QuranManagementView({
+  quran,
+  actorUid,
+  actorEmail,
+  onNotify,
+  t,
+}: {
+  quran: QuranSourceSettings;
+  actorUid: string;
+  actorEmail: string;
+  onNotify: (msg: string, isError?: boolean) => void;
+  t: SuperStrings;
+}) {
+  const [sourceId, setSourceId] = useState(quran.sourceId || "quran-uthmani");
+  const [sourceUrl, setSourceUrl] = useState(quran.sourceUrl || "https://api.alquran.cloud/v1/quran/quran-uthmani");
+  const [checksum, setChecksum] = useState(quran.checksumSha256 || "");
+  const [arabicVerified, setArabicVerified] = useState(quran.arabicOnlyVerified ?? true);
+  const [published, setPublished] = useState(quran.published ?? true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setSourceId(quran.sourceId || "quran-uthmani");
+    setSourceUrl(quran.sourceUrl || "https://api.alquran.cloud/v1/quran/quran-uthmani");
+    setChecksum(quran.checksumSha256 || "");
+    setArabicVerified(quran.arabicOnlyVerified ?? true);
+    setPublished(quran.published ?? true);
+  }, [quran]);
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!db) return;
+    if (published && !arabicVerified) {
+      onNotify("Confirm Arabic-only verification before publishing the Quran source.", true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await setDoc(doc(db, "app_settings", "quran_source"), {
+        sourceId: sourceId.trim().slice(0, 80),
+        sourceUrl: sourceUrl.trim().slice(0, 240),
+        surahCount: 114,
+        paraCount: 30,
+        ayahCount: 6236,
+        arabicOnlyVerified: arabicVerified,
+        checksumSha256: checksum.trim().slice(0, 128),
+        published,
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "VERIFY_QURAN_SOURCE",
+        targetCollection: "app_settings",
+        targetId: "quran_source",
+        summary: `Verified Quran source ${sourceId} (arabicOnly=${arabicVerified}, published=${published})`,
+        newValues: { sourceId, surahCount: 114, paraCount: 30, ayahCount: 6236, arabicOnlyVerified: arabicVerified, published },
+        createdAt: serverTimestamp(),
+      });
+      onNotify("Arabic-only Quran source governance record saved.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to save Quran source record.", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <h2>{t.quranTitle}</h2>
+          <p>{t.quranSub}</p>
+        </div>
+      </div>
+
+      <div className="stats-grid">
+        <div className="stat-card"><div className="stat-label">{t.surahsLabel}</div><div className="stat-value">114</div></div>
+        <div className="stat-card"><div className="stat-label">{t.parasLabel}</div><div className="stat-value">30</div></div>
+        <div className="stat-card gold"><div className="stat-label">{t.ayahsLabel}</div><div className="stat-value">6,236</div></div>
+      </div>
+
+      <div className="alert alert-ok" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <ShieldCheck size={18} />
+        <strong>{t.arabicOnlyRule}</strong> — Text is locked strictly to 114 Surahs / 30 Paras / 6,236 Ayahs with zero translations or unauthorized edits.
+      </div>
+
+      <div className="card">
+        <h3><BookOpenCheck size={18} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />Source Verification</h3>
+        <form onSubmit={handleSave}>
+          <div className="form-grid">
+            <div className="field">
+              <label>Edition / Source ID</label>
+              <input value={sourceId} onChange={(e) => setSourceId(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label>Verified Source URL</label>
+              <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} required />
+            </div>
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label>Asset Integrity SHA-256 Checksum (optional)</label>
+              <input value={checksum} onChange={(e) => setChecksum(e.target.value)} placeholder="SHA-256 hash of assets/quran_uthmani.json" />
+            </div>
+          </div>
+          <div className="checkbox-row">
+            <label className="check-label">
+              <input type="checkbox" checked={arabicVerified} onChange={(e) => setArabicVerified(e.target.checked)} />
+              Arabic-Only Text Verified (no translation, no alterations)
+            </label>
+            <label className="check-label">
+              <input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} />
+              Approved &amp; Published for Android App
+            </label>
+          </div>
+          <div style={{ marginTop: 16 }}>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              <Save size={16} /> {t.verifyPublish}
+            </button>
+          </div>
+        </form>
+      </div>
+    </>
+  );
+}

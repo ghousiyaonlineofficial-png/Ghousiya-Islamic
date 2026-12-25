@@ -1,0 +1,677 @@
+import { FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  User,
+} from "firebase/auth";
+import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import {
+  BarChart3,
+  Building2,
+  Calendar,
+  Clock,
+  Edit3,
+  Globe,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  MapPin,
+  Menu,
+  ShieldOff,
+  X,
+} from "lucide-react";
+import { ActivationScreen } from "./ActivationScreen";
+import { ActivityHistoryModule, AreaInfoModule, MasjidDetailsModule, ReportsModule } from "./AreaModules";
+import { DashboardOverview, NewMasjidsModule, TimingApprovalsModule } from "./components/ApprovalsModules";
+import { RamadanModule } from "./components/RamadanModule";
+import { auth, db, functions, isFirebaseConfigured } from "./firebase";
+import { STRINGS } from "./i18n";
+import type {
+  AreaActivityLog,
+  AreaAdminProfile,
+  AreaItem,
+  AreaTab,
+  Language,
+  Masjid,
+  MasjidSubmission,
+  RamadanCalendar,
+  RamadanCalendarVersion,
+  TimingRequest,
+} from "./types";
+
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
+const AA_SESSION_KEY = "ghousiya_aa_session_start";
+const LANG_KEY = "ghousiya_aa_lang";
+
+export default function App() {
+  const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const [activateToken, setActivateToken] = useState<string | null>(() => initialParams.get("activate"));
+  const [inviteId, setInviteId] = useState<string | null>(() => initialParams.get("invite"));
+
+  const [lang, setLang] = useState<Language>(() => (localStorage.getItem(LANG_KEY) === "ur" ? "ur" : "en"));
+  const t = STRINGS[lang];
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [profile, setProfile] = useState<AreaAdminProfile | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"login" | "forgot">("login");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  const [activeTab, setActiveTab] = useState<AreaTab>("dashboard");
+  const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [noteById, setNoteById] = useState<Record<string, string>>({});
+
+  // Strictly scoped & permission-gated live data
+  const [submissions, setSubmissions] = useState<MasjidSubmission[]>([]);
+  const [areaMasjids, setAreaMasjids] = useState<Masjid[]>([]);
+  const [timingRequests, setTimingRequests] = useState<TimingRequest[]>([]);
+  const [ramadanCalendars, setRamadanCalendars] = useState<RamadanCalendar[]>([]);
+  const [ramadanVersions, setRamadanVersions] = useState<RamadanCalendarVersion[]>([]);
+  const [assignedArea, setAssignedArea] = useState<AreaItem | null>(null);
+  const [recentLogs, setRecentLogs] = useState<AreaActivityLog[]>([]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "ur" ? "rtl" : "ltr";
+    localStorage.setItem(LANG_KEY, lang);
+  }, [lang]);
+
+  const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
+
+  const notify = (msg: string, isError = false) => {
+    setToast({ msg, isError });
+    window.setTimeout(() => setToast(null), 5000);
+  };
+
+  useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
+    return onAuthStateChanged(auth, (current) => {
+      setUser(current);
+      if (!current) {
+        sessionStorage.removeItem(AA_SESSION_KEY);
+        setProfile(null);
+        setProfileLoaded(false);
+        setSubmissions([]);
+        setAreaMasjids([]);
+        setTimingRequests([]);
+        setRamadanCalendars([]);
+        setRamadanVersions([]);
+        setAssignedArea(null);
+        setRecentLogs([]);
+      } else {
+        if (!sessionStorage.getItem(AA_SESSION_KEY)) {
+          sessionStorage.setItem(AA_SESSION_KEY, String(Date.now()));
+        }
+        lastActivityRef.current = Date.now();
+      }
+      setAuthReady(true);
+    });
+  }, []);
+
+  // Enforce idle (30 min) and absolute (8 hr) session expiration
+  useEffect(() => {
+    if (!user || !auth) return;
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener("pointerdown", markActive);
+    window.addEventListener("keydown", markActive);
+    const interval = window.setInterval(async () => {
+      const start = Number(sessionStorage.getItem(AA_SESSION_KEY) || Date.now());
+      if (Date.now() - lastActivityRef.current > IDLE_TIMEOUT_MS || Date.now() - start > MAX_SESSION_MS) {
+        sessionStorage.removeItem(AA_SESSION_KEY);
+        setAuthError("Your session expired for security. Please sign in again.");
+        await signOut(auth);
+      }
+    }, 30_000);
+    return () => {
+      window.removeEventListener("pointerdown", markActive);
+      window.removeEventListener("keydown", markActive);
+      window.clearInterval(interval);
+    };
+  }, [user]);
+
+  // Live subscription to own /area_admins/{uid} doc — immediate lockout on suspend/revoke/permission change
+  useEffect(() => {
+    if (!user || !db) return;
+    setProfileLoaded(false);
+    return onSnapshot(
+      doc(db, "area_admins", user.uid),
+      (snap) => {
+        setProfile(snap.exists() ? (snap.data() as AreaAdminProfile) : null);
+        setProfileLoaded(true);
+      },
+      () => {
+        setProfile(null);
+        setProfileLoaded(true);
+      }
+    );
+  }, [user]);
+
+  const isAuthorizedAdmin =
+    Boolean(profile) &&
+    profile!.status === "active" &&
+    profile!.activated === true &&
+    profile!.superAdminApproved === true;
+
+  const navItems = useMemo(() => {
+    if (!isAuthorizedAdmin || !profile) return [];
+    const list: Array<{ id: AreaTab; label: string; icon: ReactNode; badge?: number }> = [
+      { id: "dashboard", label: t.navDashboard, icon: <LayoutDashboard size={17} /> },
+    ];
+    const pendingSubs = submissions.filter((s) => s.status === "pending").length;
+    const pendingTimings = timingRequests.filter((r) => r.status === "pending").length;
+    if (profile.canApproveNewMasjids) {
+      list.push({ id: "new_masjids", label: t.navNewMasjids, icon: <Building2 size={17} />, badge: pendingSubs });
+    }
+    if (profile.canApproveMasjidDetails) {
+      list.push({ id: "masjid_details", label: t.navMasjidDetails, icon: <Edit3 size={17} /> });
+    }
+    if (profile.canApprovePrayerTimings) {
+      list.push({ id: "timings", label: t.navTimings, icon: <Clock size={17} />, badge: pendingTimings });
+    }
+    if (profile.canManageRamadan) {
+      list.push({ id: "ramadan", label: t.navRamadan, icon: <Calendar size={17} /> });
+    }
+    if (profile.canManageArea) {
+      list.push({ id: "area_info", label: t.navAreaInfo, icon: <MapPin size={17} /> });
+    }
+    if (profile.canViewReports) {
+      list.push({ id: "reports", label: t.navReports, icon: <BarChart3 size={17} /> });
+    }
+    if (profile.canViewActivityHistory) {
+      list.push({ id: "activity", label: t.navActivity, icon: <History size={17} /> });
+    }
+    return list;
+  }, [isAuthorizedAdmin, profile, submissions, timingRequests, t]);
+
+  useEffect(() => {
+    const allowedIds = navItems.map((n) => n.id);
+    if (allowedIds.length > 0 && !allowedIds.includes(activeTab)) {
+      setActiveTab(allowedIds[0]);
+    }
+  }, [navItems, activeTab]);
+
+  // Subscribe ONLY to explicitly granted permissions inside assigned areaId
+  useEffect(() => {
+    if (!db || !isAuthorizedAdmin || !profile) {
+      setSubmissions([]);
+      setAreaMasjids([]);
+      setTimingRequests([]);
+      setRamadanCalendars([]);
+      setRamadanVersions([]);
+      setAssignedArea(null);
+      setRecentLogs([]);
+      return;
+    }
+    const unsubs: (() => void)[] = [];
+
+    if (profile.canApproveNewMasjids) {
+      unsubs.push(
+        onSnapshot(query(collection(db, "masjid_submissions"), where("areaId", "==", profile.areaId)), (s) =>
+          setSubmissions(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MasjidSubmission, "id">) })))
+        )
+      );
+    } else {
+      setSubmissions([]);
+    }
+
+    if (
+      profile.canApproveNewMasjids ||
+      profile.canApproveMasjidDetails ||
+      profile.canApprovePrayerTimings ||
+      profile.canManageArea
+    ) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, "masjids"), where("areaId", "==", profile.areaId), where("status", "==", "approved")),
+          (s) => setAreaMasjids(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Masjid, "id">) })))
+        )
+      );
+    } else {
+      setAreaMasjids([]);
+    }
+
+    if (profile.canApprovePrayerTimings) {
+      unsubs.push(
+        onSnapshot(query(collection(db, "timing_requests"), where("areaId", "==", profile.areaId)), (s) =>
+          setTimingRequests(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TimingRequest, "id">) })))
+        )
+      );
+    } else {
+      setTimingRequests([]);
+    }
+
+    if (profile.canManageRamadan) {
+      unsubs.push(
+        onSnapshot(query(collection(db, "ramadan_calendars"), where("areaId", "==", profile.areaId)), (s) =>
+          setRamadanCalendars(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RamadanCalendar, "id">) })))
+        )
+      );
+      unsubs.push(
+        onSnapshot(query(collection(db, "ramadan_calendar_versions"), where("areaId", "==", profile.areaId)), (s) => {
+          const rows = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RamadanCalendarVersion, "id">) }));
+          rows.sort((a, b) => (b.archivedAt?.seconds ?? 0) - (a.archivedAt?.seconds ?? 0));
+          setRamadanVersions(rows);
+        })
+      );
+    } else {
+      setRamadanCalendars([]);
+      setRamadanVersions([]);
+    }
+
+    if (profile.canManageArea) {
+      unsubs.push(
+        onSnapshot(doc(db, "areas", profile.areaId), (snap) => {
+          setAssignedArea(snap.exists() ? ({ id: snap.id, ...(snap.data() as Omit<AreaItem, "id">) }) : null);
+        })
+      );
+    } else {
+      setAssignedArea(null);
+    }
+
+    if (profile.canViewActivityHistory && functions) {
+      const fn = httpsCallable<{ areaId: string }, { logs: AreaActivityLog[] }>(functions, "getAreaActivityHistory");
+      fn({ areaId: profile.areaId })
+        .then((res) => setRecentLogs(res.data.logs))
+        .catch(() => setRecentLogs([]));
+    } else {
+      setRecentLogs([]);
+    }
+
+    return () => unsubs.forEach((u) => u());
+  }, [isAuthorizedAdmin, profile]);
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!auth) return;
+    setAuthError(null);
+    setAuthMessage(null);
+    setSigningIn(true);
+    const normalized = email.trim().toLowerCase();
+    try {
+      await signInWithEmailAndPassword(auth, normalized, password);
+      setPassword("");
+      if (functions) {
+        try {
+          const fn = httpsCallable(functions, "recordAreaAdminLogin");
+          await fn({});
+        } catch (err: unknown) {
+          setAuthError(err instanceof Error ? err.message : t.loginError);
+          await signOut(auth);
+        }
+      }
+    } catch {
+      setAuthError(t.loginError);
+      if (functions) {
+        const logFail = httpsCallable(functions, "reportFailedLogin");
+        logFail({ email: normalized, panel: "area_admin" }).catch(() => {});
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleForgotPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!auth) return;
+    setAuthError(null);
+    setAuthMessage(null);
+    setSigningIn(true);
+    const normalized = email.trim().toLowerCase();
+    try {
+      if (functions) {
+        const fn = httpsCallable<{ email: string; panel: string }, { ok: boolean; useClientReset?: boolean }>(
+          functions,
+          "requestSecurePasswordReset"
+        );
+        const res = await fn({ email: normalized, panel: "area_admin" });
+        if (res.data.useClientReset) {
+          await sendPasswordResetEmail(auth, normalized).catch(() => {});
+        }
+      } else {
+        await sendPasswordResetEmail(auth, normalized).catch(() => {});
+      }
+      setAuthMessage(t.resetSuccess);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const reviewMasjid = async (submissionId: string, decision: "approved" | "rejected") => {
+    if (!functions) return;
+    const note = (noteById[submissionId] || "").trim();
+    if (decision === "rejected" && !note) {
+      notify(t.rejectionReasonRequired, true);
+      return;
+    }
+    setBusyId(submissionId);
+    try {
+      const fn = httpsCallable(functions, "reviewMasjidSubmission");
+      await fn({ submissionId, decision, reviewNote: note });
+      notify(`Masjid submission ${decision}.`);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Action denied.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reviewTiming = async (requestId: string, decision: "approved" | "rejected") => {
+    if (!functions) return;
+    const note = (noteById[requestId] || "").trim();
+    if (decision === "rejected" && !note) {
+      notify(t.rejectionReasonRequired, true);
+      return;
+    }
+    setBusyId(requestId);
+    try {
+      const fn = httpsCallable(functions, "reviewTimingRequest");
+      await fn({ requestId, decision, reviewNote: note });
+      notify(`Prayer timing request ${decision}.`);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Action denied.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const updateNote = (id: string, value: string) =>
+    setNoteById((prev) => ({ ...prev, [id]: value }));
+
+  const selectTab = (tab: AreaTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  };
+
+  if (!isFirebaseConfigured) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card" style={{ textAlign: "center" }}>
+          <div className="auth-crest"><Lock size={26} /></div>
+          <h1>{t.brandTitle}</h1>
+          <span className="auth-badge">{t.panelTitle}</span>
+          <p style={{ color: "var(--muted)", fontSize: "0.9rem" }}>
+            Copy <code>.env.example</code> to <code>.env.local</code> and add your Firebase Web App credentials.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (activateToken && inviteId) {
+    return (
+      <ActivationScreen
+        inviteId={inviteId}
+        rawToken={activateToken}
+        onActivated={(activatedEmail) => {
+          setActivateToken(null);
+          setInviteId(null);
+          if (activatedEmail) setEmail(activatedEmail);
+        }}
+      />
+    );
+  }
+
+  if (!authReady || (user && !profileLoaded)) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card" style={{ textAlign: "center" }}><h1>{t.loading}</h1></div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card">
+          <div className="auth-lang-row">
+            <button type="button" className="btn btn-outline btn-sm" onClick={toggleLanguage}>
+              <Globe size={14} /> {t.languageSwitch}
+            </button>
+          </div>
+          <div className="auth-head">
+            <div className="auth-crest"><MapPin size={26} /></div>
+            <h1>{t.brandTitle}</h1>
+            <span className="auth-badge">{t.panelTitle}</span>
+          </div>
+          {authError && <div className="alert alert-error">{authError}</div>}
+          {authMessage && <div className="alert alert-ok">{authMessage}</div>}
+          {authMode === "login" ? (
+            <form onSubmit={handleLogin}>
+              <div className="field">
+                <label htmlFor="aa-email">{t.emailLabel}</label>
+                <input id="aa-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </div>
+              <div className="field">
+                <label htmlFor="aa-password">{t.passwordLabel}</label>
+                <input id="aa-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              </div>
+              <button type="submit" className="btn btn-primary btn-full" disabled={signingIn}>
+                <Lock size={16} /> {signingIn ? t.verifying : t.signIn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-full"
+                style={{ marginTop: 10 }}
+                onClick={() => {
+                  setAuthMode("forgot");
+                  setAuthError(null);
+                  setAuthMessage(null);
+                }}
+              >
+                <KeyRound size={15} /> {t.forgotPassword}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleForgotPassword}>
+              <div className="field">
+                <label htmlFor="aa-reset-email">{t.resetEmailLabel}</label>
+                <input id="aa-reset-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </div>
+              <button type="submit" className="btn btn-primary btn-full" disabled={signingIn}>
+                {signingIn ? t.sending : t.sendResetLink}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-full"
+                style={{ marginTop: 10 }}
+                onClick={() => {
+                  setAuthMode("login");
+                  setAuthError(null);
+                  setAuthMessage(null);
+                }}
+              >
+                {t.backToSignIn}
+              </button>
+            </form>
+          )}
+          <div className="auth-note">{t.inviteOnlyNote}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthorizedAdmin || !profile) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card" style={{ textAlign: "center" }}>
+          <div className="auth-crest" style={{ background: "var(--danger-bg)", color: "var(--danger)" }}>
+            <ShieldOff size={26} />
+          </div>
+          <h1>{t.accessRestricted}</h1>
+          <p style={{ color: "var(--muted)", fontSize: "0.92rem", margin: "14px 0 22px" }}>
+            {!profile
+              ? t.notRegistered
+              : !profile.superAdminApproved
+              ? t.notApproved
+              : !profile.activated
+              ? t.notActivated
+              : t.statusDisabled(profile.status)}
+          </p>
+          <button className="btn btn-outline btn-full" onClick={() => auth && signOut(auth)}>
+            <LogOut size={16} /> {t.signOut}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const currentNavLabel = navItems.find((n) => n.id === activeTab)?.label || t.navDashboard;
+
+  return (
+    <div className="app-shell">
+      <div className={`sidebar-backdrop ${mobileMenuOpen ? "open" : ""}`} onClick={() => setMobileMenuOpen(false)} />
+
+      <aside className={`sidebar ${mobileMenuOpen ? "open" : ""}`}>
+        <div className="sidebar-brand" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+          <div>
+            <div className="brand-title">{t.brandTitle}</div>
+            <div className="brand-sub">{t.panelTitle}</div>
+          </div>
+          <button
+            type="button"
+            className="menu-btn"
+            style={{ background: "transparent", color: "#fff", borderColor: "rgba(255,255,255,0.25)", padding: 4 }}
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close menu"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="sidebar-scope">
+          <strong>{profile.areaName}</strong>
+          <div>{profile.city}, {profile.country}</div>
+        </div>
+
+        <nav className="nav-list">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`nav-item ${activeTab === item.id ? "active" : ""}`}
+              onClick={() => selectTab(item.id)}
+            >
+              <span className="nav-item-main">
+                {item.icon}
+                <span>{item.label}</span>
+              </span>
+              {item.badge && item.badge > 0 ? <span className="tab-count">{item.badge}</span> : null}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <button type="button" className="btn btn-sidebar-outline btn-sm" onClick={toggleLanguage}>
+            <Globe size={14} /> {t.languageSwitch}
+          </button>
+          <button type="button" className="btn btn-sidebar-outline btn-sm" onClick={() => auth && signOut(auth)}>
+            <LogOut size={14} /> {t.signOut} ({profile.displayName})
+          </button>
+        </div>
+      </aside>
+
+      <div className="main-col">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button type="button" className="menu-btn" onClick={() => setMobileMenuOpen(true)}>
+              <Menu size={18} /> {t.menuLabel}
+            </button>
+            <h2 style={{ fontSize: "1.2rem", color: "var(--emerald-900)" }}>{currentNavLabel}</h2>
+          </div>
+          <div className="actions-row">
+            <button type="button" className="btn btn-outline btn-sm" onClick={toggleLanguage}>
+              <Globe size={14} /> {t.languageSwitch}
+            </button>
+          </div>
+        </header>
+
+        <main className="container">
+          {toast && <div className={`alert ${toast.isError ? "alert-error" : "alert-ok"}`}>{toast.msg}</div>}
+
+          {activeTab === "dashboard" && (
+            <DashboardOverview
+              profile={profile}
+              masjids={areaMasjids}
+              submissions={submissions}
+              timingRequests={timingRequests}
+              ramadanCalendars={ramadanCalendars}
+              recentLogs={recentLogs}
+              t={t}
+            />
+          )}
+
+          {activeTab === "new_masjids" && profile.canApproveNewMasjids && (
+            <NewMasjidsModule
+              submissions={submissions}
+              approvedMasjids={areaMasjids}
+              areaName={profile.areaName}
+              busyId={busyId}
+              noteById={noteById}
+              onNoteChange={updateNote}
+              onReview={reviewMasjid}
+              t={t}
+            />
+          )}
+
+          {activeTab === "masjid_details" && profile.canApproveMasjidDetails && (
+            <MasjidDetailsModule masjids={areaMasjids} areaName={profile.areaName} onNotify={notify} t={t} />
+          )}
+
+          {activeTab === "timings" && profile.canApprovePrayerTimings && (
+            <TimingApprovalsModule
+              requests={timingRequests}
+              masjids={areaMasjids}
+              areaName={profile.areaName}
+              busyId={busyId}
+              noteById={noteById}
+              onNoteChange={updateNote}
+              onReview={reviewTiming}
+              t={t}
+            />
+          )}
+
+          {activeTab === "ramadan" && profile.canManageRamadan && (
+            <RamadanModule
+              profile={profile}
+              calendars={ramadanCalendars}
+              versions={ramadanVersions}
+              onNotify={notify}
+              t={t}
+            />
+          )}
+
+          {activeTab === "area_info" && profile.canManageArea && (
+            <AreaInfoModule area={assignedArea} masjids={areaMasjids} onNotify={notify} t={t} />
+          )}
+
+          {activeTab === "reports" && profile.canViewReports && (
+            <ReportsModule areaId={profile.areaId} canViewActivity={profile.canViewActivityHistory} t={t} />
+          )}
+
+          {activeTab === "activity" && profile.canViewActivityHistory && (
+            <ActivityHistoryModule areaId={profile.areaId} t={t} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

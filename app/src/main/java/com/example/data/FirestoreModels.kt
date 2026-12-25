@@ -1,0 +1,225 @@
+package com.example.data
+
+import android.util.Log
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class OperationType(val value: String) {
+    CREATE("create"),
+    UPDATE("update"),
+    DELETE("delete"),
+    LIST("list"),
+    GET("get"),
+    WRITE("write"),
+}
+
+fun handleFirestoreError(
+    exception: Throwable,
+    operationType: OperationType,
+    path: String?
+): String {
+    val causes = generateSequence(exception) { it.cause }
+    val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
+        ?: causes.firstOrNull { it !is CancellationException }
+        ?: exception
+
+    val currentUser = try {
+        FirebaseAuth.getInstance().currentUser
+    } catch (_: Exception) {
+        null
+    }
+
+    val providerInfoList = currentUser?.providerData?.map { provider ->
+        JSONObject().apply {
+            put("providerId", provider.providerId)
+            put("email", provider.email)
+        }
+    } ?: emptyList()
+
+    val authInfoJson = JSONObject().apply {
+        put("userId", currentUser?.uid)
+        put("email", currentUser?.email)
+        put("emailVerified", currentUser?.isEmailVerified)
+        put("tenantId", currentUser?.tenantId)
+        put("providerInfo", JSONArray(providerInfoList))
+    }
+
+    val errorInfoJson = JSONObject().apply {
+        put("error", rootError.message ?: rootError.toString())
+        put("operationType", operationType.value)
+        put("path", path)
+        put("authInfo", authInfoJson)
+    }
+
+    val jsonString = errorInfoJson.toString()
+    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    return jsonString
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String? = null,
+    val phone: String? = null,
+    val areaId: String? = null,
+    val areaName: String? = null,
+    val language: String = "en",
+    val role: String = "user",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AreaItem(
+    @DocumentId val id: String = "",
+    val nameEn: String = "",
+    val nameUr: String = "",
+    val city: String = "",
+    val country: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun localizedName(isUrdu: Boolean): String =
+        if (isUrdu && nameUr.isNotBlank()) nameUr else nameEn.ifBlank { city }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Masjid(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val areaId: String = "",
+    val areaName: String = "",
+    val address: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val fajr: String = "05:00",
+    val zuhr: String = "13:00",
+    val asr: String = "16:30",
+    val maghrib: String = "18:00",
+    val isha: String = "19:30",
+    val jummah: String? = null,
+    val status: String = "approved",
+    val submittedBy: String? = null,
+    val approvedBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MasjidSubmission(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val areaId: String = "",
+    val areaName: String = "",
+    val address: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val fajr: String? = null,
+    val zuhr: String? = null,
+    val asr: String? = null,
+    val maghrib: String? = null,
+    val isha: String? = null,
+    val jummah: String? = null,
+    val status: String = "pending",
+    val reviewNote: String? = null,
+    val reviewedBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TimingRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val masjidId: String = "",
+    val masjidName: String = "",
+    val areaId: String = "",
+    val fajr: String = "05:00",
+    val zuhr: String = "13:00",
+    val asr: String = "16:30",
+    val maghrib: String = "18:00",
+    val isha: String = "19:30",
+    val jummah: String? = null,
+    val status: String = "pending",
+    val reviewNote: String? = null,
+    val reviewedBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RamadanDayEntry(
+    val day: Long = 1L,
+    val gregorianDate: String = "",
+    val sehri: String = "",
+    val iftar: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RamadanCalendar(
+    @DocumentId val id: String = "",
+    val areaId: String = "",
+    val areaName: String = "",
+    val yearHijri: Long = 1448L,
+    val yearGregorian: Long = 2027L,
+    val entries: List<Map<String, Any>> = emptyList(),
+    val status: String = "approved",
+    val updatedBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun parsedEntries(): List<RamadanDayEntry> = entries.mapIndexed { idx, map ->
+        RamadanDayEntry(
+            day = (map["day"] as? Number)?.toLong() ?: (idx + 1L),
+            gregorianDate = map["gregorianDate"] as? String ?: "",
+            sehri = map["sehri"] as? String ?: "",
+            iftar = map["iftar"] as? String ?: ""
+        )
+    }.sortedBy { it.day }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class GlobalHijriSettings(
+    val globalOffset: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GlobalNotificationSettings(
+    val notificationsEnabled: Boolean = true,
+    val fajrAllowed: Boolean = true,
+    val zuhrAllowed: Boolean = true,
+    val asrAllowed: Boolean = true,
+    val maghribAllowed: Boolean = true,
+    val ishaAllowed: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

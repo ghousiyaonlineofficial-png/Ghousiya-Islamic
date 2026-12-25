@@ -1,0 +1,6 @@
+{
+  "name": "Ghousiya Islamic",
+  "description": "Islamic community and masjid management app with prayer timings, Qibla compass, tasbeeh counter, Hijri and Ramadan calendars, and Arabic Quran.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
