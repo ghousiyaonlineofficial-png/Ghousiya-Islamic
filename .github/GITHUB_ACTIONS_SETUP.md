@@ -27,6 +27,7 @@ Is repo mein **4 alag GitHub Actions workflows** add kiye gaye hain:
 | `VITE_FIREBASE_APP_ID` | Firebase Web App `appId` |
 | `SUPER_ADMIN_HOSTING_SITE` | Super Admin Hosting Site ID (`gen-lang-client-0636850362`) |
 | `AREA_ADMIN_HOSTING_SITE` | Area Admin Hosting Site ID (`ghousiya-area-admin-786`) |
+| `GOOGLE_SERVICES_JSON` | *(Android APK ke liye)* `app/google-services.json` file ka poora JSON content (agar GitHub push par file skip ho jaye to is secret se APK mein Firebase & Google Sign-In chalega) |
 
 ## Step 3: Live Deploy Run Karein
 1. Ye updated files apne GitHub repo ke `main` branch par push karein.
