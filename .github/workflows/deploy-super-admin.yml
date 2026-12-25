@@ -1,0 +1,90 @@
+name: Deploy Super Admin Panel
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ghousiya-super-admin/**"
+      - ".github/workflows/deploy-super-admin.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-super-admin
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy Super Admin
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ghousiya-super-admin
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate required GitHub Secrets
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SUPER_ADMIN_HOSTING_SITE: ${{ secrets.SUPER_ADMIN_HOSTING_SITE }}
+        run: |
+          missing=()
+          [ -z "$VITE_FIREBASE_API_KEY" ] && missing+=("VITE_FIREBASE_API_KEY")
+          [ -z "$VITE_FIREBASE_APP_ID" ] && missing+=("VITE_FIREBASE_APP_ID")
+          [ -z "$FIREBASE_SERVICE_ACCOUNT" ] && missing+=("FIREBASE_SERVICE_ACCOUNT")
+          [ -z "$SUPER_ADMIN_HOSTING_SITE" ] && missing+=("SUPER_ADMIN_HOSTING_SITE")
+          if [ ${#missing[@]} -ne 0 ]; then
+            echo "::error::Missing required GitHub Secrets: ${missing[*]}. See .github/GITHUB_ACTIONS_SETUP.md"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build Super Admin Panel
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || 'gen-lang-client-0636850362.firebaseapp.com' }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0636850362' }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID || 'ai-studio-android-ghousiya-aca9c3a3-7865-4f1a-9487-487f7dcd47ec' }}
+          VITE_FIREBASE_FUNCTIONS_REGION: ${{ secrets.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1' }}
+          VITE_SUPER_ADMIN_EMAIL: ghousiyaonlineofficial@gmail.com
+        run: npm run build
+
+      - name: Configure target Hosting site
+        env:
+          HOSTING_SITE: ${{ secrets.SUPER_ADMIN_HOSTING_SITE }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("firebase.json", "utf8"));
+            cfg.hosting.site = process.env.HOSTING_SITE;
+            fs.writeFileSync("firebase.json", JSON.stringify(cfg, null, 2));
+          '
+
+      - name: Deploy to Firebase Hosting
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0636850362' }}
+        run: |
+          CRED_FILE="$RUNNER_TEMP/firebase-sa.json"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CRED_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
+          npx --yes firebase-tools@13 deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
+
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json"

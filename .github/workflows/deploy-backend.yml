@@ -1,0 +1,68 @@
+name: Deploy Firebase Backend
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ghousiya-islamic-backend/**"
+      - "firestore.rules"
+      - ".github/workflows/deploy-backend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  build-test-deploy:
+    name: Build, Test & Deploy Backend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate required GitHub Secrets
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::Missing required GitHub Secret: FIREBASE_SERVICE_ACCOUNT. See .github/GITHUB_ACTIONS_SETUP.md"
+            exit 1
+          fi
+
+      - name: Install Cloud Functions dependencies
+        working-directory: ghousiya-islamic-backend/functions
+        run: npm install --no-audit --no-fund
+
+      - name: Build Cloud Functions
+        working-directory: ghousiya-islamic-backend/functions
+        run: npm run build
+
+      - name: Run backend security unit tests
+        working-directory: ghousiya-islamic-backend/functions
+        run: npm test
+
+      - name: Deploy Functions, Firestore rules & indexes
+        working-directory: ghousiya-islamic-backend
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0636850362' }}
+        run: |
+          CRED_FILE="$RUNNER_TEMP/firebase-sa.json"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CRED_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
+          npx --yes firebase-tools@13 deploy --only functions,firestore --project "$FIREBASE_PROJECT_ID" --non-interactive
+
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json"
