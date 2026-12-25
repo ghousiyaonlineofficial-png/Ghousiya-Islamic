@@ -2,7 +2,7 @@
   "firestore": [
     {
       "database": "ai-studio-android-ghousiya-aca9c3a3-7865-4f1a-9487-487f7dcd47ec",
-      "rules": "../firestore.rules",
+      "rules": "firestore.rules",
       "indexes": "firestore.indexes.json"
     }
   ],

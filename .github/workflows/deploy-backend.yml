@@ -52,6 +52,9 @@ jobs:
         working-directory: ghousiya-islamic-backend/functions
         run: npm test
 
+      - name: Sync root Firestore rules into backend directory
+        run: cp firestore.rules ghousiya-islamic-backend/firestore.rules
+
       - name: Deploy Functions, Firestore rules & indexes
         working-directory: ghousiya-islamic-backend
         env:
@@ -63,6 +66,6 @@ jobs:
           export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
           npx --yes firebase-tools@13 deploy --only functions,firestore --project "$FIREBASE_PROJECT_ID" --non-interactive
 
-      - name: Remove temporary credentials
+      - name: Remove temporary files
         if: always()
-        run: rm -f "$RUNNER_TEMP/firebase-sa.json"
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json" ghousiya-islamic-backend/firestore.rules
