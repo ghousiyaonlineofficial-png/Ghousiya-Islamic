@@ -757,7 +757,7 @@ export const reportFailedLogin = onCall(async (request) => {
   await writeAuditLog({
     actorUid: "unauthenticated",
     actorRole: "system",
-    actorEmail: email || null,
+    actorEmail: email || undefined,
     action: "AUTH_LOGIN_FAILED",
     targetCollection: panel === "super_admin" ? "admins" : "area_admins",
     targetId: panel,
