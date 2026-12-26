@@ -3,7 +3,10 @@ package com.example.data
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -36,6 +39,28 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 fun isFirebaseConfigured(context: Context): Boolean =
     runCatching { FirebaseApp.getApps(context.applicationContext).isNotEmpty() }
         .getOrDefault(false)
+
+@Suppress("DEPRECATION")
+private fun getAppSigningSha1(context: Context): String? = runCatching {
+    val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES
+        )
+    } else {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNATURES
+        )
+    }
+    val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+    } else {
+        pkgInfo.signatures?.firstOrNull()?.toByteArray()
+    } ?: return null
+    val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+    digest.joinToString(":") { "%02X".format(it) }
+}.getOrNull()
 
 @Suppress("DiscouragedApi")
 private fun resolveDefaultWebClientId(context: Context): String? {
@@ -145,7 +170,9 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message?.takeIf { it.isNotBlank() }
+            val baseDetail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message?.takeIf { it.isNotBlank() }
+            val sha1 = getAppSigningSha1(context)
+            val detail = listOfNotNull(baseDetail, sha1?.let { "SHA-1: $it" }).joinToString(" | ").ifBlank { null }
             onAuthCancelled(detail)
         } catch (e: CancellationException) {
             throw e
