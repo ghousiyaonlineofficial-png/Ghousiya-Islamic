@@ -206,9 +206,13 @@ fun AuthScreen(
                                         isLoading = false
                                         errorMessage = msg
                                     },
-                                    onAuthCancelled = {
+                                    onAuthCancelled = { detail ->
                                         isLoading = false
-                                        errorMessage = strings.authCancelledNote
+                                        errorMessage = if (!detail.isNullOrBlank()) {
+                                            "${strings.authCancelledNote}\n[$detail]"
+                                        } else {
+                                            strings.authCancelledNote
+                                        }
                                     }
                                 )
                             },

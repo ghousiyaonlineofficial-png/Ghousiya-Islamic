@@ -100,7 +100,7 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {}
 ) {
     if (!isFirebaseConfigured(context)) {
         onAuthError("Firebase is not initialized in this APK. Add GOOGLE_SERVICES_JSON secret (app/google-services.json) and rebuild.")
@@ -145,7 +145,8 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message?.takeIf { it.isNotBlank() }
+            onAuthCancelled(detail)
         } catch (e: CancellationException) {
             throw e
         } catch (e: NoCredentialException) {
