@@ -49,6 +49,7 @@ import com.example.data.GhousiyaRepository
 import com.example.data.QuranRepository
 import com.example.data.UiState
 import com.example.data.UserPreferencesDataStore
+import com.example.data.isFirebaseConfigured
 import com.example.ui.GhousiyaViewModel
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AuthScreen
@@ -106,13 +107,20 @@ fun GhousiyaAppRoot() {
     val preAuthPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = com.example.data.LocalUserPrefs())
     val scope = rememberCoroutineScope()
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
+    var currentUser by remember {
+        mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
+    }
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val isUrdu = preAuthPrefs.language == "ur"
@@ -125,7 +133,9 @@ fun GhousiyaAppRoot() {
                 onToggleLanguage = {
                     scope.launch { prefsStore.setLanguage(if (isUrdu) "en" else "ur") }
                 },
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                onAuthSuccess = {
+                    currentUser = if (firebaseReady) Firebase.auth.currentUser else null
+                }
             )
         } else {
             key(user.uid) {

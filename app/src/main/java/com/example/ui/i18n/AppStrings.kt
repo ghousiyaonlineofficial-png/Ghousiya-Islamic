@@ -18,6 +18,7 @@ data class AppStrings(
     val authWelcomeSubtitle: String,
     val signInWithGoogle: String,
     val authNote: String,
+    val authCancelledNote: String,
     val signOut: String,
     // Home
     val nextPrayer: String,
@@ -158,6 +159,7 @@ data class AppStrings(
             authWelcomeSubtitle = "Islamic Community & Masjid Management",
             signInWithGoogle = "Sign in with Google",
             authNote = "Sign in or register securely with your Google account to sync approved masjids, prayer timings, and requests.",
+            authCancelledNote = "Sign-in was cancelled. Select a Google account to continue (if no popup appeared, ensure Google Sign-In is enabled in Firebase & app/google-services.json is configured).",
             signOut = "Sign Out",
             nextPrayer = "Next Prayer",
             selectMasjidForTimings = "Select an approved masjid for live prayer times & alerts",
@@ -276,6 +278,7 @@ data class AppStrings(
             authWelcomeSubtitle = "اسلامی کمیونٹی اور مسجد مینجمنٹ",
             signInWithGoogle = "گوگل کے ذریعے لاگ ان کریں",
             authNote = "منظور شدہ مساجد، نماز کے اوقات اور اپنی درخواستوں کو محفوظ رکھنے کے لیے اپنے گوگل اکاؤنٹ سے سائن ان کریں۔",
+            authCancelledNote = "لاگ ان منسوخ ہوگیا۔ جاری رکھنے کے لیے گوگل اکاؤنٹ منتخب کریں (اگر پاپ اپ نہ آئے تو Firebase میں Google Sign-In فعال کریں)۔",
             signOut = "لاگ آؤٹ",
             nextPrayer = "اگلی نماز",
             selectMasjidForTimings = "لائیو نماز کے اوقات کے لیے منظور شدہ مسجد منتخب کریں",

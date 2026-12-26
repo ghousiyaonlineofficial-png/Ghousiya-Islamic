@@ -4,17 +4,21 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.Button
@@ -110,22 +114,29 @@ fun AuthScreen(
                 )
         )
 
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                LanguageToggleChip(
-                    onToggle = onToggleLanguage,
-                    onDarkSurface = true,
-                    modifier = Modifier.align(Alignment.TopEnd)
-                )
-            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    LanguageToggleChip(
+                        onToggle = onToggleLanguage,
+                        onDarkSurface = true,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    )
+                }
 
-            Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.height(16.dp))
 
             Column(
                 modifier = Modifier.widthIn(max = 420.dp),
@@ -197,6 +208,7 @@ fun AuthScreen(
                                     },
                                     onAuthCancelled = {
                                         isLoading = false
+                                        errorMessage = strings.authCancelledNote
                                     }
                                 )
                             },
@@ -244,8 +256,8 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
-            Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(20.dp))
+            }
         }
     }
 }
