@@ -45,6 +45,7 @@ export interface Masjid {
   maghrib: string;
   isha: string;
   jummah?: string | null;
+  photoUrl?: string | null;
   status: "approved";
   submittedBy?: string | null;
   approvedBy?: string | null;
@@ -66,6 +67,7 @@ export interface MasjidSubmission {
   maghrib?: string | null;
   isha?: string | null;
   jummah?: string | null;
+  photoUrl?: string | null;
   status: "pending" | "approved" | "rejected";
   reviewNote?: string | null;
   reviewedBy?: string | null;

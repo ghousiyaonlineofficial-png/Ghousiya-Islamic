@@ -1,9 +1,11 @@
 import { FormEvent, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Check, Plus, Trash2, X } from "lucide-react";
+import { Camera, Check, Edit3, Image as ImageIcon, Plus, Save, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { AreaItem, Masjid, MasjidSubmission, TimingRequest } from "../types";
+import { FreeOsmMap } from "./FreeOsmMap";
+import { compressImageFileToDataUrl } from "../utils/imageUpload";
 
 const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
@@ -22,6 +24,8 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
   const [address, setAddress] = useState("");
   const [lat, setLat] = useState("31.5204");
   const [lng, setLng] = useState("74.3587");
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [fajr, setFajr] = useState("05:15");
   const [zuhr, setZuhr] = useState("13:15");
   const [asr, setAsr] = useState("16:45");
@@ -45,6 +49,21 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
     setName("");
     setAddress("");
     setJummah("13:30");
+    setPhotoUrl(null);
+  };
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoUploading(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      setPhotoUrl(dataUrl);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to process image", true);
+    } finally {
+      setPhotoUploading(false);
+    }
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -77,11 +96,12 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
         asr,
         maghrib,
         isha,
+        jummah: jummah.trim() ? jummah.trim() : null,
+        photoUrl: photoUrl || null,
         status: "approved",
         approvedBy: actorUid,
         updatedAt: serverTimestamp(),
       };
-      if (jummah.trim()) payload.jummah = jummah.trim();
 
       if (editingId) {
         const prev = masjids.find((m) => m.id === editingId);
@@ -136,12 +156,14 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
     setAddress(m.address);
     setLat(String(m.latitude));
     setLng(String(m.longitude));
+    setPhotoUrl(m.photoUrl || null);
     setFajr(m.fajr);
     setZuhr(m.zuhr);
     setAsr(m.asr);
     setMaghrib(m.maghrib);
     setIsha(m.isha);
     setJummah(m.jummah || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const removeMasjid = async (m: Masjid) => {
@@ -160,6 +182,7 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
         summary: `Deleted masjid: ${m.name}`,
         createdAt: serverTimestamp(),
       });
+      if (editingId === m.id) resetForm();
       onNotify("Masjid removed.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Delete failed.", true);
@@ -223,6 +246,50 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
               <label>Longitude</label>
               <input type="number" step="any" value={lng} onChange={(e) => setLng(e.target.value)} required />
             </div>
+
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label>Masjid Photo (Optional)</label>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoSelect}
+                  disabled={photoUploading}
+                  style={{ fontSize: 13 }}
+                />
+                {photoUploading && <span style={{ fontSize: 12, color: "var(--muted)" }}>Compressing...</span>}
+                {photoUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setPhotoUrl(null)}
+                    style={{ color: "#ef4444" }}
+                  >
+                    Remove Photo
+                  </button>
+                )}
+              </div>
+              {photoUrl && (
+                <div style={{ marginTop: 8, width: 140, height: 90, borderRadius: 8, overflow: "hidden", border: "1px solid var(--border)" }}>
+                  <img src={photoUrl} alt="Masjid preview" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                </div>
+              )}
+            </div>
+
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label>Pin Location on Free OpenStreetMap</label>
+              <FreeOsmMap
+                mode="pick"
+                pickedLat={Number(lat) || 31.5204}
+                pickedLng={Number(lng) || 74.3587}
+                height="240px"
+                onLocationPicked={(newLat, newLng) => {
+                  setLat(String(newLat));
+                  setLng(String(newLng));
+                }}
+              />
+            </div>
+
             <div className="field"><label>Fajr (HH:mm)</label><input value={fajr} onChange={(e) => setFajr(e.target.value)} required /></div>
             <div className="field"><label>Zuhr (HH:mm)</label><input value={zuhr} onChange={(e) => setZuhr(e.target.value)} required /></div>
             <div className="field"><label>Asr (HH:mm)</label><input value={asr} onChange={(e) => setAsr(e.target.value)} required /></div>
@@ -232,7 +299,7 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
           </div>
           <div className="actions-row" style={{ marginTop: 16 }}>
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              <Plus size={16} /> {editingId ? "Update Masjid" : "Publish Masjid"}
+              {editingId ? <Save size={16} /> : <Plus size={16} />} {editingId ? "Update Masjid" : "Publish Masjid"}
             </button>
             {editingId && (
               <button type="button" className="btn btn-outline" onClick={resetForm}>
@@ -265,6 +332,29 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
             ))}
           </select>
         </div>
+
+        {filteredMasjids.length > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <FreeOsmMap
+              mode="overview"
+              height="260px"
+              markers={filteredMasjids.map((m) => ({
+                id: m.id,
+                lat: m.latitude,
+                lng: m.longitude,
+                title: m.name,
+                subtitle: `${m.areaName} • ${m.address}`,
+                photoUrl: m.photoUrl,
+                badge: "Approved",
+              }))}
+              onMarkerClick={(id) => {
+                const found = filteredMasjids.find((m) => m.id === id);
+                if (found) startEdit(found);
+              }}
+            />
+          </div>
+        )}
+
         {filteredMasjids.length === 0 ? (
           <div className="empty-state">No approved masjids match your filter.</div>
         ) : (
@@ -282,8 +372,35 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
                 {filteredMasjids.map((m) => (
                   <tr key={m.id}>
                     <td>
-                      <strong>{m.name}</strong>
-                      <div style={{ color: "var(--muted)", fontSize: "0.8rem" }}>{m.address}</div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        {m.photoUrl ? (
+                          <img
+                            src={m.photoUrl}
+                            alt={m.name}
+                            style={{ width: 44, height: 44, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: 44,
+                              height: 44,
+                              borderRadius: 8,
+                              background: "var(--border)",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              color: "var(--muted)",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <ImageIcon size={18} />
+                          </div>
+                        )}
+                        <div>
+                          <strong>{m.name}</strong>
+                          <div style={{ color: "var(--muted)", fontSize: "0.8rem" }}>{m.address}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <div>{m.areaName}</div>
@@ -301,10 +418,10 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
                     </td>
                     <td>
                       <div className="actions-row">
-                        <button className="btn btn-outline btn-sm" onClick={() => startEdit(m)}>
-                          Edit
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => startEdit(m)}>
+                          <Edit3 size={13} /> Edit
                         </button>
-                        <button className="btn btn-danger btn-sm" onClick={() => removeMasjid(m)}>
+                        <button type="button" className="btn btn-danger btn-sm" onClick={() => removeMasjid(m)}>
                           <Trash2 size={14} />
                         </button>
                       </div>
@@ -324,16 +441,46 @@ interface ApprovalsProps {
   submissions: MasjidSubmission[];
   timingRequests: TimingRequest[];
   masjids: Masjid[];
+  areas: AreaItem[];
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, actorEmail, onNotify }: ApprovalsProps) {
+export function ApprovalsView({ submissions, timingRequests, masjids, areas, actorUid, actorEmail, onNotify }: ApprovalsProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
+
+  // Edit Masjid Submission state
+  const [editingSub, setEditingSub] = useState<MasjidSubmission | null>(null);
+  const [subName, setSubName] = useState("");
+  const [subAreaId, setSubAreaId] = useState("");
+  const [subAreaName, setSubAreaName] = useState("");
+  const [subAddress, setSubAddress] = useState("");
+  const [subLat, setSubLat] = useState("");
+  const [subLng, setSubLng] = useState("");
+  const [subFajr, setSubFajr] = useState("");
+  const [subZuhr, setSubZuhr] = useState("");
+  const [subAsr, setSubAsr] = useState("");
+  const [subMaghrib, setSubMaghrib] = useState("");
+  const [subIsha, setSubIsha] = useState("");
+  const [subJummah, setSubJummah] = useState("");
+  const [subStatus, setSubStatus] = useState<"pending" | "approved" | "rejected">("pending");
+  const [subReviewNote, setSubReviewNote] = useState("");
+
+  // Edit Timing Request state
+  const [editingReq, setEditingReq] = useState<TimingRequest | null>(null);
+  const [reqMasjidName, setReqMasjidName] = useState("");
+  const [reqFajr, setReqFajr] = useState("");
+  const [reqZuhr, setReqZuhr] = useState("");
+  const [reqAsr, setReqAsr] = useState("");
+  const [reqMaghrib, setReqMaghrib] = useState("");
+  const [reqIsha, setReqIsha] = useState("");
+  const [reqJummah, setReqJummah] = useState("");
+  const [reqStatus, setReqStatus] = useState<"pending" | "approved" | "rejected">("pending");
+  const [reqReviewNote, setReqReviewNote] = useState("");
 
   const masjidMap = new Map(masjids.map((m) => [m.id, m]));
 
@@ -353,6 +500,210 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
 
   const cleanTime = (val: string | null | undefined, fallback: string) =>
     val && TIME_REGEX.test(val.trim()) ? val.trim() : fallback;
+
+  const startEditSub = (s: MasjidSubmission) => {
+    setEditingReq(null);
+    setEditingSub(s);
+    setSubName(s.name);
+    setSubAreaId(s.areaId);
+    setSubAreaName(s.areaName);
+    setSubAddress(s.address);
+    setSubLat(String(s.latitude));
+    setSubLng(String(s.longitude));
+    setSubFajr(s.fajr || "");
+    setSubZuhr(s.zuhr || "");
+    setSubAsr(s.asr || "");
+    setSubMaghrib(s.maghrib || "");
+    setSubIsha(s.isha || "");
+    setSubJummah(s.jummah || "");
+    setSubStatus(s.status);
+    setSubReviewNote(s.reviewNote || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const saveEditSub = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!db || !editingSub) return;
+    const cleanName = subName.trim();
+    const cleanAddr = subAddress.trim();
+    const cleanAreaId = subAreaId.trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+    const latitude = Number(subLat);
+    const longitude = Number(subLng);
+    if (cleanName.length < 2 || cleanAddr.length < 4 || !cleanAreaId || !subAreaName.trim()) {
+      onNotify("Masjid name (min 2 chars), address (min 4 chars), and area are required.", true);
+      return;
+    }
+    if (Number.isNaN(latitude) || Number.isNaN(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      onNotify("Latitude/longitude values are out of range.", true);
+      return;
+    }
+    const optionalTimes = [subFajr, subZuhr, subAsr, subMaghrib, subIsha, subJummah];
+    if (optionalTimes.some((t) => t.trim() !== "" && !TIME_REGEX.test(t.trim()))) {
+      onNotify("Any entered prayer time must use 24-hour HH:mm format.", true);
+      return;
+    }
+
+    setBusyId(editingSub.id);
+    try {
+      await updateDoc(doc(db, "masjid_submissions", editingSub.id), {
+        name: cleanName.slice(0, 120),
+        areaId: cleanAreaId.slice(0, 128),
+        areaName: subAreaName.trim().slice(0, 120),
+        address: cleanAddr.slice(0, 300),
+        latitude,
+        longitude,
+        fajr: subFajr.trim() || null,
+        zuhr: subZuhr.trim() || null,
+        asr: subAsr.trim() || null,
+        maghrib: subMaghrib.trim() || null,
+        isha: subIsha.trim() || null,
+        jummah: subJummah.trim() || null,
+        status: subStatus,
+        reviewNote: subReviewNote.trim() ? subReviewNote.trim().slice(0, 300) : null,
+        reviewedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "EDIT_MASJID_SUBMISSION",
+        targetCollection: "masjid_submissions",
+        targetId: editingSub.id,
+        areaId: cleanAreaId,
+        summary: `Edited masjid submission: ${cleanName} (status=${subStatus})`,
+        previousValues: { name: editingSub.name, status: editingSub.status, address: editingSub.address },
+        newValues: { name: cleanName, status: subStatus, address: cleanAddr },
+        createdAt: serverTimestamp(),
+      });
+      onNotify(`Masjid submission "${cleanName}" updated.`);
+      setEditingSub(null);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to update submission.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const deleteSub = async (s: MasjidSubmission) => {
+    if (!db || !window.confirm(`Delete masjid submission "${s.name}"?`)) return;
+    setBusyId(s.id);
+    try {
+      await deleteDoc(doc(db, "masjid_submissions", s.id));
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "DELETE_MASJID_SUBMISSION",
+        targetCollection: "masjid_submissions",
+        targetId: s.id,
+        areaId: s.areaId,
+        summary: `Deleted masjid submission: ${s.name}`,
+        previousValues: { name: s.name, status: s.status },
+        createdAt: serverTimestamp(),
+      });
+      if (editingSub?.id === s.id) setEditingSub(null);
+      onNotify(`Deleted submission "${s.name}".`);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Delete failed.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const startEditReq = (r: TimingRequest) => {
+    setEditingSub(null);
+    setEditingReq(r);
+    setReqMasjidName(r.masjidName);
+    setReqFajr(r.fajr);
+    setReqZuhr(r.zuhr);
+    setReqAsr(r.asr);
+    setReqMaghrib(r.maghrib);
+    setReqIsha(r.isha);
+    setReqJummah(r.jummah || "");
+    setReqStatus(r.status);
+    setReqReviewNote(r.reviewNote || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const saveEditReq = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!db || !editingReq) return;
+    if (reqMasjidName.trim().length < 2) {
+      onNotify("Masjid name must be at least 2 characters.", true);
+      return;
+    }
+    if (![reqFajr, reqZuhr, reqAsr, reqMaghrib, reqIsha].every((t) => TIME_REGEX.test(t.trim()))) {
+      onNotify("All five prayer times must use 24-hour HH:mm format.", true);
+      return;
+    }
+    if (reqJummah.trim() && !TIME_REGEX.test(reqJummah.trim())) {
+      onNotify("Jummah time must use 24-hour HH:mm format.", true);
+      return;
+    }
+
+    setBusyId(editingReq.id);
+    try {
+      await updateDoc(doc(db, "timing_requests", editingReq.id), {
+        masjidName: reqMasjidName.trim().slice(0, 120),
+        fajr: reqFajr.trim(),
+        zuhr: reqZuhr.trim(),
+        asr: reqAsr.trim(),
+        maghrib: reqMaghrib.trim(),
+        isha: reqIsha.trim(),
+        jummah: reqJummah.trim() || null,
+        status: reqStatus,
+        reviewNote: reqReviewNote.trim() ? reqReviewNote.trim().slice(0, 300) : null,
+        reviewedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "EDIT_TIMING_REQUEST",
+        targetCollection: "timing_requests",
+        targetId: editingReq.id,
+        areaId: editingReq.areaId,
+        summary: `Edited timing request for ${reqMasjidName.trim()} (status=${reqStatus})`,
+        previousValues: { status: editingReq.status, fajr: editingReq.fajr, zuhr: editingReq.zuhr },
+        newValues: { status: reqStatus, fajr: reqFajr.trim(), zuhr: reqZuhr.trim() },
+        createdAt: serverTimestamp(),
+      });
+      onNotify(`Timing request for "${reqMasjidName.trim()}" updated.`);
+      setEditingReq(null);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to update timing request.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const deleteReq = async (r: TimingRequest) => {
+    if (!db || !window.confirm(`Delete timing request for "${r.masjidName}"?`)) return;
+    setBusyId(r.id);
+    try {
+      await deleteDoc(doc(db, "timing_requests", r.id));
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "DELETE_TIMING_REQUEST",
+        targetCollection: "timing_requests",
+        targetId: r.id,
+        areaId: r.areaId,
+        summary: `Deleted timing request for ${r.masjidName}`,
+        previousValues: { masjidName: r.masjidName, status: r.status },
+        createdAt: serverTimestamp(),
+      });
+      if (editingReq?.id === r.id) setEditingReq(null);
+      onNotify(`Deleted timing request for "${r.masjidName}".`);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Delete failed.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const reviewMasjid = async (id: string, decision: "approved" | "rejected") => {
     const note = (noteById[id] || "").trim();
@@ -399,6 +750,9 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
           };
           if (sub.jummah && TIME_REGEX.test(sub.jummah.trim())) {
             newMasjid.jummah = sub.jummah.trim();
+          }
+          if (sub.photoUrl) {
+            newMasjid.photoUrl = sub.photoUrl;
           }
           batch.set(doc(collection(db, "masjids")), newMasjid);
         }
@@ -450,6 +804,9 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
           updatedAt: serverTimestamp(),
         });
         if (decision === "approved") {
+          if (!masjidMap.has(req.masjidId)) {
+            throw new Error("Target masjid no longer exists in approved masjids.");
+          }
           const updateMasjid: Record<string, unknown> = {
             fajr: req.fajr,
             zuhr: req.zuhr,
@@ -495,9 +852,122 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
       <div className="page-header">
         <div>
           <h2>Approvals &amp; Super Admin Override</h2>
-          <p>Review pending submissions across all areas or override prior Area Admin decisions.</p>
+          <p>Review, edit, update, delete, or override any masjid submission and prayer timing request across all areas.</p>
         </div>
       </div>
+
+      {editingSub && (
+        <div className="card" style={{ borderTop: "3px solid var(--emerald-800)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+            <h3 style={{ margin: 0 }}>
+              <Edit3 size={17} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />
+              Edit Masjid Submission — {editingSub.name}
+            </h3>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setEditingSub(null)}>
+              <X size={14} /> Cancel
+            </button>
+          </div>
+          <form onSubmit={saveEditSub}>
+            <div className="form-grid">
+              <div className="field">
+                <label>Masjid Name</label>
+                <input value={subName} onChange={(e) => setSubName(e.target.value)} minLength={2} maxLength={120} required />
+              </div>
+              <div className="field">
+                <label>Pick Area</label>
+                <select
+                  value={subAreaId}
+                  onChange={(e) => {
+                    setSubAreaId(e.target.value);
+                    const found = areas.find((a) => a.id === e.target.value);
+                    if (found) setSubAreaName(found.nameEn);
+                  }}
+                >
+                  <option value="">-- Keep / Custom --</option>
+                  {areas.map((a) => (
+                    <option key={a.id} value={a.id}>{a.nameEn} ({a.city})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field"><label>Area ID</label><input value={subAreaId} onChange={(e) => setSubAreaId(e.target.value)} required /></div>
+              <div className="field"><label>Area Name</label><input value={subAreaName} onChange={(e) => setSubAreaName(e.target.value)} required /></div>
+              <div className="field" style={{ gridColumn: "span 2" }}>
+                <label>Address</label>
+                <input value={subAddress} onChange={(e) => setSubAddress(e.target.value)} minLength={4} maxLength={300} required />
+              </div>
+              <div className="field"><label>Latitude</label><input type="number" step="any" value={subLat} onChange={(e) => setSubLat(e.target.value)} required /></div>
+              <div className="field"><label>Longitude</label><input type="number" step="any" value={subLng} onChange={(e) => setSubLng(e.target.value)} required /></div>
+              <div className="field"><label>Fajr (HH:mm)</label><input value={subFajr} onChange={(e) => setSubFajr(e.target.value)} placeholder="05:30" /></div>
+              <div className="field"><label>Zuhr (HH:mm)</label><input value={subZuhr} onChange={(e) => setSubZuhr(e.target.value)} placeholder="13:15" /></div>
+              <div className="field"><label>Asr (HH:mm)</label><input value={subAsr} onChange={(e) => setSubAsr(e.target.value)} placeholder="16:45" /></div>
+              <div className="field"><label>Maghrib (HH:mm)</label><input value={subMaghrib} onChange={(e) => setSubMaghrib(e.target.value)} placeholder="18:05" /></div>
+              <div className="field"><label>Isha (HH:mm)</label><input value={subIsha} onChange={(e) => setSubIsha(e.target.value)} placeholder="19:45" /></div>
+              <div className="field"><label>Jummah (optional)</label><input value={subJummah} onChange={(e) => setSubJummah(e.target.value)} placeholder="13:30" /></div>
+              <div className="field">
+                <label>Submission Status</label>
+                <select value={subStatus} onChange={(e) => setSubStatus(e.target.value as "pending" | "approved" | "rejected")}>
+                  <option value="pending">pending</option>
+                  <option value="approved">approved</option>
+                  <option value="rejected">rejected</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Review Note</label>
+                <input value={subReviewNote} onChange={(e) => setSubReviewNote(e.target.value)} maxLength={300} />
+              </div>
+            </div>
+            <div className="actions-row" style={{ marginTop: 14 }}>
+              <button type="submit" className="btn btn-primary" disabled={busyId === editingSub.id}>
+                <Save size={15} /> Update Submission
+              </button>
+              <button type="button" className="btn btn-outline" onClick={() => setEditingSub(null)}>Cancel</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingReq && (
+        <div className="card" style={{ borderTop: "3px solid var(--gold-500)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+            <h3 style={{ margin: 0 }}>
+              <Edit3 size={17} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />
+              Edit Timing Request — {editingReq.masjidName}
+            </h3>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setEditingReq(null)}>
+              <X size={14} /> Cancel
+            </button>
+          </div>
+          <form onSubmit={saveEditReq}>
+            <div className="form-grid">
+              <div className="field"><label>Masjid Name</label><input value={reqMasjidName} onChange={(e) => setReqMasjidName(e.target.value)} minLength={2} maxLength={120} required /></div>
+              <div className="field"><label>Fajr (HH:mm)</label><input value={reqFajr} onChange={(e) => setReqFajr(e.target.value)} required /></div>
+              <div className="field"><label>Zuhr (HH:mm)</label><input value={reqZuhr} onChange={(e) => setReqZuhr(e.target.value)} required /></div>
+              <div className="field"><label>Asr (HH:mm)</label><input value={reqAsr} onChange={(e) => setReqAsr(e.target.value)} required /></div>
+              <div className="field"><label>Maghrib (HH:mm)</label><input value={reqMaghrib} onChange={(e) => setReqMaghrib(e.target.value)} required /></div>
+              <div className="field"><label>Isha (HH:mm)</label><input value={reqIsha} onChange={(e) => setReqIsha(e.target.value)} required /></div>
+              <div className="field"><label>Jummah (optional)</label><input value={reqJummah} onChange={(e) => setReqJummah(e.target.value)} /></div>
+              <div className="field">
+                <label>Request Status</label>
+                <select value={reqStatus} onChange={(e) => setReqStatus(e.target.value as "pending" | "approved" | "rejected")}>
+                  <option value="pending">pending</option>
+                  <option value="approved">approved</option>
+                  <option value="rejected">rejected</option>
+                </select>
+              </div>
+              <div className="field" style={{ gridColumn: "span 2" }}>
+                <label>Review Note</label>
+                <input value={reqReviewNote} onChange={(e) => setReqReviewNote(e.target.value)} maxLength={300} />
+              </div>
+            </div>
+            <div className="actions-row" style={{ marginTop: 14 }}>
+              <button type="submit" className="btn btn-primary" disabled={busyId === editingReq.id}>
+                <Save size={15} /> Update Request
+              </button>
+              <button type="button" className="btn btn-outline" onClick={() => setEditingReq(null)}>Cancel</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <div className="card" style={{ padding: 14 }}>
         <div className="toolbar" style={{ marginBottom: 0 }}>
@@ -524,15 +994,42 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
                   <th>Masjid</th>
                   <th>Area &amp; Map</th>
                   <th>Status</th>
-                  <th>Note &amp; Override Actions</th>
+                  <th>Note &amp; Override / Edit / Delete</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredSubs.map((s) => (
                   <tr key={s.id}>
                     <td>
-                      <strong>{s.name}</strong>
-                      <div style={{ color: "var(--muted)", fontSize: "0.8rem" }}>{s.address}</div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        {s.photoUrl ? (
+                          <img
+                            src={s.photoUrl}
+                            alt={s.name}
+                            style={{ width: 44, height: 44, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: 44,
+                              height: 44,
+                              borderRadius: 8,
+                              background: "var(--border)",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              color: "var(--muted)",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <ImageIcon size={18} />
+                          </div>
+                        )}
+                        <div>
+                          <strong>{s.name}</strong>
+                          <div style={{ color: "var(--muted)", fontSize: "0.8rem" }}>{s.address}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <div>{s.areaName} ({s.areaId})</div>
@@ -557,11 +1054,17 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
                         style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--border)", marginBottom: 8, width: "100%", maxWidth: 260 }}
                       />
                       <div className="actions-row">
-                        <button className="btn btn-primary btn-sm" disabled={busyId === s.id} onClick={() => reviewMasjid(s.id, "approved")}>
+                        <button type="button" className="btn btn-primary btn-sm" disabled={busyId === s.id} onClick={() => reviewMasjid(s.id, "approved")}>
                           <Check size={14} /> {s.status === "pending" ? "Approve" : "Override: Approve"}
                         </button>
-                        <button className="btn btn-danger btn-sm" disabled={busyId === s.id} onClick={() => reviewMasjid(s.id, "rejected")}>
+                        <button type="button" className="btn btn-danger btn-sm" disabled={busyId === s.id} onClick={() => reviewMasjid(s.id, "rejected")}>
                           <X size={14} /> {s.status === "pending" ? "Reject" : "Override: Reject"}
+                        </button>
+                        <button type="button" className="btn btn-outline btn-sm" disabled={busyId === s.id} onClick={() => startEditSub(s)}>
+                          <Edit3 size={13} /> Edit
+                        </button>
+                        <button type="button" className="btn btn-danger btn-sm" disabled={busyId === s.id} onClick={() => deleteSub(s)} title="Delete submission">
+                          <Trash2 size={13} />
                         </button>
                       </div>
                     </td>
@@ -585,7 +1088,7 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
                   <th>Masjid</th>
                   <th>Old → New Timings</th>
                   <th>Status</th>
-                  <th>Note &amp; Override Actions</th>
+                  <th>Note &amp; Override / Edit / Delete</th>
                 </tr>
               </thead>
               <tbody>
@@ -631,11 +1134,17 @@ export function ApprovalsView({ submissions, timingRequests, masjids, actorUid, 
                           style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--border)", marginBottom: 8, width: "100%", maxWidth: 260 }}
                         />
                         <div className="actions-row">
-                          <button className="btn btn-primary btn-sm" disabled={busyId === r.id} onClick={() => reviewTiming(r.id, "approved")}>
+                          <button type="button" className="btn btn-primary btn-sm" disabled={busyId === r.id} onClick={() => reviewTiming(r.id, "approved")}>
                             <Check size={14} /> {r.status === "pending" ? "Approve" : "Override: Approve"}
                           </button>
-                          <button className="btn btn-danger btn-sm" disabled={busyId === r.id} onClick={() => reviewTiming(r.id, "rejected")}>
+                          <button type="button" className="btn btn-danger btn-sm" disabled={busyId === r.id} onClick={() => reviewTiming(r.id, "rejected")}>
                             <X size={14} /> {r.status === "pending" ? "Reject" : "Override: Reject"}
+                          </button>
+                          <button type="button" className="btn btn-outline btn-sm" disabled={busyId === r.id} onClick={() => startEditReq(r)}>
+                            <Edit3 size={13} /> Edit
+                          </button>
+                          <button type="button" className="btn btn-danger btn-sm" disabled={busyId === r.id} onClick={() => deleteReq(r)} title="Delete request">
+                            <Trash2 size={13} />
                           </button>
                         </div>
                       </td>

@@ -39,6 +39,16 @@ const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || SUPER_ADMIN_EMAIL;
 
 const db = getFirestore(DATABASE_ID);
 
+function sanitizePhotoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const val = raw.trim();
+  if (!val || val.length > 280000) return null;
+  if (val.startsWith("https://") || val.startsWith("data:image/")) {
+    return val;
+  }
+  return null;
+}
+
 async function enforceRateLimit(bucketKey: string, maxRequests: number, windowSeconds: number) {
   const ref = db.collection("rate_limits").doc(bucketKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120));
   const nowMs = Date.now();
@@ -981,6 +991,7 @@ export const reviewMasjidSubmission = onCall(async (request) => {
 
   if (decision === "approved") {
     const masjidRef = db.collection("masjids").doc();
+    const photoUrl = sanitizePhotoUrl(sub.photoUrl);
     batch.set(masjidRef, {
       name: sub.name,
       areaId: sub.areaId,
@@ -994,6 +1005,7 @@ export const reviewMasjidSubmission = onCall(async (request) => {
       maghrib: isValidTime(sub.maghrib) ? sub.maghrib : "18:05",
       isha: isValidTime(sub.isha) ? sub.isha : "19:45",
       ...(isValidTime(sub.jummah) ? { jummah: sub.jummah } : {}),
+      ...(photoUrl ? { photoUrl } : {}),
       status: "approved",
       submittedBy: sub.userId,
       approvedBy: actor.uid,
@@ -1042,7 +1054,31 @@ export const updateMasjidDetails = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "Invalid masjid details or coordinates.");
   }
 
-  await ref.update({ name, address, latitude, longitude, approvedBy: actor.uid, updatedAt: FieldValue.serverTimestamp() });
+  const nextPhotoUrl =
+    data.photoUrl === undefined
+      ? sanitizePhotoUrl(prev.photoUrl)
+      : data.photoUrl === null || data.photoUrl === ""
+      ? null
+      : sanitizePhotoUrl(data.photoUrl);
+
+  if (
+    data.photoUrl !== undefined &&
+    data.photoUrl !== null &&
+    data.photoUrl !== "" &&
+    !nextPhotoUrl
+  ) {
+    throw new HttpsError("invalid-argument", "Invalid photoUrl (must be https:// or compressed data:image/* <= 280KB).");
+  }
+
+  await ref.update({
+    name,
+    address,
+    latitude,
+    longitude,
+    photoUrl: nextPhotoUrl,
+    approvedBy: actor.uid,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
 
   await writeAuditLog({
     actorUid: actor.uid,
@@ -1053,8 +1089,8 @@ export const updateMasjidDetails = onCall(async (request) => {
     targetId: masjidId,
     areaId: prev.areaId,
     summary: `Updated masjid details for ${name}`,
-    previousValues: { name: prev.name, address: prev.address, latitude: prev.latitude, longitude: prev.longitude },
-    newValues: { name, address, latitude, longitude },
+    previousValues: { name: prev.name, address: prev.address, latitude: prev.latitude, longitude: prev.longitude, hasPhoto: Boolean(prev.photoUrl) },
+    newValues: { name, address, latitude, longitude, hasPhoto: Boolean(nextPhotoUrl) },
   });
 
   return { ok: true };
@@ -1496,6 +1532,16 @@ export const publishSystemNotification = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "Select a valid target area.");
   }
 
+  const imageUrl = sanitizePhotoUrl(data.imageUrl);
+  if (
+    data.imageUrl !== undefined &&
+    data.imageUrl !== null &&
+    data.imageUrl !== "" &&
+    !imageUrl
+  ) {
+    throw new HttpsError("invalid-argument", "Invalid imageUrl (must be https:// or compressed data:image/* <= 280KB).");
+  }
+
   const ref = await db.collection("system_notifications").add({
     title,
     body,
@@ -1503,10 +1549,37 @@ export const publishSystemNotification = onCall(async (request) => {
     category,
     areaId,
     areaName,
+    ...(imageUrl ? { imageUrl } : {}),
     deliveryStatus: "published",
     sentBy: actor.uid,
     createdAt: FieldValue.serverTimestamp(),
   });
+
+  // Best-effort FCM topic fan-out (Spark plan Android app also delivers directly via Firestore + WorkManager)
+  const topic = audience === "area" && areaId ? `area_${areaId}` : "all_users";
+  let fcmDispatched = false;
+  try {
+    await admin.messaging().send({
+      topic,
+      notification: {
+        title,
+        body,
+        ...(imageUrl && imageUrl.startsWith("https://") && imageUrl.length <= 2000 ? { imageUrl } : {}),
+      },
+      data: {
+        notificationId: ref.id,
+        title,
+        body,
+        category,
+        audience,
+        areaId: areaId || "",
+        areaName: areaName || "",
+      },
+    });
+    fcmDispatched = true;
+  } catch {
+    // Non-fatal: Android app delivers announcement notifications via Firestore listener & WorkManager
+  }
 
   await writeAuditLog({
     actorUid: actor.uid,
@@ -1517,8 +1590,8 @@ export const publishSystemNotification = onCall(async (request) => {
     targetId: ref.id,
     areaId: areaId || undefined,
     summary: `Published ${category} notification (${audience}${areaName ? `: ${areaName}` : ""}): ${title}`,
-    newValues: { title, audience, category, areaId },
+    newValues: { title, audience, category, areaId, hasImage: Boolean(imageUrl), fcmDispatched },
   });
 
-  return { ok: true, id: ref.id, deliveryStatus: "published" };
+  return { ok: true, id: ref.id, deliveryStatus: "published", fcmDispatched };
 });

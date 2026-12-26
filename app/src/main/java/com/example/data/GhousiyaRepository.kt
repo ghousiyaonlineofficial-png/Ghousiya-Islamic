@@ -59,7 +59,8 @@ class GhousiyaRepository(
     suspend fun ensureUserProfile(
         displayName: String,
         email: String?,
-        language: String
+        language: String,
+        photoUrl: String? = null
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -70,10 +71,14 @@ class GhousiyaRepository(
             if (!snapshot.exists()) {
                 val safeName = displayName.trim().ifBlank { "Community Member" }.take(80)
                 val safeLang = if (language == "ur") "ur" else "en"
+                val cleanPhoto = photoUrl?.trim()?.takeIf {
+                    it.startsWith("https://") && it.length <= 2000 || it.startsWith("data:image/") && it.length <= 280_000
+                }
                 val payload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "displayName" to safeName,
                     "email" to email?.take(160),
+                    "photoUrl" to cleanPhoto,
                     "language" to safeLang,
                     "role" to "user",
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -95,7 +100,9 @@ class GhousiyaRepository(
         phone: String?,
         areaId: String?,
         areaName: String?,
-        language: String
+        language: String,
+        photoUrl: String? = null,
+        updatePhoto: Boolean = false
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -112,7 +119,13 @@ class GhousiyaRepository(
                 "areaName" to areaName?.trim()?.ifBlank { null }?.take(120),
                 "language" to safeLang,
                 "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
+            )
+            if (updatePhoto) {
+                val cleanPhoto = photoUrl?.trim()?.takeIf {
+                    it.startsWith("https://") && it.length <= 2000 || it.startsWith("data:image/") && it.length <= 280_000
+                }
+                payload["photoUrl"] = cleanPhoto
+            }
             ref.update(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -217,7 +230,8 @@ class GhousiyaRepository(
         asr: String?,
         maghrib: String?,
         isha: String?,
-        jummah: String?
+        jummah: String?,
+        photoUrl: String? = null
     ): Result<String> {
         var path = "masjid_submissions"
         return try {
@@ -233,6 +247,10 @@ class GhousiyaRepository(
             listOfNotNull(fajr, zuhr, asr, maghrib, isha, jummah)
                 .filter { it.isNotBlank() }
                 .forEach { require(isValidTime(it)) { "Times must use HH:mm format." } }
+
+            val cleanPhoto = photoUrl?.trim()?.takeIf {
+                it.startsWith("https://") && it.length <= 2000 || it.startsWith("data:image/") && it.length <= 280_000
+            }
 
             val docRef = db.collection("masjid_submissions").document()
             path = docRef.path
@@ -250,6 +268,7 @@ class GhousiyaRepository(
                 "maghrib" to maghrib?.ifBlank { null },
                 "isha" to isha?.ifBlank { null },
                 "jummah" to jummah?.ifBlank { null },
+                "photoUrl" to cleanPhoto,
                 "status" to "pending",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -402,6 +421,25 @@ class GhousiyaRepository(
                 }
                 .catch { error ->
                     logStreamErrorIfActive(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- System Notifications (Announcements / Community Alerts) ---
+    fun observeSystemNotifications(userId: String): Flow<List<SystemNotification>> = flow {
+        val path = "system_notifications"
+        emitAll(
+            db.collection("system_notifications")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        SystemNotification::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
                     throw error
                 }
         )

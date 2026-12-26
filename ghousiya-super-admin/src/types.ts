@@ -59,6 +59,7 @@ export interface UserProfileRecord {
   phone?: string | null;
   areaId?: string | null;
   areaName?: string | null;
+  photoUrl?: string | null;
   language: "en" | "ur";
   role: "user";
   status?: "active" | "inactive" | "suspended";
@@ -118,6 +119,7 @@ export interface Masjid {
   maghrib: string;
   isha: string;
   jummah?: string | null;
+  photoUrl?: string | null;
   status: "approved";
   submittedBy?: string | null;
   approvedBy?: string | null;
@@ -140,6 +142,7 @@ export interface MasjidSubmission {
   maghrib?: string | null;
   isha?: string | null;
   jummah?: string | null;
+  photoUrl?: string | null;
   status: "pending" | "approved" | "rejected";
   reviewNote?: string | null;
   reviewedBy?: string | null;
@@ -237,6 +240,7 @@ export interface SystemNotificationRecord {
   category: "general" | "prayer" | "ramadan";
   areaId?: string | null;
   areaName?: string | null;
+  imageUrl?: string | null;
   deliveryStatus: "queued" | "published" | "sent" | "failed";
   sentBy?: string | null;
   createdAt?: Timestamp | null;

@@ -3,6 +3,9 @@ package com.example.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.data.AreaItem
 import com.example.data.GhousiyaRepository
 import com.example.data.GlobalHijriSettings
@@ -14,13 +17,17 @@ import com.example.data.QuranParaInfo
 import com.example.data.QuranRepository
 import com.example.data.QuranSurah
 import com.example.data.RamadanCalendar
+import com.example.data.SystemNotification
 import com.example.data.TimingRequest
 import com.example.data.UiState
 import com.example.data.UserPreferencesDataStore
 import com.example.data.UserProfile
+import com.example.notifications.CommunityNotificationWorker
 import com.example.notifications.PrayerNotificationScheduler
+import com.example.notifications.PushNotificationHelper
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,9 +35,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 class GhousiyaViewModel(
     private val repository: GhousiyaRepository,
@@ -97,6 +106,28 @@ class GhousiyaViewModel(
                 initialValue = GlobalNotificationSettings()
             )
 
+    val systemNotifications: StateFlow<UiState<List<SystemNotification>>> =
+        repository.observeSystemNotifications(currentUserId)
+            .toUiStateFlow("Failed to load announcements")
+
+    val unreadAnnouncementCount: StateFlow<Int> =
+        combine(systemNotifications, userProfile, localPrefs) { notifsState, profileState, prefs ->
+            if (notifsState is UiState.Success) {
+                val p = (profileState as? UiState.Success)?.data
+                val userArea = p?.areaId
+                notifsState.data.count { n ->
+                    val matches = n.audience == "all" ||
+                        (n.audience == "area" && !n.areaId.isNullOrBlank() && n.areaId == userArea)
+                    val epochSec = n.createdAt?.seconds ?: 0L
+                    matches && epochSec > prefs.lastSeenNotificationSec
+                }
+            } else 0
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = 0
+        )
+
     private val _surahs = MutableStateFlow<List<QuranSurah>>(emptyList())
     val surahs: StateFlow<List<QuranSurah>> = _surahs.asStateFlow()
 
@@ -107,12 +138,28 @@ class GhousiyaViewModel(
     val quranLoading: StateFlow<Boolean> = _quranLoading.asStateFlow()
 
     init {
+        // Enqueue background sync worker (WorkManager) for periodic community announcements
+        runCatching {
+            val workReq = PeriodicWorkRequestBuilder<CommunityNotificationWorker>(15, TimeUnit.MINUTES).build()
+            WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
+                "ghousiya_community_sync",
+                ExistingPeriodicWorkPolicy.KEEP,
+                workReq
+            )
+        }
+
+        // Subscribe to FCM topic for global announcements safely
+        runCatching {
+            FirebaseMessaging.getInstance().subscribeToTopic("all_users")
+        }
+
         viewModelScope.launch {
             globalNotificationSettings.collect { global ->
                 prefsStore.syncGlobalNotificationFlags(global)
                 PrayerNotificationScheduler.rescheduleAll(appContext, prefsStore.getSnapshot())
             }
         }
+
         viewModelScope.launch {
             approvedMasjids.collect { state ->
                 if (state is UiState.Success) {
@@ -133,6 +180,50 @@ class GhousiyaViewModel(
                 }
             }
         }
+
+        // Auto-notify in tray if newer announcement arrives while app is running
+        viewModelScope.launch {
+            combine(systemNotifications, userProfile, localPrefs) { notifs, prof, prefs ->
+                Triple(notifs, prof, prefs)
+            }.collect { (notifsState, profileState, prefs) ->
+                if (notifsState is UiState.Success && prefs.announcementsEnabled && prefs.globalNotifAllowed) {
+                    val userArea = (profileState as? UiState.Success)?.data?.areaId
+                    val newest = notifsState.data.firstOrNull { n ->
+                        n.audience == "all" || (n.audience == "area" && !n.areaId.isNullOrBlank() && n.areaId == userArea)
+                    }
+                    if (newest != null) {
+                        val epochSec = newest.createdAt?.seconds ?: (System.currentTimeMillis() / 1000L)
+                        if (epochSec > prefs.lastSeenNotificationSec && newest.id != prefs.lastPushedNotificationId) {
+                            PushNotificationHelper.showAnnouncementNotification(
+                                context = appContext,
+                                id = newest.id,
+                                title = newest.title,
+                                body = newest.body,
+                                category = newest.category,
+                                imageUrl = newest.imageUrl,
+                                areaName = newest.areaName
+                            )
+                            prefsStore.setLastPushedNotification(newest.id, epochSec)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Subscribe to area FCM topic when user profile area changes
+        viewModelScope.launch {
+            userProfile.collect { state ->
+                if (state is UiState.Success) {
+                    val areaId = state.data?.areaId
+                    if (!areaId.isNullOrBlank()) {
+                        runCatching {
+                            val cleanTopic = "area_${areaId.replace(Regex("[^a-zA-Z0-9-_.~%]"), "_")}"
+                            FirebaseMessaging.getInstance().subscribeToTopic(cleanTopic)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun ensureProfile(user: FirebaseUser) {
@@ -141,7 +232,8 @@ class GhousiyaViewModel(
             repository.ensureUserProfile(
                 displayName = user.displayName ?: "Community Member",
                 email = user.email,
-                language = lang
+                language = lang,
+                photoUrl = user.photoUrl?.toString()
             )
         }
     }
@@ -199,6 +291,25 @@ class GhousiyaViewModel(
         }
     }
 
+    fun setAnnouncementsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setAnnouncementsEnabled(enabled)
+        }
+    }
+
+    fun markAllAnnouncementsRead() {
+        viewModelScope.launch {
+            val nowSec = System.currentTimeMillis() / 1000L
+            prefsStore.markAnnouncementsSeen(nowSec)
+        }
+    }
+
+    fun sendTestPushAlert(isUrdu: Boolean) {
+        viewModelScope.launch {
+            PushNotificationHelper.showTestPushNotification(appContext, isUrdu)
+        }
+    }
+
     fun saveQuranBookmark(surah: Int, ayah: Int) {
         viewModelScope.launch {
             prefsStore.setLastReadQuran(surah, ayah)
@@ -223,7 +334,8 @@ class GhousiyaViewModel(
         asr: String?,
         maghrib: String?,
         isha: String?,
-        jummah: String?
+        jummah: String?,
+        photoUrl: String? = null
     ): Result<String> = repository.submitNewMasjid(
         name = name,
         areaId = areaId,
@@ -236,7 +348,8 @@ class GhousiyaViewModel(
         asr = asr,
         maghrib = maghrib,
         isha = isha,
-        jummah = jummah
+        jummah = jummah,
+        photoUrl = photoUrl
     )
 
     suspend fun submitTimingRequest(
@@ -262,10 +375,12 @@ class GhousiyaViewModel(
         phone: String?,
         areaId: String?,
         areaName: String?,
-        language: String
+        language: String,
+        photoUrl: String? = null,
+        updatePhoto: Boolean = false
     ): Result<Unit> {
         prefsStore.setLanguage(language)
-        return repository.updateUserProfile(displayName, phone, areaId, areaName, language)
+        return repository.updateUserProfile(displayName, phone, areaId, areaName, language, photoUrl, updatePhoto)
     }
 
     private fun <T> Flow<T>.toUiStateFlow(fallbackMessage: String): StateFlow<UiState<T>> =

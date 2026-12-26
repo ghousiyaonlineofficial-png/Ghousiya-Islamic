@@ -78,10 +78,12 @@ data class UserProfile(
     val displayName: String = "",
     val email: String? = null,
     val phone: String? = null,
+    val photoUrl: String? = null,
     val areaId: String? = null,
     val areaName: String? = null,
     val language: String = "en",
     val role: String = "user",
+    val status: String = "active",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -120,6 +122,7 @@ data class Masjid(
     val maghrib: String = "18:00",
     val isha: String = "19:30",
     val jummah: String? = null,
+    val photoUrl: String? = null,
     val status: String = "approved",
     val submittedBy: String? = null,
     val approvedBy: String? = null,
@@ -144,11 +147,28 @@ data class MasjidSubmission(
     val maghrib: String? = null,
     val isha: String? = null,
     val jummah: String? = null,
+    val photoUrl: String? = null,
     val status: String = "pending",
     val reviewNote: String? = null,
     val reviewedBy: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SystemNotification(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val audience: String = "all",
+    val category: String = "general",
+    val areaId: String? = null,
+    val areaName: String? = null,
+    val imageUrl: String? = null,
+    val deliveryStatus: String = "published",
+    val sentBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep

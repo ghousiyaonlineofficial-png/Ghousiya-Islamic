@@ -33,6 +33,9 @@ data class LocalUserPrefs(
     val lastReadSurah: Int = 1,
     val lastReadAyah: Int = 1,
     val quranFontSizeSp: Int = 26,
+    val announcementsEnabled: Boolean = true,
+    val lastSeenNotificationSec: Long = 0L,
+    val lastPushedNotificationId: String = "",
     val globalNotifAllowed: Boolean = true,
     val globalFajrAllowed: Boolean = true,
     val globalZuhrAllowed: Boolean = true,
@@ -61,6 +64,9 @@ class UserPreferencesDataStore(private val context: Context) {
         val LAST_READ_SURAH = intPreferencesKey("last_read_surah")
         val LAST_READ_AYAH = intPreferencesKey("last_read_ayah")
         val QURAN_FONT_SIZE = intPreferencesKey("quran_font_size_sp")
+        val ANNOUNCEMENTS_ENABLED = booleanPreferencesKey("announcements_enabled")
+        val LAST_SEEN_NOTIFICATION_SEC = androidx.datastore.preferences.core.longPreferencesKey("last_seen_notification_sec")
+        val LAST_PUSHED_NOTIFICATION_ID = stringPreferencesKey("last_pushed_notification_id")
         val GLOBAL_NOTIF_ALLOWED = booleanPreferencesKey("global_notif_allowed")
         val GLOBAL_FAJR_ALLOWED = booleanPreferencesKey("global_fajr_allowed")
         val GLOBAL_ZUHR_ALLOWED = booleanPreferencesKey("global_zuhr_allowed")
@@ -89,6 +95,9 @@ class UserPreferencesDataStore(private val context: Context) {
             lastReadSurah = (p[Keys.LAST_READ_SURAH] ?: 1).coerceIn(1, 114),
             lastReadAyah = (p[Keys.LAST_READ_AYAH] ?: 1).coerceAtLeast(1),
             quranFontSizeSp = (p[Keys.QURAN_FONT_SIZE] ?: 26).coerceIn(18, 42),
+            announcementsEnabled = p[Keys.ANNOUNCEMENTS_ENABLED] ?: true,
+            lastSeenNotificationSec = p[Keys.LAST_SEEN_NOTIFICATION_SEC] ?: 0L,
+            lastPushedNotificationId = p[Keys.LAST_PUSHED_NOTIFICATION_ID] ?: "",
             globalNotifAllowed = p[Keys.GLOBAL_NOTIF_ALLOWED] ?: true,
             globalFajrAllowed = p[Keys.GLOBAL_FAJR_ALLOWED] ?: true,
             globalZuhrAllowed = p[Keys.GLOBAL_ZUHR_ALLOWED] ?: true,
@@ -156,5 +165,28 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun setQuranFontSize(sizeSp: Int) {
         context.ghousiyaDataStore.edit { it[Keys.QURAN_FONT_SIZE] = sizeSp.coerceIn(18, 42) }
+    }
+
+    suspend fun setAnnouncementsEnabled(enabled: Boolean) {
+        context.ghousiyaDataStore.edit { it[Keys.ANNOUNCEMENTS_ENABLED] = enabled }
+    }
+
+    suspend fun markAnnouncementsSeen(epochSec: Long) {
+        context.ghousiyaDataStore.edit {
+            val current = it[Keys.LAST_SEEN_NOTIFICATION_SEC] ?: 0L
+            if (epochSec > current) {
+                it[Keys.LAST_SEEN_NOTIFICATION_SEC] = epochSec
+            }
+        }
+    }
+
+    suspend fun setLastPushedNotification(id: String, epochSec: Long) {
+        context.ghousiyaDataStore.edit {
+            it[Keys.LAST_PUSHED_NOTIFICATION_ID] = id
+            val current = it[Keys.LAST_SEEN_NOTIFICATION_SEC] ?: 0L
+            if (epochSec > current) {
+                it[Keys.LAST_SEEN_NOTIFICATION_SEC] = epochSec
+            }
+        }
     }
 }

@@ -316,12 +316,48 @@ private class MapPinBridge(
     }
 }
 
+@Composable
+fun SmartImage(
+    model: Any?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    placeholder: @Composable (() -> Unit)? = null
+) {
+    if (model is String && model.startsWith("data:image/")) {
+        val bitmap = remember(model) {
+            com.example.utils.ImageUploadHelper.decodeDataUrlToImageBitmap(model)
+        }
+        if (bitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
+        } else if (placeholder != null) {
+            placeholder()
+        } else {
+            Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant))
+        }
+    } else {
+        AsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MasjidLeafletMapView(
     centerLat: Double,
     centerLng: Double,
     masjids: List<Masjid> = emptyList(),
+    userLat: Double? = null,
+    userLng: Double? = null,
     pickMode: Boolean = false,
     zoom: Int = 13,
     modifier: Modifier = Modifier,
@@ -338,75 +374,147 @@ fun MasjidLeafletMapView(
                         put("area", m.areaName)
                         put("lat", m.latitude)
                         put("lng", m.longitude)
+                        put("hasPhoto", !m.photoUrl.isNullOrBlank())
                     }
                 )
             }
         }.toString()
     }
 
-    val html = remember(centerLat, centerLng, markersJson, pickMode, zoom) {
+    val userCoordsJson = remember(userLat, userLng) {
+        if (userLat != null && userLng != null) {
+            JSONObject().apply {
+                put("lat", userLat)
+                put("lng", userLng)
+            }.toString()
+        } else "null"
+    }
+
+    val initialHtml = remember(pickMode) {
         """
         <!DOCTYPE html>
         <html>
         <head>
+          <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
           <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
           <style>
             html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; background: #EDF7F3; }
             .leaflet-popup-content { font-family: sans-serif; font-size: 13px; color: #0F2620; }
-            .masjid-btn { display: inline-block; margin-top: 6px; padding: 4px 10px; background: #0A4D3C; color: #fff; border-radius: 6px; text-decoration: none; font-weight: bold; }
+            .masjid-btn { display: inline-block; margin-top: 6px; padding: 5px 12px; background: #0A4D3C; color: #fff; border-radius: 6px; text-decoration: none; font-weight: bold; cursor: pointer; }
+            .fit-btn { position: absolute; bottom: 16px; right: 16px; z-index: 999; background: #0A4D3C; color: #fff; border: 1px solid #D4AF37; padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: bold; box-shadow: 0 2px 6px rgba(0,0,0,0.3); cursor: pointer; }
           </style>
         </head>
         <body>
           <div id="map"></div>
+          <button id="fitBtn" class="fit-btn" onclick="fitAll()">Fit All</button>
           <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
           <script>
-            var map = L.map('map').setView([$centerLat, $centerLng], $zoom);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-              attribution: '&copy; OpenStreetMap'
-            }).addTo(map);
+            var osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+              maxZoom: 19,
+              attribution: '&copy; OpenStreetMap contributors'
+            });
+            var carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+              maxZoom: 19,
+              attribution: '&copy; CARTO'
+            });
+            var topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+              maxZoom: 17,
+              attribution: '&copy; OpenTopoMap'
+            });
+
+            var map = L.map('map', {
+              center: [$centerLat, $centerLng],
+              zoom: $zoom,
+              layers: [carto]
+            });
+
+            var baseMaps = {
+              "Clean Street (Carto)": carto,
+              "Standard OSM": osm,
+              "Topographic": topo
+            };
+            L.control.layers(baseMaps, null, { position: 'topright' }).addTo(map);
+
             var pickMode = $pickMode;
-            var markers = $markersJson;
+            var pickPin = null;
+            var userMarker = null;
+            var masjidLayer = L.layerGroup().addTo(map);
+
             if (pickMode) {
-              var pin = L.marker([$centerLat, $centerLng], {draggable: true}).addTo(map);
-              pin.on('dragend', function(e) {
+              document.getElementById('fitBtn').style.display = 'none';
+              pickPin = L.marker([$centerLat, $centerLng], {draggable: true}).addTo(map);
+              pickPin.on('dragend', function(e) {
                 var p = e.target.getLatLng();
                 if (window.AndroidMap) window.AndroidMap.onPick(p.lat, p.lng);
               });
               map.on('click', function(e) {
-                pin.setLatLng(e.latlng);
+                pickPin.setLatLng(e.latlng);
                 if (window.AndroidMap) window.AndroidMap.onPick(e.latlng.lat, e.latlng.lng);
               });
-            } else {
-              markers.forEach(function(m) {
-                var marker = L.marker([m.lat, m.lng]).addTo(map);
-                var safeName = document.createElement('div');
-                safeName.textContent = m.name;
-                var safeArea = document.createElement('div');
-                safeArea.textContent = m.area;
-                var container = document.createElement('div');
-                var title = document.createElement('strong');
-                title.textContent = m.name;
-                var br = document.createElement('br');
-                var sub = document.createElement('span');
-                sub.textContent = m.area;
-                var btn = document.createElement('div');
-                btn.className = 'masjid-btn';
-                btn.textContent = 'View Timings';
-                btn.onclick = function() {
-                  if (window.AndroidMap) window.AndroidMap.onSelectMasjid(m.id);
-                };
-                container.appendChild(title);
-                container.appendChild(br);
-                container.appendChild(sub);
-                container.appendChild(document.createElement('br'));
-                container.appendChild(btn);
-                marker.bindPopup(container);
-              });
-              if (markers.length === 0) {
-                L.circleMarker([$centerLat, $centerLng], {radius: 8, color: '#0A4D3C', fillColor: '#D4AF37', fillOpacity: 0.9}).addTo(map);
+            }
+
+            function updateState(cLat, cLng, zoomLvl, markers, userLoc) {
+              if (pickMode) {
+                if (pickPin) {
+                  pickPin.setLatLng([cLat, cLng]);
+                }
+              } else {
+                masjidLayer.clearLayers();
+                markers.forEach(function(m) {
+                  var marker = L.marker([m.lat, m.lng]);
+                  var container = document.createElement('div');
+                  var title = document.createElement('strong');
+                  title.textContent = m.name;
+                  var br = document.createElement('br');
+                  var sub = document.createElement('span');
+                  sub.textContent = m.area;
+                  var btn = document.createElement('div');
+                  btn.className = 'masjid-btn';
+                  btn.textContent = 'View Timings';
+                  btn.onclick = function() {
+                    if (window.AndroidMap) window.AndroidMap.onSelectMasjid(m.id);
+                  };
+                  container.appendChild(title);
+                  container.appendChild(br);
+                  container.appendChild(sub);
+                  container.appendChild(document.createElement('br'));
+                  container.appendChild(btn);
+                  marker.bindPopup(container);
+                  masjidLayer.addLayer(marker);
+                });
+              }
+
+              if (userLoc) {
+                if (!userMarker) {
+                  userMarker = L.circleMarker([userLoc.lat, userLoc.lng], {
+                    radius: 7,
+                    fillColor: '#2563EB',
+                    color: '#FFFFFF',
+                    weight: 2,
+                    opacity: 1,
+                    fillOpacity: 0.95
+                  }).addTo(map).bindTooltip("Your Location");
+                } else {
+                  userMarker.setLatLng([userLoc.lat, userLoc.lng]);
+                }
+              } else if (userMarker) {
+                map.removeLayer(userMarker);
+                userMarker = null;
               }
             }
+
+            function fitAll() {
+              var bounds = masjidLayer.getBounds();
+              if (userMarker) {
+                bounds.extend(userMarker.getLatLng());
+              }
+              if (bounds.isValid()) {
+                map.fitBounds(bounds, { padding: [40, 40] });
+              }
+            }
+
+            updateState($centerLat, $centerLng, $zoom, $markersJson, $userCoordsJson);
           </script>
         </body>
         </html>
@@ -437,11 +545,13 @@ fun MasjidLeafletMapView(
                         }
                     }
                     addJavascriptInterface(MapPinBridge(onLocationPicked, onMasjidSelected), "AndroidMap")
-                    loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
+                    loadDataWithBaseURL("https://www.openstreetmap.org", initialHtml, "text/html", "UTF-8", null)
                 }
             },
             update = { webView ->
-                webView.loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
+                // Smooth incremental update via evaluateJavascript avoiding page reload
+                val js = "if (window.updateState) { window.updateState($centerLat, $centerLng, $zoom, $markersJson, $userCoordsJson); }"
+                webView.evaluateJavascript(js, null)
             }
         )
     }

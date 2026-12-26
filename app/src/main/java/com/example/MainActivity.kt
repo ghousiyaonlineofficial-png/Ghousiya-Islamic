@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.notifications.PrayerNotificationScheduler
+import com.example.notifications.PushNotificationHelper
 import com.example.ui.navigation.GhousiyaAppRoot
 
 class MainActivity : ComponentActivity() {
@@ -12,8 +13,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         PrayerNotificationScheduler.createNotificationChannel(applicationContext)
+        PushNotificationHelper.createNotificationChannel(applicationContext)
+
+        val openNotifications = intent?.getBooleanExtra(PushNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) ?: false
+
         setContent {
-            GhousiyaAppRoot()
+            GhousiyaAppRoot(startOnNotifications = openNotifications)
         }
     }
 }

@@ -1,8 +1,9 @@
 import { FormEvent, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
-import { MapPin, Plus, Trash2 } from "lucide-react";
+import { Edit3, MapPin, Plus, Save, Trash2, X } from "lucide-react";
 import { db } from "../firebase";
 import type { AreaItem } from "../types";
+import { FreeOsmMap } from "./FreeOsmMap";
 
 interface Props {
   areas: AreaItem[];
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [slug, setSlug] = useState("");
   const [nameEn, setNameEn] = useState("");
   const [nameUr, setNameUr] = useState("");
@@ -19,12 +21,38 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
   const [country, setCountry] = useState("Pakistan");
   const [lat, setLat] = useState("31.5204");
   const [lng, setLng] = useState("74.3587");
+  const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const handleAdd = async (e: FormEvent) => {
+  const resetForm = () => {
+    setEditingId(null);
+    setSlug("");
+    setNameEn("");
+    setNameUr("");
+    setCity("");
+    setCountry("Pakistan");
+    setLat("31.5204");
+    setLng("74.3587");
+    setActive(true);
+  };
+
+  const startEdit = (area: AreaItem) => {
+    setEditingId(area.id);
+    setSlug(area.id);
+    setNameEn(area.nameEn);
+    setNameUr(area.nameUr);
+    setCity(area.city);
+    setCountry(area.country);
+    setLat(String(area.latitude));
+    setLng(String(area.longitude));
+    setActive(area.active);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!db) return;
-    const cleanId = slug.trim().replace(/[^a-zA-Z0-9_-]/g, "_").toLowerCase();
+    const cleanId = (editingId || slug).trim().replace(/[^a-zA-Z0-9_-]/g, "_").toLowerCase();
     const latitude = Number(lat);
     const longitude = Number(lng);
     if (!cleanId || !nameEn.trim() || !nameUr.trim() || !city.trim() || !country.trim()) {
@@ -38,33 +66,58 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
 
     setBusy(true);
     try {
-      await setDoc(doc(db, "areas", cleanId), {
-        nameEn: nameEn.trim(),
-        nameUr: nameUr.trim(),
-        city: city.trim(),
-        country: country.trim(),
-        latitude,
-        longitude,
-        active: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      await addDoc(collection(db, "audit_logs"), {
-        actorUid,
-        actorRole: "super_admin",
-        actorEmail,
-        action: "CREATE_AREA",
-        targetCollection: "areas",
-        targetId: cleanId,
-        areaId: cleanId,
-        summary: `Created area ${nameEn.trim()} (${city.trim()}, ${country.trim()})`,
-        createdAt: serverTimestamp(),
-      });
-      setSlug("");
-      setNameEn("");
-      setNameUr("");
-      setCity("");
-      onNotify("Area created.");
+      if (editingId) {
+        const prev = areas.find((a) => a.id === editingId);
+        await updateDoc(doc(db, "areas", editingId), {
+          nameEn: nameEn.trim(),
+          nameUr: nameUr.trim(),
+          city: city.trim(),
+          country: country.trim(),
+          latitude,
+          longitude,
+          active,
+          updatedAt: serverTimestamp(),
+        });
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: "UPDATE_AREA",
+          targetCollection: "areas",
+          targetId: editingId,
+          areaId: editingId,
+          summary: `Updated area ${nameEn.trim()} (${city.trim()}, ${country.trim()})`,
+          previousValues: prev ? { nameEn: prev.nameEn, nameUr: prev.nameUr, city: prev.city, country: prev.country, active: prev.active } : null,
+          newValues: { nameEn: nameEn.trim(), nameUr: nameUr.trim(), city: city.trim(), country: country.trim(), active },
+          createdAt: serverTimestamp(),
+        });
+        onNotify("Area updated.");
+      } else {
+        await setDoc(doc(db, "areas", cleanId), {
+          nameEn: nameEn.trim(),
+          nameUr: nameUr.trim(),
+          city: city.trim(),
+          country: country.trim(),
+          latitude,
+          longitude,
+          active,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: "CREATE_AREA",
+          targetCollection: "areas",
+          targetId: cleanId,
+          areaId: cleanId,
+          summary: `Created area ${nameEn.trim()} (${city.trim()}, ${country.trim()})`,
+          createdAt: serverTimestamp(),
+        });
+        onNotify("Area created.");
+      }
+      resetForm();
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to save area.", true);
     } finally {
@@ -85,6 +138,19 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
         longitude: area.longitude,
         active: !area.active,
         updatedAt: serverTimestamp(),
+      });
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "TOGGLE_AREA_ACTIVE",
+        targetCollection: "areas",
+        targetId: area.id,
+        areaId: area.id,
+        summary: `Set area ${area.nameEn} active=${!area.active}`,
+        previousValues: { active: area.active },
+        newValues: { active: !area.active },
+        createdAt: serverTimestamp(),
       });
       onNotify(`Area "${area.nameEn}" is now ${!area.active ? "active" : "inactive"}.`);
     } catch (err: unknown) {
@@ -111,6 +177,7 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
         summary: `Deleted area ${area.nameEn}`,
         createdAt: serverTimestamp(),
       });
+      if (editingId === area.id) resetForm();
       onNotify("Area deleted.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to delete area.", true);
@@ -124,20 +191,20 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
       <div className="page-header">
         <div>
           <h2>Countries, Cities &amp; Areas</h2>
-          <p>Define geographic areas used to scope Area Admins, masjids, and Ramadan calendars.</p>
+          <p>Define, edit, activate, or remove geographic areas used to scope Area Admins, masjids, and Ramadan calendars.</p>
         </div>
       </div>
 
       <div className="card">
         <h3>
           <MapPin size={18} style={{ verticalAlign: "middle", marginRight: 8 }} />
-          Add Area
+          {editingId ? `Edit Area — ${editingId}` : "Add Area"}
         </h3>
-        <form onSubmit={handleAdd}>
+        <form onSubmit={handleSave}>
           <div className="form-grid">
             <div className="field">
               <label>Area ID (slug)</label>
-              <input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="lahore_model_town" required />
+              <input value={slug} onChange={(e) => setSlug(e.target.value)} disabled={Boolean(editingId)} placeholder="lahore_model_town" required />
             </div>
             <div className="field">
               <label>Area Name (English)</label>
@@ -163,17 +230,65 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
               <label>Longitude</label>
               <input type="number" step="any" value={lng} onChange={(e) => setLng(e.target.value)} required />
             </div>
+
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label>Pick Area Center on Free OpenStreetMap</label>
+              <FreeOsmMap
+                mode="pick"
+                pickedLat={Number(lat) || 31.5204}
+                pickedLng={Number(lng) || 74.3587}
+                height="220px"
+                onLocationPicked={(newLat, newLng) => {
+                  setLat(String(newLat));
+                  setLng(String(newLng));
+                }}
+              />
+            </div>
+
+            <div className="field" style={{ justifyContent: "flex-end" }}>
+              <label className="check-label">
+                <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+                Area Active (Visible in Android App)
+              </label>
+            </div>
           </div>
-          <div style={{ marginTop: 16 }}>
+          <div className="actions-row" style={{ marginTop: 16 }}>
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              <Plus size={16} /> Save Area
+              {editingId ? <Save size={16} /> : <Plus size={16} />} {editingId ? "Update Area" : "Save Area"}
             </button>
+            {editingId && (
+              <button type="button" className="btn btn-outline" onClick={resetForm}>
+                <X size={15} /> Cancel Edit
+              </button>
+            )}
           </div>
         </form>
       </div>
 
       <div className="card">
         <h3>Configured Areas ({areas.length})</h3>
+
+        {areas.length > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <FreeOsmMap
+              mode="overview"
+              height="260px"
+              markers={areas.map((a) => ({
+                id: a.id,
+                lat: a.latitude,
+                lng: a.longitude,
+                title: `${a.nameEn} (${a.nameUr})`,
+                subtitle: `${a.city}, ${a.country}`,
+                badge: a.active ? "Active" : "Inactive",
+              }))}
+              onMarkerClick={(id) => {
+                const found = areas.find((a) => a.id === id);
+                if (found) startEdit(found);
+              }}
+            />
+          </div>
+        )}
+
         {areas.length === 0 ? (
           <div className="empty-state">No areas configured yet.</div>
         ) : (
@@ -213,10 +328,13 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
                     </td>
                     <td>
                       <div className="actions-row">
-                        <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => toggleActive(a)}>
+                        <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => startEdit(a)}>
+                          <Edit3 size={13} /> Edit
+                        </button>
+                        <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => toggleActive(a)}>
                           {a.active ? "Deactivate" : "Activate"}
                         </button>
-                        <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => removeArea(a)}>
+                        <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => removeArea(a)}>
                           <Trash2 size={14} />
                         </button>
                       </div>

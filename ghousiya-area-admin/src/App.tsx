@@ -474,6 +474,9 @@ export default function App() {
           if (sub.jummah && TIME_REGEX.test(sub.jummah.trim())) {
             newMasjid.jummah = sub.jummah.trim();
           }
+          if (sub.photoUrl) {
+            newMasjid.photoUrl = sub.photoUrl;
+          }
           batch.set(doc(collection(db, "masjids")), newMasjid);
         }
         await batch.commit();

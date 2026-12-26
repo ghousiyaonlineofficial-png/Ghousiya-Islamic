@@ -517,7 +517,7 @@ export default function App() {
           )}
 
           {tab === "users" && (
-            <UsersView users={users} submissions={submissions} timingRequests={timingRequests} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
+            <UsersView users={users} areas={areas} submissions={submissions} timingRequests={timingRequests} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
           )}
 
           {tab === "area_admins" && (
@@ -533,7 +533,7 @@ export default function App() {
           )}
 
           {tab === "approvals" && (
-            <ApprovalsView submissions={submissions} timingRequests={timingRequests} masjids={masjids} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+            <ApprovalsView submissions={submissions} timingRequests={timingRequests} masjids={masjids} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
           )}
 
           {tab === "ramadan" && (

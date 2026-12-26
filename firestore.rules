@@ -88,6 +88,12 @@ service cloud.firestore {
       ]);
     }
 
+    function isValidPhotoUrl(data, field) {
+      return !(field in data) || data[field] == null || data[field] == '' ||
+        (data[field] is string && data[field].size() <= 280000 &&
+          (data[field].matches('^https://.*') || data[field].matches('^data:image/.*')));
+    }
+
     // --- Validation Blueprints ---
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -96,6 +102,7 @@ service cloud.firestore {
         (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
         (!('areaId' in data) || data.areaId == null || (data.areaId is string && data.areaId.size() <= 128)) &&
         (!('areaName' in data) || data.areaName == null || (data.areaName is string && data.areaName.size() <= 120)) &&
+        isValidPhotoUrl(data, 'photoUrl') &&
         data.language in ['en', 'ur'] &&
         data.role == 'user' &&
         (!('status' in data) || data.status in ['active', 'inactive', 'suspended']) &&
@@ -173,6 +180,7 @@ service cloud.firestore {
         isValidTimeStr(data.maghrib) &&
         isValidTimeStr(data.isha) &&
         isOptionalTimeStr(data, 'jummah') &&
+        isValidPhotoUrl(data, 'photoUrl') &&
         data.status == 'approved' &&
         (!('submittedBy' in data) || data.submittedBy == null || (data.submittedBy is string && data.submittedBy.size() <= 128)) &&
         (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
@@ -193,6 +201,7 @@ service cloud.firestore {
         isOptionalTimeStr(data, 'maghrib') &&
         isOptionalTimeStr(data, 'isha') &&
         isOptionalTimeStr(data, 'jummah') &&
+        isValidPhotoUrl(data, 'photoUrl') &&
         data.status in ['pending', 'approved', 'rejected'] &&
         (!('reviewNote' in data) || data.reviewNote == null || (data.reviewNote is string && data.reviewNote.size() <= 300)) &&
         (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
@@ -320,7 +329,7 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().role == 'user' &&
         incoming().keys().hasAll(['userId', 'displayName', 'language', 'role', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'areaId', 'areaName', 'language', 'role', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'areaId', 'areaName', 'photoUrl', 'language', 'role', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -331,9 +340,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (
           (isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'areaId', 'areaName', 'language', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'areaId', 'areaName', 'photoUrl', 'language', 'updatedAt'])) ||
           (isSuperAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'areaId', 'areaName', 'photoUrl', 'language', 'status', 'updatedAt']))
         );
 
       allow delete: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
@@ -366,7 +375,7 @@ service cloud.firestore {
       allow create: if isValidId(masjidId) &&
         isSignedIn() &&
         incoming().keys().hasAll(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'status', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'status', 'submittedBy', 'approvedBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'photoUrl', 'status', 'submittedBy', 'approvedBy', 'createdAt', 'updatedAt']) &&
         isValidMasjid(incoming()) &&
         (isSuperAdmin() || hasAreaPermission(incoming().areaId, 'canApproveNewMasjids'));
 
@@ -378,7 +387,7 @@ service cloud.firestore {
           isSuperAdmin() ||
           (incoming().areaId == existing().areaId &&
             hasAreaPermission(existing().areaId, 'canApproveMasjidDetails') &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'areaName', 'address', 'latitude', 'longitude', 'approvedBy', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'areaName', 'address', 'latitude', 'longitude', 'photoUrl', 'approvedBy', 'updatedAt'])) ||
           (incoming().areaId == existing().areaId &&
             hasAreaPermission(existing().areaId, 'canApprovePrayerTimings') &&
             incoming().diff(existing()).affectedKeys().hasOnly(['fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'approvedBy', 'updatedAt']))
@@ -399,7 +408,7 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().status == 'pending' &&
         incoming().keys().hasAll(['userId', 'name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'status', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'photoUrl', 'status', 'createdAt', 'updatedAt']) &&
         isValidMasjidSubmission(incoming());
 
       allow update: if isValidId(submissionId) &&
@@ -415,7 +424,7 @@ service cloud.firestore {
           (existing().userId == request.auth.uid &&
             existing().status == 'pending' &&
             incoming().status == 'pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'areaId', 'areaName', 'address', 'latitude', 'longitude', 'fajr', 'zuhr', 'asr', 'maghrib', 'isha', 'jummah', 'photoUrl', 'updatedAt']))
         );
 
       allow delete: if isValidId(submissionId) && isSignedIn() &&
@@ -523,6 +532,7 @@ service cloud.firestore {
         incoming().category in ['general', 'prayer', 'ramadan'] &&
         (!('areaId' in incoming()) || incoming().areaId == null || (incoming().areaId is string && incoming().areaId.size() <= 128)) &&
         (!('areaName' in incoming()) || incoming().areaName == null || (incoming().areaName is string && incoming().areaName.size() <= 120)) &&
+        isValidPhotoUrl(incoming(), 'imageUrl') &&
         incoming().deliveryStatus in ['queued', 'published', 'sent', 'failed'] &&
         isValidTimestamp(incoming().createdAt);
       allow delete: if isValidId(notificationId) && isSuperAdmin();

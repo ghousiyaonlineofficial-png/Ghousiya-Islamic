@@ -101,7 +101,7 @@ private data class BottomNavTab(
 )
 
 @Composable
-fun GhousiyaAppRoot() {
+fun GhousiyaAppRoot(startOnNotifications: Boolean = false) {
     val context = LocalContext.current
     val prefsStore = remember(context) { UserPreferencesDataStore(context.applicationContext) }
     val preAuthPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = com.example.data.LocalUserPrefs())
@@ -141,6 +141,7 @@ fun GhousiyaAppRoot() {
             key(user.uid) {
                 AuthenticatedAppContent(
                     firebaseUser = user,
+                    startOnNotifications = startOnNotifications,
                     onSignedOut = { currentUser = null }
                 )
             }
@@ -151,6 +152,7 @@ fun GhousiyaAppRoot() {
 @Composable
 private fun AuthenticatedAppContent(
     firebaseUser: FirebaseUser,
+    startOnNotifications: Boolean = false,
     onSignedOut: () -> Unit
 ) {
     val currentUserId = firebaseUser.uid
@@ -181,6 +183,12 @@ private fun AuthenticatedAppContent(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
+    LaunchedEffect(startOnNotifications) {
+        if (startOnNotifications) {
+            navController.navigate(Routes.NOTIFICATIONS)
+        }
+    }
+
     val localPrefs by vm.localPrefs.collectAsStateWithLifecycle()
     val userProfileState by vm.userProfile.collectAsStateWithLifecycle()
     val areasState by vm.areas.collectAsStateWithLifecycle()
@@ -190,6 +198,8 @@ private fun AuthenticatedAppContent(
     val ramadanState by vm.ramadanCalendars.collectAsStateWithLifecycle()
     val globalHijri by vm.globalHijriSettings.collectAsStateWithLifecycle()
     val globalNotif by vm.globalNotificationSettings.collectAsStateWithLifecycle()
+    val systemNotificationsState by vm.systemNotifications.collectAsStateWithLifecycle()
+    val unreadCount by vm.unreadAnnouncementCount.collectAsStateWithLifecycle()
     val surahs by vm.surahs.collectAsStateWithLifecycle()
     val paras by vm.paras.collectAsStateWithLifecycle()
     val quranLoading by vm.quranLoading.collectAsStateWithLifecycle()
@@ -231,6 +241,7 @@ private fun AuthenticatedAppContent(
                     HomeScreen(
                         prefs = localPrefs,
                         globalHijriOffset = globalHijri.globalOffset.toInt(),
+                        unreadAnnouncementCount = unreadCount,
                         onToggleLanguage = toggleLanguage,
                         onOpenMasjids = { navigateToTab(Routes.MASJIDS) },
                         onOpenPrayerTimings = {
@@ -280,10 +291,12 @@ private fun AuthenticatedAppContent(
                     ProfileScreen(
                         firebaseUser = firebaseUser,
                         profileState = userProfileState,
+                        areasState = areasState,
+                        localPrefs = localPrefs,
                         currentLanguage = localPrefs.language,
                         onToggleLanguage = toggleLanguage,
-                        onSaveProfile = { name, phone, areaId, areaName, lang ->
-                            vm.updateProfile(name, phone, areaId, areaName, lang)
+                        onSaveProfile = { name, phone, areaId, areaName, lang, photoUrl, photoChanged ->
+                            vm.updateProfile(name, phone, areaId, areaName, lang, photoUrl, photoChanged)
                         },
                         onOpenMyRequests = { navController.navigate(Routes.MY_REQUESTS) },
                         onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
@@ -321,7 +334,11 @@ private fun AuthenticatedAppContent(
                     NotificationsSettingsScreen(
                         prefs = localPrefs,
                         globalSettings = globalNotif,
+                        systemNotificationsState = systemNotificationsState,
                         onTogglePrayer = { p, enabled -> vm.setPrayerNotification(p, enabled) },
+                        onToggleAnnouncements = { enabled -> vm.setAnnouncementsEnabled(enabled) },
+                        onMarkAllRead = { vm.markAllAnnouncementsRead() },
+                        onSendTestAlert = { vm.sendTestPushAlert(strings.isUrdu) },
                         onOpenMasjids = { navigateToTab(Routes.MASJIDS) },
                         onBack = { navController.popBackStack() }
                     )
@@ -338,8 +355,8 @@ private fun AuthenticatedAppContent(
                 composable(Routes.SUBMIT_MASJID) {
                     SubmitMasjidScreen(
                         areasState = areasState,
-                        onSubmit = { name, areaId, areaName, address, lat, lng, f, z, a, m, i, j ->
-                            vm.submitNewMasjid(name, areaId, areaName, address, lat, lng, f, z, a, m, i, j)
+                        onSubmit = { name, areaId, areaName, address, lat, lng, f, z, a, m, i, j, photoUrl ->
+                            vm.submitNewMasjid(name, areaId, areaName, address, lat, lng, f, z, a, m, i, j, photoUrl)
                         },
                         onSubmitted = {
                             navController.popBackStack()

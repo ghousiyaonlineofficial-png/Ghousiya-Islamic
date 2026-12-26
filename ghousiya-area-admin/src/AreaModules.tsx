@@ -1,10 +1,12 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { addDoc, collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { BarChart3, Edit3, ExternalLink, History, Save } from "lucide-react";
+import { BarChart3, Edit3, ExternalLink, History, Image as ImageIcon, Save } from "lucide-react";
 import { auth, db, functions, isFunctionUnavailableError } from "./firebase";
 import type { Strings } from "./i18n";
 import type { AreaActivityLog, AreaItem, AreaReportData, Masjid } from "./types";
+import { FreeOsmMap } from "./components/FreeOsmMap";
+import { compressImageFileToDataUrl } from "./utils/imageUpload";
 
 function tsToIso(val: unknown): string | null {
   if (val && typeof val === "object" && "toDate" in val && typeof (val as { toDate: () => Date }).toDate === "function") {
@@ -30,6 +32,8 @@ export function MasjidDetailsModule({
   const [address, setAddress] = useState("");
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const filtered = useMemo(() => {
@@ -43,6 +47,21 @@ export function MasjidDetailsModule({
     setAddress(m.address);
     setLat(String(m.latitude));
     setLng(String(m.longitude));
+    setPhotoUrl(m.photoUrl || null);
+  };
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoUploading(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      setPhotoUrl(dataUrl);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to compress image", true);
+    } finally {
+      setPhotoUploading(false);
+    }
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -60,6 +79,7 @@ export function MasjidDetailsModule({
             address: address.trim(),
             latitude: Number(lat),
             longitude: Number(lng),
+            photoUrl: photoUrl || null,
           });
           handled = true;
         } catch (err) {
@@ -75,6 +95,7 @@ export function MasjidDetailsModule({
           address: address.trim(),
           latitude: Number(lat),
           longitude: Number(lng),
+          photoUrl: photoUrl || null,
           approvedBy: actorUid,
           updatedAt: serverTimestamp(),
         });
@@ -88,7 +109,7 @@ export function MasjidDetailsModule({
           areaId: editing.areaId,
           summary: `Updated details for ${name.trim()}`,
           previousValues: { name: editing.name, address: editing.address },
-          newValues: { name: name.trim(), address: address.trim() },
+          newValues: { name: name.trim(), address: address.trim(), photoUrl: photoUrl || null },
           createdAt: serverTimestamp(),
         });
       }
@@ -126,6 +147,49 @@ export function MasjidDetailsModule({
                 <label>{t.longitude}</label>
                 <input type="number" step="any" value={lng} onChange={(e) => setLng(e.target.value)} required />
               </div>
+
+              <div className="field" style={{ gridColumn: "span 2" }}>
+                <label>Masjid Photo (Optional)</label>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoSelect}
+                    disabled={photoUploading}
+                    style={{ fontSize: 13 }}
+                  />
+                  {photoUploading && <span style={{ fontSize: 12, color: "var(--muted)" }}>Compressing...</span>}
+                  {photoUrl && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => setPhotoUrl(null)}
+                      style={{ color: "#ef4444" }}
+                    >
+                      Remove Photo
+                    </button>
+                  )}
+                </div>
+                {photoUrl && (
+                  <div style={{ marginTop: 8, width: 140, height: 90, borderRadius: 8, overflow: "hidden", border: "1px solid var(--border)" }}>
+                    <img src={photoUrl} alt="Masjid preview" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  </div>
+                )}
+              </div>
+
+              <div className="field" style={{ gridColumn: "span 2" }}>
+                <label>Update Location on Free OpenStreetMap</label>
+                <FreeOsmMap
+                  mode="pick"
+                  pickedLat={Number(lat) || 31.5204}
+                  pickedLng={Number(lng) || 74.3587}
+                  height="220px"
+                  onLocationPicked={(newLat, newLng) => {
+                    setLat(String(newLat));
+                    setLng(String(newLng));
+                  }}
+                />
+              </div>
             </div>
             <div className="actions-row">
               <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -151,6 +215,29 @@ export function MasjidDetailsModule({
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+
+        {filtered.length > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <FreeOsmMap
+              mode="overview"
+              height="260px"
+              markers={filtered.map((m) => ({
+                id: m.id,
+                lat: m.latitude,
+                lng: m.longitude,
+                title: m.name,
+                subtitle: m.address,
+                photoUrl: m.photoUrl,
+                badge: "Approved",
+              }))}
+              onMarkerClick={(id) => {
+                const found = filtered.find((m) => m.id === id);
+                if (found) openEdit(found);
+              }}
+            />
+          </div>
+        )}
+
         {filtered.length === 0 ? (
           <div className="empty-state">{t.noApprovedMasjids}</div>
         ) : (
@@ -167,7 +254,36 @@ export function MasjidDetailsModule({
               <tbody>
                 {filtered.map((m) => (
                   <tr key={m.id}>
-                    <td><strong>{m.name}</strong></td>
+                    <td>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        {m.photoUrl ? (
+                          <img
+                            src={m.photoUrl}
+                            alt={m.name}
+                            style={{ width: 44, height: 44, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: 44,
+                              height: 44,
+                              borderRadius: 8,
+                              background: "var(--border)",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              color: "var(--muted)",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <ImageIcon size={18} />
+                          </div>
+                        )}
+                        <div>
+                          <strong>{m.name}</strong>
+                        </div>
+                      </div>
+                    </td>
                     <td>{m.address}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <a

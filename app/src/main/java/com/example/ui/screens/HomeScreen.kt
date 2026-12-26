@@ -78,6 +78,7 @@ private data class HomeShortcut(
 fun HomeScreen(
     prefs: LocalUserPrefs,
     globalHijriOffset: Int,
+    unreadAnnouncementCount: Int = 0,
     onToggleLanguage: () -> Unit,
     onOpenMasjids: () -> Unit,
     onOpenPrayerTimings: () -> Unit,
@@ -194,10 +195,41 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        LanguageToggleChip(
-                            onToggle = onToggleLanguage,
-                            onDarkSurface = true
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            androidx.compose.material3.BadgedBox(
+                                badge = {
+                                    if (unreadAnnouncementCount > 0) {
+                                        androidx.compose.material3.Badge(
+                                            containerColor = Gold500,
+                                            contentColor = Emerald950
+                                        ) {
+                                            Text(
+                                                text = if (unreadAnnouncementCount > 9) "9+" else unreadAnnouncementCount.toString()
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                androidx.compose.material3.IconButton(
+                                    onClick = onOpenNotifications,
+                                    modifier = Modifier.testTag("home_notifications_bell")
+                                ) {
+                                    Icon(
+                                        Icons.Default.NotificationsActive,
+                                        contentDescription = strings.notifications,
+                                        tint = if (unreadAnnouncementCount > 0) Gold400 else Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            LanguageToggleChip(
+                                onToggle = onToggleLanguage,
+                                onDarkSurface = true
+                            )
+                        }
                     }
 
                     Column {

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, Check, ExternalLink, History, ShieldCheck, X } from "lucide-react";
 import type { Strings } from "../i18n";
 import type { AreaActivityLog, AreaAdminProfile, Masjid, MasjidSubmission, RamadanCalendar, TimingRequest } from "../types";
+import { FreeOsmMap } from "./FreeOsmMap";
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000;
@@ -179,6 +180,24 @@ export function NewMasjidsModule({
         </div>
       </div>
 
+      {filtered.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <FreeOsmMap
+            mode="overview"
+            height="260px"
+            markers={filtered.map((s) => ({
+              id: s.id,
+              lat: s.latitude,
+              lng: s.longitude,
+              title: s.name,
+              subtitle: s.address,
+              photoUrl: s.photoUrl,
+              badge: s.status === "pending" ? "Pending Approval" : s.status,
+            }))}
+          />
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="empty-state">{t.noSubmissions}</div>
       ) : (
@@ -200,14 +219,25 @@ export function NewMasjidsModule({
                 return (
                   <tr key={s.id}>
                     <td>
-                      <strong>{s.name}</strong>
-                      {dup && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        {s.photoUrl && (
+                          <img
+                            src={s.photoUrl}
+                            alt={s.name}
+                            style={{ width: 42, height: 42, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+                          />
+                        )}
                         <div>
-                          <span className="dup-badge">
-                            <AlertTriangle size={12} /> {t.duplicateWarning}: {dup.name}
-                          </span>
+                          <strong>{s.name}</strong>
+                          {dup && (
+                            <div>
+                              <span className="dup-badge">
+                                <AlertTriangle size={12} /> {t.duplicateWarning}: {dup.name}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      )}
+                      </div>
                     </td>
                     <td>{s.address}</td>
                     <td style={{ whiteSpace: "nowrap" }}>

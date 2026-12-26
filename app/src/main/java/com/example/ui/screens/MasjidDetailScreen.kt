@@ -83,6 +83,24 @@ fun MasjidDetailScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (!masjid.photoUrl.isNullOrBlank()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                    ) {
+                        com.example.ui.components.SmartImage(
+                            model = masjid.photoUrl,
+                            contentDescription = masjid.name,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),

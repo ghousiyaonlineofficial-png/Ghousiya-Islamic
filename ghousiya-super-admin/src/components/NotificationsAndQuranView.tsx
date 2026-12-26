@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
-import { addDoc, collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Bell, BookOpenCheck, CalendarDays, Save, Send, ShieldCheck } from "lucide-react";
+import { Bell, BookOpenCheck, CalendarDays, Edit3, Save, Send, ShieldCheck, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { SuperStrings } from "../i18n";
 import type {
@@ -198,6 +198,7 @@ export function NotificationsView({
   t: SuperStrings;
 }) {
   const [notif, setNotif] = useState<GlobalNotificationSettings>(notifications);
+  const [editingNotice, setEditingNotice] = useState<SystemNotificationRecord | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [category, setCategory] = useState<"general" | "prayer" | "ramadan">("general");
@@ -255,11 +256,82 @@ export function NotificationsView({
     }
   };
 
+  const resetNoticeForm = () => {
+    setEditingNotice(null);
+    setTitle("");
+    setBody("");
+    setCategory("general");
+    setAudience("all");
+    setAreaId("");
+  };
+
+  const startEditNotice = (n: SystemNotificationRecord) => {
+    setEditingNotice(n);
+    setTitle(n.title);
+    setBody(n.body);
+    setCategory(n.category);
+    setAudience(n.audience);
+    setAreaId(n.areaId || "");
+  };
+
+  const deleteNotice = async (n: SystemNotificationRecord) => {
+    if (!db || !window.confirm(`Delete notification "${n.title}"?`)) return;
+    setBusy(true);
+    try {
+      await deleteDoc(doc(db, "system_notifications", n.id));
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "DELETE_NOTIFICATION",
+        targetCollection: "system_notifications",
+        targetId: n.id,
+        areaId: n.areaId || null,
+        summary: `Deleted notification: ${n.title}`,
+        previousValues: { title: n.title, audience: n.audience, category: n.category },
+        createdAt: serverTimestamp(),
+      });
+      if (editingNotice?.id === n.id) resetNoticeForm();
+      onNotify("Notification deleted.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to delete notification.", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const publishNotice = async (e: FormEvent) => {
     e.preventDefault();
     const foundArea = areas.find((a) => a.id === areaId);
     setBusy(true);
     try {
+      if (editingNotice && db) {
+        await updateDoc(doc(db, "system_notifications", editingNotice.id), {
+          title: title.trim().slice(0, 120),
+          body: body.trim().slice(0, 600),
+          audience,
+          category,
+          areaId: audience === "area" ? areaId : null,
+          areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
+        });
+        await addDoc(collection(db, "audit_logs"), {
+          actorUid,
+          actorRole: "super_admin",
+          actorEmail,
+          action: "UPDATE_NOTIFICATION",
+          targetCollection: "system_notifications",
+          targetId: editingNotice.id,
+          areaId: audience === "area" ? areaId : null,
+          summary: `Updated notification: ${title.trim()}`,
+          previousValues: { title: editingNotice.title, audience: editingNotice.audience, category: editingNotice.category },
+          newValues: { title: title.trim(), audience, category },
+          createdAt: serverTimestamp(),
+        });
+        resetNoticeForm();
+        onNotify("Notification updated.");
+        return;
+      }
+
       let handled = false;
       if (functions) {
         try {
@@ -302,8 +374,7 @@ export function NotificationsView({
           createdAt: serverTimestamp(),
         });
       }
-      setTitle("");
-      setBody("");
+      resetNoticeForm();
       onNotify("Notification published.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to publish notification.", true);
@@ -363,7 +434,7 @@ export function NotificationsView({
       </div>
 
       <div className="card">
-        <h3>{t.broadcastTitle}</h3>
+        <h3>{editingNotice ? `Edit Notification — ${editingNotice.title}` : t.broadcastTitle}</h3>
         <form onSubmit={publishNotice}>
           <div className="form-grid">
             <div className="field">
@@ -401,9 +472,16 @@ export function NotificationsView({
             <label>Message</label>
             <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} minLength={2} maxLength={600} required />
           </div>
-          <button type="submit" className="btn btn-gold" disabled={busy} style={{ marginTop: 12 }}>
-            <Send size={15} /> {t.sendNotification}
-          </button>
+          <div className="actions-row" style={{ marginTop: 12 }}>
+            <button type="submit" className="btn btn-gold" disabled={busy}>
+              <Send size={15} /> {editingNotice ? t.save : t.sendNotification}
+            </button>
+            {editingNotice && (
+              <button type="button" className="btn btn-outline" onClick={resetNoticeForm}>
+                <X size={15} /> {t.cancel}
+              </button>
+            )}
+          </div>
         </form>
       </div>
 
@@ -414,7 +492,7 @@ export function NotificationsView({
         ) : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Title</th><th>Category</th><th>Audience</th><th>Delivery</th><th>Time</th></tr></thead>
+              <thead><tr><th>Title</th><th>Category</th><th>Audience</th><th>Delivery</th><th>Time</th><th>Actions</th></tr></thead>
               <tbody>
                 {sentList.map((n) => (
                   <tr key={n.id}>
@@ -424,6 +502,16 @@ export function NotificationsView({
                     <td><span className="pill pill-ok">{n.deliveryStatus}</span></td>
                     <td style={{ whiteSpace: "nowrap", fontSize: "0.78rem", color: "var(--muted)" }}>
                       {n.createdAt?.toDate ? n.createdAt.toDate().toLocaleString() : "—"}
+                    </td>
+                    <td>
+                      <div className="actions-row">
+                        <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => startEditNotice(n)}>
+                          <Edit3 size={13} /> {t.edit}
+                        </button>
+                        <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => deleteNotice(n)} title={t.delete}>
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

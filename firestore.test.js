@@ -490,6 +490,227 @@ test("Super Admin user status, Hijri/Quran settings, and system_notifications en
       })
     );
     await assertSucceeds(getDoc(doc(userDb, "system_notifications", "n1")));
+
+    // Super Admin can edit and delete system_notifications, user profiles, submissions, and timing requests
+    await assertSucceeds(
+      updateDoc(doc(superDb, "system_notifications", "n1"), {
+        title: "Ramadan Announcement (Updated)",
+        body: "Updated body for Ghousiya Islamic",
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(superDb, "system_notifications", "n1")));
+
+    // Super Admin can edit user profile fields (name, phone, area, language, status) and delete user record
+    await assertSucceeds(
+      updateDoc(doc(superDb, "users", "u1"), {
+        displayName: "Bilal Ahmed",
+        phone: "+923001234567",
+        areaId: "area_1",
+        areaName: "Model Town",
+        language: "en",
+        status: "active",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    // Super Admin still cannot change user's immutable role
+    await assertFails(updateDoc(doc(superDb, "users", "u1"), { role: "super_admin", updatedAt: serverTimestamp() }));
+    await assertSucceeds(deleteDoc(doc(superDb, "users", "u1")));
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("Super Admin can edit and delete masjid_submissions and timing_requests", async () => {
+  const env = await createEnv();
+  try {
+    await env.clearFirestore();
+    const superDb = env
+      .authenticatedContext("super1", { email: SUPER_EMAIL, email_verified: true })
+      .firestore();
+    const userDb = env
+      .authenticatedContext("u1", { email: "u1@example.com", email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(superDb, "masjids", "m1"), {
+        name: "Jamia Ghousiya",
+        areaId: "area_1",
+        areaName: "Model Town",
+        address: "Block A Model Town",
+        latitude: 31.48,
+        longitude: 74.32,
+        fajr: "05:15",
+        zuhr: "13:15",
+        asr: "16:45",
+        maghrib: "18:05",
+        isha: "19:45",
+        status: "approved",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(userDb, "masjid_submissions", "sub1"), {
+        userId: "u1",
+        name: "Draft Masjid",
+        areaId: "area_1",
+        areaName: "Model Town",
+        address: "Street 2 Model Town",
+        latitude: 31.48,
+        longitude: 74.32,
+        status: "pending",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(userDb, "timing_requests", "tr1"), {
+        userId: "u1",
+        masjidId: "m1",
+        masjidName: "Jamia Ghousiya",
+        areaId: "area_1",
+        fajr: "05:25",
+        zuhr: "13:15",
+        asr: "16:45",
+        maghrib: "18:05",
+        isha: "19:45",
+        status: "pending",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      updateDoc(doc(superDb, "masjid_submissions", "sub1"), {
+        name: "Edited Masjid Name",
+        address: "Updated Street 9 Model Town",
+        fajr: "05:10",
+        status: "approved",
+        reviewNote: "Edited & approved",
+        reviewedBy: "super1",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(superDb, "masjid_submissions", "sub1")));
+
+    await assertSucceeds(
+      updateDoc(doc(superDb, "timing_requests", "tr1"), {
+        fajr: "05:30",
+        reviewNote: "Adjusted by Super Admin",
+        reviewedBy: "super1",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(superDb, "timing_requests", "tr1")));
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("photoUrl and imageUrl validation on users, submissions, masjids, and notifications", async () => {
+  const env = await createEnv();
+  try {
+    await env.clearFirestore();
+    const superDb = env
+      .authenticatedContext("super1", { email: SUPER_EMAIL, email_verified: true })
+      .firestore();
+    const userDb = env
+      .authenticatedContext("u1", { email: "u1@example.com", email_verified: true })
+      .firestore();
+
+    const tinyDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
+
+    // User profile accepts valid compressed data:image/* and https:// photoUrl, rejects javascript:/http: or >280KB
+    await assertSucceeds(
+      setDoc(doc(userDb, "users", "u1"), {
+        userId: "u1",
+        displayName: "Zaid",
+        email: "u1@example.com",
+        photoUrl: "https://example.com/avatar.jpg",
+        language: "en",
+        role: "user",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(userDb, "users", "u1"), {
+        photoUrl: tinyDataUrl,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(userDb, "users", "u1"), {
+        photoUrl: "http://insecure.example/avatar.jpg",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(userDb, "users", "u1"), {
+        photoUrl: "data:image/jpeg;base64," + "A".repeat(280010),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Masjid submission accepts photoUrl; masjid accepts photoUrl
+    await assertSucceeds(
+      setDoc(doc(userDb, "masjid_submissions", "sub_pic"), {
+        userId: "u1",
+        name: "Masjid Bilal",
+        areaId: "area_1",
+        areaName: "Model Town",
+        address: "Block C Model Town",
+        latitude: 31.48,
+        longitude: 74.32,
+        photoUrl: tinyDataUrl,
+        status: "pending",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(superDb, "masjids", "m_pic"), {
+        name: "Masjid Bilal",
+        areaId: "area_1",
+        areaName: "Model Town",
+        address: "Block C Model Town",
+        latitude: 31.48,
+        longitude: 74.32,
+        fajr: "05:15",
+        zuhr: "13:15",
+        asr: "16:45",
+        maghrib: "18:05",
+        isha: "19:45",
+        photoUrl: tinyDataUrl,
+        status: "approved",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // system_notifications accepts valid imageUrl and rejects bad scheme
+    await assertSucceeds(
+      setDoc(doc(superDb, "system_notifications", "n_pic"), {
+        title: "Eid Announcement",
+        body: "Eid Namaz timing at 7:30 AM",
+        audience: "all",
+        category: "general",
+        imageUrl: tinyDataUrl,
+        deliveryStatus: "published",
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(superDb, "system_notifications", "n_bad_pic"), {
+        title: "Bad Image",
+        body: "Should reject javascript scheme",
+        audience: "all",
+        category: "general",
+        imageUrl: "javascript:alert(1)",
+        deliveryStatus: "published",
+        createdAt: serverTimestamp(),
+      })
+    );
   } finally {
     await env.cleanup();
   }

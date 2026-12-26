@@ -8,7 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -71,6 +73,16 @@ import com.google.android.gms.location.LocationServices
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import com.example.ui.components.SmartImage
+import com.example.utils.ImageUploadHelper
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
@@ -79,7 +91,7 @@ fun SubmitMasjidScreen(
     onSubmit: suspend (
         name: String, areaId: String, areaName: String, address: String,
         lat: Double, lng: Double, fajr: String?, zuhr: String?, asr: String?,
-        maghrib: String?, isha: String?, jummah: String?
+        maghrib: String?, isha: String?, jummah: String?, photoUrl: String?
     ) -> Result<String>,
     onSubmitted: () -> Unit,
     onBack: () -> Unit
@@ -97,6 +109,9 @@ fun SubmitMasjidScreen(
     var pickedLat by remember { mutableDoubleStateOf(selectedArea?.latitude?.takeIf { it != 0.0 } ?: 24.8607) }
     var pickedLng by remember { mutableDoubleStateOf(selectedArea?.longitude?.takeIf { it != 0.0 } ?: 67.0011) }
 
+    var photoUrl by remember { mutableStateOf<String?>(null) }
+    var isCompressingPhoto by remember { mutableStateOf(false) }
+
     var fajr by remember { mutableStateOf("") }
     var zuhr by remember { mutableStateOf("") }
     var asr by remember { mutableStateOf("") }
@@ -107,6 +122,27 @@ fun SubmitMasjidScreen(
     var activePickerField by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isCompressingPhoto = true
+                val dataUrl = ImageUploadHelper.compressImageUriToDataUrl(context, uri).getOrNull()
+                isCompressingPhoto = false
+                if (dataUrl != null) {
+                    photoUrl = dataUrl
+                } else {
+                    Toast.makeText(
+                        context,
+                        if (strings.isUrdu) "تصویر پروسیس کرنے میں مسئلہ آیا" else "Failed to process photo",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     val locLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -278,6 +314,97 @@ fun SubmitMasjidScreen(
                 )
             }
 
+            // Masjid Photo (Optional)
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Emerald800)
+                            Text(
+                                text = strings.masjidPhotoLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        if (photoUrl != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(170.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                SmartImage(
+                                    model = photoUrl,
+                                    contentDescription = "Selected masjid photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .clickable { photoUrl = null }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            strings.removePhoto,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isCompressingPhoto) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.loading)
+                            } else {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (photoUrl == null) strings.uploadPhoto else strings.changePhoto)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Optional prayer times
             item {
                 Text(strings.optionalPrayerTimes, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -319,7 +446,8 @@ fun SubmitMasjidScreen(
                                 name, areaId, areaName, address,
                                 pickedLat, pickedLng,
                                 fajr.ifBlank { null }, zuhr.ifBlank { null }, asr.ifBlank { null },
-                                maghrib.ifBlank { null }, isha.ifBlank { null }, jummah.ifBlank { null }
+                                maghrib.ifBlank { null }, isha.ifBlank { null }, jummah.ifBlank { null },
+                                photoUrl
                             )
                             isSubmitting = false
                             if (result.isSuccess) {
