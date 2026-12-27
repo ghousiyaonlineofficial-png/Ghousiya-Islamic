@@ -23,7 +23,11 @@ val PlusJakartaSansFamily = FontFamily(
 
 val AmiriArabicFamily = FontFamily(
     Font(R.font.amiri, FontWeight.Normal),
-    Font(R.font.amiri, FontWeight.Bold)
+    Font(R.font.amiri_bold, FontWeight.Bold)
+)
+
+val AmiriQuranFamily = FontFamily(
+    Font(R.font.amiri_quran, FontWeight.Normal)
 )
 
 val NotoNastaliqUrduFamily = FontFamily(

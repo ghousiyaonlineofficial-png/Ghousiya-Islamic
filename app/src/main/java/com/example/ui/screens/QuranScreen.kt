@@ -59,8 +59,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -77,6 +80,7 @@ import com.example.ui.components.toDriveDownloadUrl
 import com.example.ui.components.toDrivePreviewUrl
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AmiriArabicFamily
+import com.example.ui.theme.AmiriQuranFamily
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Emerald900
@@ -633,11 +637,15 @@ private fun QuranArabicReaderView(
                         ) {
                             Text(
                                 text = QuranRepository.BISMILLAH_UTHMANI,
-                                fontFamily = AmiriArabicFamily,
-                                fontSize = (fontSizeSp + 2).sp,
-                                lineHeight = (fontSizeSp * 2.0f).sp,
-                                color = Gold400,
-                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    fontFamily = AmiriQuranFamily,
+                                    fontSize = (fontSizeSp + 2).sp,
+                                    lineHeight = (fontSizeSp * 2.15f).sp,
+                                    color = Gold400,
+                                    textAlign = TextAlign.Center,
+                                    textDirection = TextDirection.Rtl,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
                                 modifier = Modifier.padding(vertical = 16.dp, horizontal = 12.dp)
                             )
                         }
@@ -645,30 +653,79 @@ private fun QuranArabicReaderView(
                 }
 
                 items(ayahs, key = { it.globalNumber }) { ayah ->
-                    Surface(
-                        color = Color.Transparent,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onAyahTap(ayah) }
-                    ) {
-                        Column(modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)) {
-                            Text(
-                                text = "${ayah.text} ﴿${toArabicDigits(ayah.numberInSurah)}﴾",
-                                fontFamily = AmiriArabicFamily,
-                                fontSize = fontSizeSp.sp,
-                                lineHeight = (fontSizeSp * 2.05f).sp,
-                                color = Color(0xFF10221C),
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Box(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (!showHeaderBismillah && ayah.numberInSurah == 1) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Emerald900,
+                                border = BorderStroke(1.dp, Gold500),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(0.8.dp)
-                                    .background(Gold500.copy(alpha = 0.25f))
-                            )
+                                    .padding(top = 6.dp, bottom = 10.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = ayah.surahNameAr,
+                                        style = TextStyle(
+                                            fontFamily = AmiriArabicFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = (fontSizeSp + 1).sp,
+                                            color = Color.White,
+                                            textAlign = TextAlign.Center,
+                                            textDirection = TextDirection.Rtl
+                                        )
+                                    )
+                                    if (ayah.surahNumber != 1 && ayah.surahNumber != 9) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = QuranRepository.BISMILLAH_UTHMANI,
+                                            style = TextStyle(
+                                                fontFamily = AmiriQuranFamily,
+                                                fontSize = fontSizeSp.sp,
+                                                lineHeight = (fontSizeSp * 2.1f).sp,
+                                                color = Gold400,
+                                                textAlign = TextAlign.Center,
+                                                textDirection = TextDirection.Rtl,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onAyahTap(ayah) }
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)) {
+                                Text(
+                                    text = "${ayah.text} \uFD3F${toArabicDigits(ayah.numberInSurah)}\uFD3E",
+                                    style = TextStyle(
+                                        fontFamily = AmiriQuranFamily,
+                                        fontSize = fontSizeSp.sp,
+                                        lineHeight = (fontSizeSp * 2.25f).sp,
+                                        color = Color(0xFF10221C),
+                                        textAlign = TextAlign.Start,
+                                        textDirection = TextDirection.Rtl,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(0.8.dp)
+                                        .background(Gold500.copy(alpha = 0.25f))
+                                )
+                            }
                         }
                     }
                 }

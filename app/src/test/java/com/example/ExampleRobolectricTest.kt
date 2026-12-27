@@ -59,5 +59,14 @@ class ExampleRobolectricTest {
         assertEquals((1..30).toList(), paras.map { it.number })
         assertEquals(1, paras.first().startingSurahNumber)
         assertEquals(1, paras.first().startingAyahNumber)
+
+        val fatihaAyah1 = surahs.first { it.number == 1 }.ayahs.first().text
+        assertTrue("Al-Fatiha ayah 1 must remain Bismillah", fatihaAyah1.contains("\u0628\u0650\u0633\u0652\u0645\u0650"))
+
+        val baqarahAyah1 = surahs.first { it.number == 2 }.ayahs.first().text
+        assertFalse("Al-Baqarah ayah 1 must not duplicate header Bismillah", baqarahAyah1.contains("\u0671\u0644\u0631\u0651\u064E\u062D\u0650\u064A\u0645\u0650"))
+
+        val atTinAyah1 = surahs.first { it.number == 95 }.ayahs.first().text
+        assertFalse("At-Tin ayah 1 must not contain duplicate Bismillah with shaddah typo", atTinAyah1.startsWith("\u0628\u0651\u0650\u0633\u0652\u0645\u0650"))
     }
 }

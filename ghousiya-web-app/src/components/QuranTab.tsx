@@ -17,6 +17,22 @@ interface AyahItem {
 }
 
 const BOOKMARK_KEY = "ghousiya_web_quran_bookmark";
+const BISMILLAH_UTHMANI = "\u0628\u0650\u0633\u0652\u0645\u0650 \u0671\u0644\u0644\u0651\u064e\u0647\u0650 \u0671\u0644\u0631\u0651\u064e\u062d\u0652\u0645\u064e\u0670\u0646\u0650 \u0671\u0644\u0631\u0651\u064e\u062d\u0650\u064a\u0645\u0650";
+const BISMILLAH_PREFIX_1 = `${BISMILLAH_UTHMANI} `;
+const BISMILLAH_PREFIX_2 = "\u0628\u0651\u0650\u0633\u0652\u0645\u0650 \u0671\u0644\u0644\u0651\u064e\u0647\u0650 \u0671\u0644\u0631\u0651\u064e\u062d\u0652\u0645\u064e\u0670\u0646\u0650 \u0671\u0644\u0631\u0651\u064e\u062d\u0650\u064a\u0645\u0650 ";
+
+function formatAyahText(rawText: string, surahNumber: number, ayahNumber: number): string {
+  const clean = rawText.replace(/^\uFEFF/, "");
+  if (surahNumber === 1 || surahNumber === 9 || ayahNumber !== 1) return clean;
+  if (clean.startsWith(BISMILLAH_PREFIX_1)) return clean.slice(BISMILLAH_PREFIX_1.length).trimStart();
+  if (clean.startsWith(BISMILLAH_PREFIX_2)) return clean.slice(BISMILLAH_PREFIX_2.length).trimStart();
+  return clean;
+}
+
+function toArabicDigits(num: number): string {
+  const digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+  return String(num).replace(/\d/g, (d) => digits[Number(d)] || d);
+}
 
 export function QuranTab({
   ur,
@@ -120,8 +136,19 @@ export function QuranTab({
         </div>
 
         {selectedSurah.number !== 1 && selectedSurah.number !== 9 && (
-          <div style={{ textAlign: "center", fontSize: fontSize + 2, color: "var(--emerald-900)", marginBottom: 18, fontWeight: 700 }}>
-            بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
+          <div
+            dir="rtl"
+            lang="ar"
+            style={{
+              textAlign: "center",
+              fontSize: fontSize + 3,
+              lineHeight: 2.1,
+              color: "var(--emerald-900)",
+              marginBottom: 18,
+              fontFamily: "'Amiri Quran', 'Amiri', 'Noto Naskh Arabic', serif",
+            }}
+          >
+            {BISMILLAH_UTHMANI}
           </div>
         )}
 
@@ -129,33 +156,29 @@ export function QuranTab({
         {loadingAyahs ? (
           <div className="empty-state">{ur ? "سورت لوڈ ہو رہی ہے..." : "Loading Surah..."}</div>
         ) : (
-          <div dir="rtl" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div dir="rtl" lang="ar" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {ayahs.map((ayah) => (
               <div
                 key={ayah.numberInSurah}
                 style={{
                   fontSize,
-                  lineHeight: 2.1,
-                  padding: "10px 14px",
+                  lineHeight: 2.25,
+                  padding: "12px 16px",
                   borderRadius: 12,
                   background: "var(--bg)",
                   border: "1px solid var(--border)",
-                  fontFamily: "'Amiri', 'Noto Naskh Arabic', serif",
+                  fontFamily: "'Amiri Quran', 'Amiri', 'Noto Naskh Arabic', serif",
                 }}
               >
-                {ayah.text}{" "}
+                {formatAyahText(ayah.text, selectedSurah.number, ayah.numberInSurah)}{" "}
                 <span
                   style={{
-                    fontSize: "0.62em",
+                    fontSize: "0.86em",
                     color: "var(--emerald-900)",
-                    border: "1px solid var(--gold-500)",
-                    borderRadius: "999px",
-                    padding: "2px 8px",
-                    background: "var(--gold-100)",
-                    verticalAlign: "middle",
+                    marginInlineStart: 4,
                   }}
                 >
-                  {ayah.numberInSurah}
+                  ﴿{toArabicDigits(ayah.numberInSurah)}﴾
                 </span>
               </div>
             ))}

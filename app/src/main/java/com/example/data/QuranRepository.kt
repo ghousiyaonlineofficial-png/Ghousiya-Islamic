@@ -67,11 +67,16 @@ class QuranRepository(private val appContext: Context) {
                 val ayahs = ArrayList<QuranAyah>(aArr.length())
                 for (j in 0 until aArr.length()) {
                     val a = aArr.getJSONObject(j)
-                    // Strip only UTF-8 BOM character if present from file encoding — never alter Arabic text
-                    val arabicText = a.getString("t").removePrefix("\uFEFF")
+                    val ayahNum = a.getInt("n")
+                    // Strip only UTF-8 BOM and redundant Bismillah prefix prepended by alquran.cloud to Ayah 1 (Surahs 2..114 except 9)
+                    val arabicText = stripRedundantBismillah(
+                        text = a.getString("t").removePrefix("\uFEFF"),
+                        surahNumber = sNum,
+                        numberInSurah = ayahNum
+                    )
                     ayahs.add(
                         QuranAyah(
-                            numberInSurah = a.getInt("n"),
+                            numberInSurah = ayahNum,
                             globalNumber = a.getInt("g"),
                             juz = a.getInt("j"),
                             page = a.getInt("p"),
@@ -123,7 +128,21 @@ class QuranRepository(private val appContext: Context) {
         getAllSurahs().flatMap { it.ayahs }.filter { it.juz == paraNumber }
 
     companion object {
-        const val BISMILLAH_UTHMANI = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"
+        const val BISMILLAH_UTHMANI = "\u0628\u0650\u0633\u0652\u0645\u0650 \u0671\u0644\u0644\u0651\u064E\u0647\u0650 \u0671\u0644\u0631\u0651\u064E\u062D\u0652\u0645\u064E\u0670\u0646\u0650 \u0671\u0644\u0631\u0651\u064E\u062D\u0650\u064A\u0645\u0650"
+
+        private const val BISMILLAH_PREFIX_1 =
+            "\u0628\u0650\u0633\u0652\u0645\u0650\u0020\u0671\u0644\u0644\u0651\u064e\u0647\u0650\u0020\u0671\u0644\u0631\u0651\u064e\u062d\u0652\u0645\u064e\u0670\u0646\u0650\u0020\u0671\u0644\u0631\u0651\u064e\u062d\u0650\u064a\u0645\u0650\u0020"
+        private const val BISMILLAH_PREFIX_2 =
+            "\u0628\u0651\u0650\u0633\u0652\u0645\u0650\u0020\u0671\u0644\u0644\u0651\u064e\u0647\u0650\u0020\u0671\u0644\u0631\u0651\u064e\u062d\u0652\u0645\u064e\u0670\u0646\u0650\u0020\u0671\u0644\u0631\u0651\u064e\u062d\u0650\u064a\u0645\u0650\u0020"
+
+        fun stripRedundantBismillah(text: String, surahNumber: Int, numberInSurah: Int): String {
+            if (surahNumber == 1 || surahNumber == 9 || numberInSurah != 1) return text
+            return when {
+                text.startsWith(BISMILLAH_PREFIX_1) -> text.removePrefix(BISMILLAH_PREFIX_1)
+                text.startsWith(BISMILLAH_PREFIX_2) -> text.removePrefix(BISMILLAH_PREFIX_2)
+                else -> text
+            }.trimStart()
+        }
 
         val PARA_NAMES_AR = listOf(
             "الم", "سَيَقُولُ", "تِلْكَ ٱلرُّسُلُ", "لَن تَنَالُوا۟", "وَٱلْمُحْصَنَٰتُ",
