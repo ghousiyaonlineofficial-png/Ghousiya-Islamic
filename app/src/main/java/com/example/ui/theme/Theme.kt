@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -326,6 +327,8 @@ val GHOUSIYA_THEME_PALETTES: List<GhousiyaThemePalette> = listOf(
 fun getGhousiyaThemePalette(templateId: String?): GhousiyaThemePalette =
     GHOUSIYA_THEME_PALETTES.firstOrNull { it.id == templateId } ?: GHOUSIYA_THEME_PALETTES.first()
 
+val LocalGhousiyaPalette = staticCompositionLocalOf { GHOUSIYA_THEME_PALETTES.first() }
+
 private fun buildLightScheme(p: GhousiyaThemePalette): ColorScheme = lightColorScheme(
     primary = p.primary,
     onPrimary = PureWhite,
@@ -427,7 +430,8 @@ fun GhousiyaIslamicTheme(
 
     CompositionLocalProvider(
         LocalLayoutDirection provides layoutDirection,
-        LocalAppStrings provides strings
+        LocalAppStrings provides strings,
+        LocalGhousiyaPalette provides palette
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

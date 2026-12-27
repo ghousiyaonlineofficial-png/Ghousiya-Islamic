@@ -83,6 +83,9 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
 const SESSION_KEY = "ghousiya_sa_session_start";
 const LANG_KEY = "ghousiya_sa_lang";
+const SA_THEME_KEY = "ghousiya_sa_theme_id";
+
+applyThemeTemplate(typeof window !== "undefined" ? localStorage.getItem(SA_THEME_KEY) : null);
 
 export default function App() {
   const [lang, setLang] = useState<Language>(() => (localStorage.getItem(LANG_KEY) === "ur" ? "ur" : "en"));
@@ -148,7 +151,20 @@ export default function App() {
   }, [lang]);
 
   useEffect(() => {
-    applyThemeTemplate(resolvePanelThemeId(branding, "super_admin"));
+    if (!db) return;
+    return onSnapshot(
+      doc(db, "app_settings", "branding"),
+      (snap) => setBranding(snap.exists() ? (snap.data() as BrandingSettings) : {}),
+      () => {}
+    );
+  }, []);
+
+  useEffect(() => {
+    const resolved = resolvePanelThemeId(branding, "super_admin");
+    applyThemeTemplate(resolved);
+    if (branding.superAdminThemeId || branding.themeTemplateId) {
+      localStorage.setItem(SA_THEME_KEY, resolved);
+    }
   }, [branding.themeTemplateId, branding.superAdminThemeId]);
 
   const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
@@ -303,9 +319,6 @@ export default function App() {
       }),
       onSnapshot(doc(db, "app_settings", "quran_source"), (snap) => {
         if (snap.exists()) setQuranSettings(snap.data() as QuranSourceSettings);
-      }),
-      onSnapshot(doc(db, "app_settings", "branding"), (snap) => {
-        setBranding(snap.exists() ? (snap.data() as BrandingSettings) : {});
       }),
       onSnapshot(doc(db, "app_settings", "app_update"), (snap) => {
         setAppUpdateSettings(snap.exists() ? (snap.data() as AppUpdateSettings) : {});

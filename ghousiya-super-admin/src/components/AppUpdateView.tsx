@@ -620,7 +620,7 @@ export function AppUpdateView({
                     {updateTitle || "New Update Available"}
                   </div>
                   <div style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
-                    v{latestVersionName || "1.0"} (Build {parsedLatest}) • Current: v1.0 (Build 1)
+                    v{latestVersionName || "1.1"} (Build {parsedLatest}) • Latest APK: v1.1 (Build 2)
                   </div>
                 </div>
               </div>
@@ -675,8 +675,8 @@ export function AppUpdateView({
             <ul style={{ margin: 0, paddingInlineStart: 18, display: "flex", flexDirection: "column", gap: 6 }}>
               <li>
                 {ur
-                  ? "موجودہ ایپ کا build نمبر 1 (v1.0) ہے۔ جب آپ Build 2 جاری کریں تو یہاں 2 اور نام 1.1 لکھیں۔"
-                  : "Current installed Android app is Build 1 (v1.0). When releasing Build 2, enter 2 and version 1.1 here."}
+                  ? "تازہ ایپ کا build نمبر 2 (v1.1) ہے۔ Build 1 یوزرز کو پاپ اپ دکھانے کے لیے 2 رکھیں، یا پاپ اپ بند کرنے کے لیے اوپر سوئچ آف کر دیں (یا اگلی اپ ڈیٹ کے لیے 3 لکھیں)۔"
+                  : "Latest project APK is Build 2 (v1.1). Keep Latest Build at 2 to prompt older Build 1 users while stopping the popup on updated Build 2 devices—or switch off the toggle above."}
               </li>
               <li>
                 {ur

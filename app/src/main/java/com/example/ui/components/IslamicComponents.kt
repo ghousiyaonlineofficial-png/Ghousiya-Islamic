@@ -64,8 +64,6 @@ import com.example.R
 import com.example.data.AreaItem
 import com.example.data.Masjid
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.Gold400
-import com.example.ui.theme.Gold500
 import com.example.ui.theme.StatusApprovedBg
 import com.example.ui.theme.StatusApprovedFg
 import com.example.ui.theme.StatusPendingBg
@@ -104,7 +102,7 @@ fun LanguageToggleChip(
         onClick = onToggle,
         shape = RoundedCornerShape(50),
         color = if (onDarkSurface) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.dp, if (onDarkSurface) Gold400.copy(alpha = 0.7f) else Gold500.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = if (onDarkSurface) 0.7f else 0.5f)),
         modifier = modifier
             .height(48.dp)
             .testTag("language_toggle_button")
@@ -117,7 +115,7 @@ fun LanguageToggleChip(
             Icon(
                 imageVector = Icons.Default.Language,
                 contentDescription = "Switch language",
-                tint = if (onDarkSurface) Gold400 else MaterialTheme.colorScheme.primary,
+                tint = if (onDarkSurface) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp)
             )
             Text(
@@ -163,7 +161,7 @@ fun GhousiyaTopBar(
             containerColor = MaterialTheme.colorScheme.primary,
             titleContentColor = Color.White,
             navigationIconContentColor = Color.White,
-            actionIconContentColor = Gold400
+            actionIconContentColor = MaterialTheme.colorScheme.secondary
         )
     )
 }

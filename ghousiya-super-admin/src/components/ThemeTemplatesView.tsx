@@ -131,8 +131,12 @@ export function ThemeTemplatesView({
     }
   };
 
-  const handleApplyAll = async () => {
-    const tpl = getThemeTemplate(masterId);
+  const applyTemplateAsDefault = async (tpl: ThemeTemplate) => {
+    setMasterId(tpl.id);
+    setSuperAdminId("");
+    setAreaAdminId("");
+    setWebAppId("");
+    setAndroidId("");
     await persistThemes(
       tpl.id,
       {
@@ -141,11 +145,16 @@ export function ThemeTemplatesView({
         webAppThemeId: null,
         androidThemeId: null,
       },
-      `Applied template "${tpl.nameEn}" (${tpl.id}) to ALL panels & Android app`,
+      `Set "${tpl.nameEn}" (${tpl.id}) as the platform default theme for ALL panels & Android app`,
       ur
-        ? `"${tpl.nameUr}" ٹیمپلیٹ تمام پینلز اور اینڈرائیڈ ایپ پر لائیو لاگو کر دیا گیا!`
-        : `"${tpl.nameEn}" applied live to ALL panels & Android app!`
+        ? `"${tpl.nameUr}" اب تمام پینلز اور اینڈرائیڈ ایپ کا ڈیفالٹ تھیم بن گیا ہے!`
+        : `"${tpl.nameEn}" is now the default theme across ALL panels & Android app!`
     );
+  };
+
+  const handleApplyAll = async () => {
+    const tpl = getThemeTemplate(masterId);
+    await applyTemplateAsDefault(tpl);
   };
 
   const handleSaveOverrides = async () => {
@@ -260,34 +269,56 @@ export function ThemeTemplatesView({
             <div style={{ fontSize: "0.76rem", opacity: 0.85, letterSpacing: "0.04em", textTransform: "uppercase" }}>
               {previewId
                 ? ur
-                  ? "لائیو پریویو موڈ (ابھی محفوظ نہیں ہوا)"
-                  : "Live Local Preview (Not Saved Yet)"
+                  ? "لائیو پریویو موڈ (ڈیفالٹ سیٹ کرنے کے لیے بٹن دبائیں)"
+                  : "Live Local Preview (Click Set as Default to Save)"
                 : ur
-                  ? "موجودہ ماسٹر ٹیمپلیٹ"
-                  : "Selected Master Template"}
+                  ? "موجودہ ڈیفالٹ تھیم (سپر ایڈمن کی منتخب کردہ)"
+                  : "Active Platform Default Theme (Super Admin Selection)"}
             </div>
             <div style={{ fontSize: "1.18rem", fontWeight: 700, marginTop: 2 }}>
               {activeMaster.nameEn} · {activeMaster.nameUr}
             </div>
-            <div style={{ fontSize: "0.82rem", opacity: 0.85 }}>{activeMaster.mood}</div>
+            <div style={{ fontSize: "0.82rem", opacity: 0.85 }}>
+              {ur
+                ? "جو تھیم آپ یہاں سے منتخب کر کے محفوظ کریں گے وہی تمام صارفین، ویب پینل اور ایڈمن پینلز کا ڈیفالٹ ہوگا۔"
+                : "Whichever theme you set here becomes the live default for Android App, Public Web Panel, and Admin Panels."}
+            </div>
           </div>
         </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          {[activeMaster.vars.emerald950, activeMaster.vars.emerald700, activeMaster.vars.gold500, activeMaster.vars.gold300, activeMaster.vars.bg].map(
-            (hex, idx) => (
-              <span
-                key={idx}
-                title={hex}
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: "50%",
-                  background: hex,
-                  border: "2px solid rgba(255,255,255,0.65)",
-                  display: "inline-block",
-                }}
-              />
-            )
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            {[activeMaster.vars.emerald950, activeMaster.vars.emerald700, activeMaster.vars.gold500, activeMaster.vars.gold300, activeMaster.vars.bg].map(
+              (hex, idx) => (
+                <span
+                  key={idx}
+                  title={hex}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: "50%",
+                    background: hex,
+                    border: "2px solid rgba(255,255,255,0.65)",
+                    display: "inline-block",
+                  }}
+                />
+              )
+            )}
+          </div>
+          {previewId && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={saving}
+              onClick={handleApplyAll}
+              style={{
+                background: activeMaster.vars.gold500,
+                color: activeMaster.vars.emerald950,
+                fontWeight: 700,
+                border: "none",
+              }}
+            >
+              <Check size={14} /> {ur ? "ڈیفالٹ سیٹ کریں" : "Set as Default"}
+            </button>
           )}
         </div>
       </div>
@@ -306,11 +337,18 @@ export function ThemeTemplatesView({
           const isLiveMaster = (branding.themeTemplateId || DEFAULT_THEME_ID) === tpl.id;
           const v = tpl.vars;
           return (
-            <button
+            <div
               key={tpl.id}
-              type="button"
+              role="button"
+              tabIndex={0}
               className={`template-card ${isSelected ? "template-card-selected" : ""}`}
               onClick={() => handleSelectPreview(tpl)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  handleSelectPreview(tpl);
+                }
+              }}
               style={{
                 animationDelay: `${index * 0.03}s`,
                 textAlign: "start",
@@ -472,11 +510,31 @@ export function ThemeTemplatesView({
                     />
                   ))}
                 </div>
-                <span style={{ fontSize: "0.72rem", color: "var(--muted)" }}>
-                  {ur ? "پریویو کے لیے کلک کریں" : "Click to preview"}
-                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={saving}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void applyTemplateAsDefault(tpl);
+                  }}
+                  style={{
+                    padding: "4px 10px",
+                    fontSize: "0.73rem",
+                    fontWeight: 700,
+                    background: isLiveMaster ? "#d1fae5" : v.emerald900,
+                    color: isLiveMaster ? "#065f46" : "#ffffff",
+                    border: "none",
+                    borderRadius: 8,
+                    cursor: "pointer",
+                  }}
+                >
+                  {isLiveMaster
+                    ? ur ? "ڈیفالٹ ہے ✓" : "Active Default ✓"
+                    : ur ? "ڈیفالٹ سیٹ کریں" : "Set as Default"}
+                </button>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>

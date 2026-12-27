@@ -93,14 +93,7 @@ import com.example.ui.components.LanguageToggleChip
 import com.example.ui.components.SmartImage
 import com.example.ui.components.isUpdateAvailable
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.Emerald100
-import com.example.ui.theme.Emerald800
-import com.example.ui.theme.Emerald900
-import com.example.ui.theme.Emerald950
-import com.example.ui.theme.Gold100
-import com.example.ui.theme.Gold400
-import com.example.ui.theme.Gold500
-import com.example.ui.theme.Gold700
+import com.example.ui.theme.LocalGhousiyaPalette
 import com.example.utils.HijriCalendarUtil
 import com.example.utils.TimeUtils
 import java.util.Calendar
@@ -200,6 +193,7 @@ fun HomeScreen(
         ),
         label = "badge_pulse_scale"
     )
+    val palette = LocalGhousiyaPalette.current
     val themePrimary = MaterialTheme.colorScheme.primary
     val themeSecondary = MaterialTheme.colorScheme.secondary
 
@@ -274,7 +268,7 @@ fun HomeScreen(
                                 Text(
                                     text = branding.appName?.trim()?.takeIf { it.isNotEmpty() } ?: strings.appTitle,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Gold400,
+                                    color = palette.secondary,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -317,7 +311,7 @@ fun HomeScreen(
                                     Icon(
                                         Icons.Default.NotificationsActive,
                                         contentDescription = strings.notifications,
-                                        tint = if (unreadAnnouncementCount > 0) Gold400 else Color.White.copy(alpha = 0.85f),
+                                        tint = if (unreadAnnouncementCount > 0) palette.secondary else Color.White.copy(alpha = 0.85f),
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
@@ -356,8 +350,8 @@ fun HomeScreen(
         if (announcementText != null) {
             item(key = "announcement_bar") {
                 Surface(
-                    color = Gold100,
-                    border = BorderStroke(1.dp, Gold500.copy(alpha = 0.45f)),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -375,13 +369,13 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Default.Campaign,
                             contentDescription = if (strings.isUrdu) "اعلان" else "Announcement",
-                            tint = Gold700,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = announcementText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Emerald950,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -516,13 +510,13 @@ fun HomeScreen(
                         }
                         if (nextPrayer != null) {
                             Surface(
-                                color = Gold100,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text(
                                     text = TimeUtils.formatCountdown(nextPrayer.minutesRemaining),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Gold700,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
@@ -769,6 +763,7 @@ private fun LiveBannerCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val palette = LocalGhousiyaPalette.current
     val safeUrl = remember(banner.linkUrl) {
         banner.linkUrl?.trim()?.takeIf { it.startsWith("https://") }
     }
@@ -789,8 +784,8 @@ private fun LiveBannerCard(
             .then(if (safeUrl != null) Modifier.clickable(onClick = openLink) else Modifier)
             .testTag("live_banner_card"),
         shape = RoundedCornerShape(20.dp),
-        color = Emerald900,
-        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+        color = palette.primary,
+        border = BorderStroke(1.dp, palette.secondary.copy(alpha = 0.45f)),
         shadowElevation = 4.dp
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -808,9 +803,9 @@ private fun LiveBannerCard(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                Emerald950.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.96f else 0.88f),
-                                Emerald900.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.90f else 0.72f),
-                                Emerald800.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.82f else 0.40f)
+                                palette.onPrimaryContainer.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.96f else 0.88f),
+                                palette.primary.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.90f else 0.72f),
+                                palette.primaryDark.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.82f else 0.40f)
                             )
                         )
                     )
@@ -823,8 +818,8 @@ private fun LiveBannerCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Gold500.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f))
+                    color = palette.secondary.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, palette.secondary.copy(alpha = 0.55f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
@@ -834,13 +829,13 @@ private fun LiveBannerCard(
                         Icon(
                             imageVector = Icons.Default.Campaign,
                             contentDescription = if (isUrdu) "لائیو اشتہار" else "Sponsored",
-                            tint = Gold400,
+                            tint = palette.secondary,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (isUrdu) "لائیو بینر" else "SPONSORED",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Gold100,
+                            color = palette.secondaryContainer,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -871,8 +866,8 @@ private fun LiveBannerCard(
                         onClick = openLink,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Gold500,
-                            contentColor = Emerald950
+                            containerColor = palette.secondary,
+                            contentColor = palette.onPrimaryContainer
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier

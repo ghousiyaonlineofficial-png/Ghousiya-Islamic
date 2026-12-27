@@ -57,11 +57,6 @@ import com.example.ui.components.toDriveDownloadUrl
 import com.example.ui.components.toDrivePreviewUrl
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AmiriArabicFamily
-import com.example.ui.theme.Emerald800
-import com.example.ui.theme.Emerald900
-import com.example.ui.theme.Gold100
-import com.example.ui.theme.Gold500
-import com.example.ui.theme.Gold700
 
 @Composable
 fun MasnoonDuasScreen(
@@ -114,7 +109,7 @@ fun MasnoonDuasScreen(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             Surface(
-                color = Gold100,
+                color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -124,7 +119,7 @@ fun MasnoonDuasScreen(
                     Icon(
                         imageVector = Icons.Default.Favorite,
                         contentDescription = null,
-                        tint = Gold700,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -135,7 +130,7 @@ fun MasnoonDuasScreen(
                             "Authentic Masnoon Duain & Google Drive Library uploaded by Super Admin"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = Gold700
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
@@ -169,7 +164,7 @@ fun MasnoonDuasScreen(
                         Icon(
                             imageVector = Icons.Default.MenuBook,
                             contentDescription = null,
-                            tint = Emerald800,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(40.dp)
                         )
                         Spacer(Modifier.height(10.dp))
@@ -212,13 +207,13 @@ fun MasnoonDuasScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        color = Gold100,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Text(
                                             text = item.fileType.uppercase(),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Gold700,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
@@ -235,7 +230,7 @@ fun MasnoonDuasScreen(
                                     text = title,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Emerald900
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 if (!subtitle.isNullOrBlank()) {
                                     Text(
@@ -258,8 +253,8 @@ fun MasnoonDuasScreen(
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
-                                            color = Color(0xFFFDFBF4),
-                                            border = BorderStroke(1.dp, Gold500.copy(alpha = 0.4f)),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
@@ -267,7 +262,7 @@ fun MasnoonDuasScreen(
                                                 fontFamily = AmiriArabicFamily,
                                                 fontSize = 22.sp,
                                                 lineHeight = 38.sp,
-                                                color = Emerald900,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.padding(12.dp)
                                             )
                                         }
@@ -291,7 +286,7 @@ fun MasnoonDuasScreen(
                                     if (previewUrl != null) {
                                         Button(
                                             onClick = { readerItem = item },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))

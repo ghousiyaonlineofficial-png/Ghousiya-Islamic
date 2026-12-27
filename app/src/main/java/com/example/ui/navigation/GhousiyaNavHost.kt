@@ -121,7 +121,8 @@ private data class BottomNavTab(
 @Composable
 fun GhousiyaAppRoot(
     startOnNotifications: Boolean = false,
-    openUpdatePrompt: Boolean = false
+    openUpdatePrompt: Boolean = false,
+    targetRoute: String? = null
 ) {
     val context = LocalContext.current
     val prefsStore = remember(context) { UserPreferencesDataStore(context.applicationContext) }
@@ -158,6 +159,7 @@ fun GhousiyaAppRoot(
                     firebaseUser = user,
                     startOnNotifications = startOnNotifications,
                     openUpdatePrompt = openUpdatePrompt,
+                    targetRoute = targetRoute,
                     pendingPostAuthRoute = if (user != null) pendingPostAuthRoute else null,
                     onConsumePendingRoute = { pendingPostAuthRoute = null },
                     onRequireLogin = { targetRoute, reason ->
@@ -200,6 +202,7 @@ private fun GhousiyaMainContent(
     firebaseUser: FirebaseUser?,
     startOnNotifications: Boolean = false,
     openUpdatePrompt: Boolean = false,
+    targetRoute: String? = null,
     pendingPostAuthRoute: String? = null,
     onConsumePendingRoute: () -> Unit = {},
     onRequireLogin: (targetRoute: String?, reason: String) -> Unit,
@@ -265,6 +268,14 @@ private fun GhousiyaMainContent(
         }
     }
 
+    LaunchedEffect(targetRoute) {
+        if (!targetRoute.isNullOrBlank()) {
+            navController.navigate(targetRoute) {
+                launchSingleTop = true
+            }
+        }
+    }
+
     LaunchedEffect(firebaseUser?.uid, pendingPostAuthRoute) {
         if (firebaseUser != null && !pendingPostAuthRoute.isNullOrBlank()) {
             navController.navigate(pendingPostAuthRoute)
@@ -295,9 +306,6 @@ private fun GhousiyaMainContent(
     val communitiesState by vm.communities.collectAsStateWithLifecycle()
     val communityGroupsState by vm.communityGroups.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadAnnouncementCount.collectAsStateWithLifecycle()
-    val surahs by vm.surahs.collectAsStateWithLifecycle()
-    val paras by vm.paras.collectAsStateWithLifecycle()
-    val quranLoading by vm.quranLoading.collectAsStateWithLifecycle()
 
     val toggleLanguage = {
         vm.setLanguage(if (localPrefs.language == "ur") "en" else "ur")
@@ -325,6 +333,7 @@ private fun GhousiyaMainContent(
 
     val activeTemplateId = brandingSettings.androidThemeId?.takeIf { it.isNotBlank() }
         ?: brandingSettings.themeTemplateId?.takeIf { it.isNotBlank() }
+        ?: localPrefs.superAdminThemeId.takeIf { it.isNotBlank() }
 
     GhousiyaIslamicTheme(
         isUrdu = localPrefs.language == "ur",
@@ -449,18 +458,9 @@ private fun GhousiyaMainContent(
                 composable(Routes.QURAN) {
                     LaunchedEffect(Unit) { vm.trackFeatureEvent("quranViews") }
                     QuranScreen(
-                        surahs = surahs,
-                        paras = paras,
-                        isLoading = quranLoading,
-                        lastReadSurah = localPrefs.lastReadSurah,
-                        lastReadAyah = localPrefs.lastReadAyah,
-                        fontSizeSp = localPrefs.quranFontSizeSp,
                         driveItems = islamicLibrary.filter {
                             it.category == "quran_arabic" || it.category == "quran_translation"
-                        },
-                        onLoadQuran = { vm.loadQuranIfNeeded() },
-                        onChangeFontSize = { vm.setQuranFontSize(it) },
-                        onBookmark = { s, a -> vm.saveQuranBookmark(s, a) }
+                        }
                     )
                 }
 

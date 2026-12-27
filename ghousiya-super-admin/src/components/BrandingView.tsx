@@ -346,20 +346,34 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
 
             {activeDownloadLink ? (
               <>
-                <a
-                  href={activeDownloadLink}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
                   className="btn"
-                  style={{ background: "#F59E0B", color: "#042F24", fontWeight: 700, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+                  style={{ background: "#F59E0B", color: "#042F24", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6, border: "none", cursor: "pointer" }}
+                  onClick={() => {
+                    const isPlayStore = activeDownloadLink.includes("play.google.com") && !extractDriveFileId(activeDownloadLink);
+                    if (isPlayStore) {
+                      window.open(activeDownloadLink, "_blank", "noopener,noreferrer");
+                      return;
+                    }
+                    const a = document.createElement("a");
+                    a.href = activeDownloadLink;
+                    a.setAttribute("download", "Ghousiya-Islamic.apk");
+                    a.rel = "noopener noreferrer";
+                    a.style.display = "none";
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    onNotify("Direct Android App download started!");
+                  }}
                 >
                   <Download size={16} /> Download Android App
-                </a>
+                </button>
                 <button
                   type="button"
                   className="btn btn-outline btn-sm"
                   style={{ color: "#fff", borderColor: "rgba(255,255,255,0.35)" }}
-                  onClick={() => copyText(activeDownloadLink, "Download Link")}
+                  onClick={() => copyText(webAppUrl.trim().startsWith("https://") ? `${webAppUrl.trim().replace(/\/+$/, "")}/?download=apk` : activeDownloadLink, "Download Link")}
                 >
                   <Copy size={13} /> Copy Download Link
                 </button>

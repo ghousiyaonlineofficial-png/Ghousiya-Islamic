@@ -17,12 +17,19 @@ class MainActivity : ComponentActivity() {
 
         val openNotifications = intent?.getBooleanExtra(PushNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) ?: false
         val openUpdatePrompt = intent?.getBooleanExtra(PushNotificationHelper.EXTRA_OPEN_UPDATE_PROMPT, false) ?: false
+        val targetRoute = intent?.getStringExtra("EXTRA_TARGET_ROUTE")
 
         setContent {
             GhousiyaAppRoot(
                 startOnNotifications = openNotifications,
-                openUpdatePrompt = openUpdatePrompt
+                openUpdatePrompt = openUpdatePrompt,
+                targetRoute = targetRoute
             )
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 }

@@ -78,10 +78,7 @@ import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LanguageToggleChip
 import com.example.ui.components.isUpdateAvailable
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.Emerald900
-import com.example.ui.theme.Emerald950
-import com.example.ui.theme.Gold400
-import com.example.ui.theme.Gold500
+import com.example.ui.theme.LocalGhousiyaPalette
 
 @Composable
 fun AuthScreen(
@@ -95,6 +92,7 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val strings = LocalAppStrings.current
+    val palette = LocalGhousiyaPalette.current
 
     if (onDismiss != null) {
         BackHandler(onBack = onDismiss)
@@ -118,7 +116,7 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Emerald950)
+            .background(palette.onPrimaryContainer)
     ) {
         AsyncImage(
             model = R.drawable.img_splash_pattern,
@@ -134,9 +132,9 @@ fun AuthScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Emerald950.copy(alpha = 0.55f),
-                            Emerald900.copy(alpha = 0.72f),
-                            Emerald950.copy(alpha = 0.94f)
+                            palette.onPrimaryContainer.copy(alpha = 0.55f),
+                            palette.primary.copy(alpha = 0.72f),
+                            palette.onPrimaryContainer.copy(alpha = 0.94f)
                         )
                     )
                 )
@@ -187,8 +185,8 @@ fun AuthScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(100),
-                    color = Emerald900.copy(alpha = 0.6f),
-                    border = BorderStroke(2.dp, Gold400.copy(alpha = 0.85f)),
+                    color = palette.primary.copy(alpha = 0.6f),
+                    border = BorderStroke(2.dp, palette.secondary.copy(alpha = 0.85f)),
                     modifier = Modifier.padding(4.dp)
                 ) {
                     BrandLogoImage(
@@ -202,7 +200,7 @@ fun AuthScreen(
                 Text(
                     text = strings.authWelcomeTitle,
                     style = MaterialTheme.typography.displaySmall,
-                    color = Gold400,
+                    color = palette.secondary,
                     textAlign = TextAlign.Center
                 )
 
@@ -220,14 +218,14 @@ fun AuthScreen(
                 if (!promptMessage.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Gold400.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.5f)),
+                        color = palette.secondary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, palette.secondary.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = promptMessage,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Gold400,
+                            color = palette.secondary,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
@@ -243,7 +241,7 @@ fun AuthScreen(
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = Color.White.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, palette.secondary.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -279,8 +277,8 @@ fun AuthScreen(
                             enabled = !isLoading,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Gold500,
-                                contentColor = Emerald950
+                                containerColor = palette.secondary,
+                                contentColor = palette.onPrimaryContainer
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -291,7 +289,7 @@ fun AuthScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = Emerald950
+                                    color = palette.onPrimaryContainer
                                 )
                             } else {
                                 Icon(
@@ -325,7 +323,7 @@ fun AuthScreen(
                             ) {
                                 Text(
                                     text = if (strings.isUrdu) "لاگ ان کے بغیر جاری رکھیں" else "Continue as Guest",
-                                    color = Gold400,
+                                    color = palette.secondary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -351,6 +349,7 @@ fun GuestProfileScreen(
     onOpenNotifications: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val palette = LocalGhousiyaPalette.current
     val context = LocalContext.current
     val dynamicLogo = branding.logoUrl?.trim()?.takeIf {
         it.startsWith("https://") || it.startsWith("data:image/")
@@ -371,8 +370,8 @@ fun GuestProfileScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = Emerald950,
-                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+                color = palette.onPrimaryContainer,
+                border = BorderStroke(1.dp, palette.secondary.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -397,7 +396,7 @@ fun GuestProfileScreen(
                             ?: if (isUrdu) "مہمان صارف (بغیر لاگ ان)" else "Guest Mode",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = Gold400
+                        color = palette.secondary
                     )
                     Text(
                         text = if (isUrdu) {
@@ -413,8 +412,8 @@ fun GuestProfileScreen(
                         onClick = onSignInClick,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Gold500,
-                            contentColor = Emerald950
+                            containerColor = palette.secondary,
+                            contentColor = palette.onPrimaryContainer
                         ),
                         modifier = Modifier
                             .fillMaxWidth()

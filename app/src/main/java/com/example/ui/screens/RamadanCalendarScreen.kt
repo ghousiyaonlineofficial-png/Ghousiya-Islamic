@@ -46,10 +46,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.Emerald100
-import com.example.ui.theme.Emerald800
-import com.example.ui.theme.Gold100
-import com.example.ui.theme.Gold700
+import com.example.ui.theme.LocalGhousiyaPalette
 import com.example.utils.TimeUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +57,7 @@ fun RamadanCalendarScreen(
     onBack: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val palette = LocalGhousiyaPalette.current
     val calendars = (calendarsState as? UiState.Success)?.data.orEmpty()
     val areas = (areasState as? UiState.Success)?.data.orEmpty()
 
@@ -89,11 +87,11 @@ fun RamadanCalendarScreen(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             // Read-only governance banner
-            Surface(color = Gold100, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = strings.ramadanReadOnlyNote,
                     style = MaterialTheme.typography.labelMedium,
-                    color = Gold700,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
@@ -159,7 +157,7 @@ fun RamadanCalendarScreen(
                             item {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = Emerald800,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -167,8 +165,8 @@ fun RamadanCalendarScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(strings.dayLabel, style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.weight(0.7f))
-                                        Text("${activeCalendar.yearHijri} AH", style = MaterialTheme.typography.labelLarge, color = Gold100, modifier = Modifier.weight(1.3f))
-                                        Text(strings.sehri, style = MaterialTheme.typography.labelLarge, color = Gold100, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                                        Text("${activeCalendar.yearHijri} AH", style = MaterialTheme.typography.labelLarge, color = palette.secondaryContainer, modifier = Modifier.weight(1.3f))
+                                        Text(strings.sehri, style = MaterialTheme.typography.labelLarge, color = palette.secondaryContainer, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
                                         Text(strings.iftar, style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
                                     }
                                 }
@@ -186,13 +184,13 @@ fun RamadanCalendarScreen(
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = Emerald100,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
                                             modifier = Modifier.weight(0.6f)
                                         ) {
                                             Text(
                                                 text = row.day.toString(),
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = Emerald800,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                 textAlign = TextAlign.Center,
                                                 modifier = Modifier.padding(vertical = 4.dp)
                                             )
@@ -209,7 +207,7 @@ fun RamadanCalendarScreen(
                                             text = TimeUtils.format12Hour(row.sehri),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Gold700,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.weight(1f),
                                             textAlign = TextAlign.End
                                         )
@@ -217,7 +215,7 @@ fun RamadanCalendarScreen(
                                             text = TimeUtils.format12Hour(row.iftar),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = Emerald800,
+                                            color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.weight(1f),
                                             textAlign = TextAlign.End
                                         )

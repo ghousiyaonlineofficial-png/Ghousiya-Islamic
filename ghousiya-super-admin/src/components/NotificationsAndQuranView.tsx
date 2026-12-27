@@ -734,6 +734,10 @@ export function QuranManagementView({
     }
   };
 
+  const quranLibraryCount = libraryItems.filter(
+    (item) => item.category === "quran_arabic" || item.category === "quran_translation"
+  ).length;
+
   return (
     <>
       <div className="page-header">
@@ -743,19 +747,30 @@ export function QuranManagementView({
         </div>
       </div>
 
-      <div className="stats-grid">
+      <div className="alert alert-ok" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <ShieldCheck size={18} />
+        <span>
+          <strong>Super Admin Controlled Quran:</strong> Android aur Web App ke Quran section mein sirf wahi Arabic &amp; Translation files show hoti hain jo aap neeche add aur activate karte hain ({quranLibraryCount} active/saved items).
+        </span>
+      </div>
+
+      <IslamicLibraryManager
+        mode="quran"
+        items={libraryItems}
+        actorUid={actorUid}
+        actorEmail={actorEmail}
+        lang={lang}
+        onNotify={onNotify}
+      />
+
+      <div className="stats-grid" style={{ marginTop: 20 }}>
         <div className="stat-card"><div className="stat-label">{t.surahsLabel}</div><div className="stat-value">114</div></div>
         <div className="stat-card"><div className="stat-label">{t.parasLabel}</div><div className="stat-value">30</div></div>
         <div className="stat-card gold"><div className="stat-label">{t.ayahsLabel}</div><div className="stat-value">6,236</div></div>
       </div>
 
-      <div className="alert alert-ok" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <ShieldCheck size={18} />
-        <strong>{t.arabicOnlyRule}</strong> — Text is locked strictly to 114 Surahs / 30 Paras / 6,236 Ayahs with zero translations or unauthorized edits.
-      </div>
-
       <div className="card">
-        <h3><BookOpenCheck size={18} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />Source Verification</h3>
+        <h3><BookOpenCheck size={18} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />Source Verification (Governance Record)</h3>
         <form onSubmit={handleSave}>
           <div className="form-grid">
             <div className="field">
@@ -788,15 +803,6 @@ export function QuranManagementView({
           </div>
         </form>
       </div>
-
-      <IslamicLibraryManager
-        mode="quran"
-        items={libraryItems}
-        actorUid={actorUid}
-        actorEmail={actorEmail}
-        lang={lang}
-        onNotify={onNotify}
-      />
     </>
   );
 }

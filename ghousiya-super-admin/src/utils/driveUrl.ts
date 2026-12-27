@@ -18,7 +18,7 @@ export function toDrivePreviewUrl(rawUrl: string): string {
 export function toDriveDownloadUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   const id = extractDriveFileId(trimmed);
-  if (id) return `https://drive.google.com/uc?export=download&id=${id}`;
+  if (id) return `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
   return trimmed;
 }
 

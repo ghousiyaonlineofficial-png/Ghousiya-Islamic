@@ -79,6 +79,9 @@ import { applyThemeTemplate } from "./utils/themeTemplates";
 
 const LANG_KEY = "ghousiya_web_lang";
 const SOUND_KEY = "ghousiya_web_sound";
+const WEB_THEME_KEY = "ghousiya_web_theme_id";
+
+applyThemeTemplate(typeof window !== "undefined" ? localStorage.getItem(WEB_THEME_KEY) : null);
 
 const safeHttps = (val?: string | null): string | null => {
   const t = val?.trim();
@@ -168,6 +171,7 @@ export default function App() {
   const lastAppUpdateVerRef = useRef<number>(0);
   const msgInitGroupRef = useRef<string | null>(null);
   const lastMsgIdRef = useRef<string | null>(null);
+  const autoDownloadHandledRef = useRef(false);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -208,7 +212,7 @@ export default function App() {
   const brandLogo = safeImage(branding.logoUrl);
   const apkUrl = safeHttps(branding.androidApkUrl);
   const playStoreUrl = safeHttps(branding.playStoreUrl);
-  const rawUpdateOrApkUrl = safeHttps(appUpdate.updateUrl) || playStoreUrl || apkUrl;
+  const rawUpdateOrApkUrl = safeHttps(appUpdate.updateUrl) || apkUrl || playStoreUrl;
   const liveUpdateUrl =
     rawUpdateOrApkUrl && extractDriveFileId(rawUpdateOrApkUrl)
       ? toDriveDownloadUrl(rawUpdateOrApkUrl) || rawUpdateOrApkUrl
@@ -224,7 +228,12 @@ export default function App() {
   }, [brandName]);
 
   useEffect(() => {
-    applyThemeTemplate(branding.webAppThemeId || branding.themeTemplateId);
+    const remoteId = branding.webAppThemeId || branding.themeTemplateId;
+    const effectiveId = remoteId || localStorage.getItem(WEB_THEME_KEY);
+    const applied = applyThemeTemplate(effectiveId);
+    if (remoteId) {
+      localStorage.setItem(WEB_THEME_KEY, applied.id);
+    }
   }, [branding.themeTemplateId, branding.webAppThemeId]);
 
   useEffect(() => {
@@ -565,9 +574,58 @@ export default function App() {
     });
   };
 
+  const isPlayStoreOnly = Boolean(
+    primaryDownloadUrl &&
+      primaryDownloadUrl.includes("play.google.com") &&
+      !extractDriveFileId(primaryDownloadUrl)
+  );
+
+  const triggerDirectDownload = () => {
+    if (!primaryDownloadUrl) return;
+    trackDownloadClick();
+
+    if (isPlayStoreOnly) {
+      window.open(primaryDownloadUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    const safeSlug =
+      (brandName || "Ghousiya-Islamic")
+        .replace(/[^a-zA-Z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "Ghousiya-Islamic";
+    const anchor = document.createElement("a");
+    anchor.href = primaryDownloadUrl;
+    anchor.setAttribute("download", `${safeSlug}.apk`);
+    anchor.rel = "noopener noreferrer";
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    showToast(
+      ur
+        ? "📥 اینڈرائیڈ ایپ ڈاؤنلوڈ شروع ہو گئی ہے..."
+        : "📥 Android App download started..."
+    );
+  };
+
+  useEffect(() => {
+    if (autoDownloadHandledRef.current || !primaryDownloadUrl) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("download") === "apk") {
+      autoDownloadHandledRef.current = true;
+      params.delete("download");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+      window.history.replaceState({}, "", nextUrl);
+      triggerDirectDownload();
+    }
+  }, [primaryDownloadUrl]);
+
   const copyDownloadLink = () => {
     if (!primaryDownloadUrl) return;
-    navigator.clipboard?.writeText(primaryDownloadUrl).then(() => {
+    const shareUrl = `${window.location.origin}/?download=apk`;
+    navigator.clipboard?.writeText(shareUrl).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2500);
     });
@@ -616,17 +674,15 @@ export default function App() {
               </strong>
               {appUpdate.updateTitle ? <span>— {appUpdate.updateTitle}</span> : null}
             </span>
-            <a
-              href={liveUpdateUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className="btn btn-gold btn-sm"
               style={{ padding: "5px 12px" }}
-              onClick={trackDownloadClick}
+              onClick={triggerDirectDownload}
             >
               <Download size={14} />
               {ur ? "ابھی اپ ڈیٹ کریں" : "Get Update"}
-            </a>
+            </button>
           </div>
         </div>
       )}
@@ -649,16 +705,14 @@ export default function App() {
 
           <div className="topbar-actions">
             {primaryDownloadUrl && (
-              <a
-                href={primaryDownloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
                 className="btn btn-gold btn-sm"
-                onClick={trackDownloadClick}
+                onClick={triggerDirectDownload}
               >
                 <Download size={15} />
-                {ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download APK"}
-              </a>
+                {ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download Android App"}
+              </button>
             )}
             {user ? (
               <div className="user-chip">
@@ -776,15 +830,13 @@ export default function App() {
                 </p>
                 {primaryDownloadUrl ? (
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <a
-                      href={primaryDownloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
                       className="btn btn-gold btn-sm"
-                      onClick={trackDownloadClick}
+                      onClick={triggerDirectDownload}
                     >
-                      <Download size={15} /> {apkUrl ? (ur ? "APK ڈاؤنلوڈ" : "Download APK") : "Google Play"}
-                    </a>
+                      <Download size={15} /> {!isPlayStoreOnly ? (ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download Android App") : "Google Play"}
+                    </button>
                     <button type="button" className="btn btn-outline-light btn-sm" onClick={copyDownloadLink}>
                       <Copy size={14} /> {copied ? (ur ? "کاپی ہو گیا!" : "Copied!") : ur ? "لنک کاپی" : "Copy Link"}
                     </button>
@@ -1351,14 +1403,13 @@ export default function App() {
               {ur ? "ایریا ایڈمن لاگ ان" : "Area Admin Login"}
             </a>
             {primaryDownloadUrl && (
-              <a
-                href={primaryDownloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={trackDownloadClick}
+              <button
+                type="button"
+                onClick={triggerDirectDownload}
+                style={{ background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", textDecoration: "underline", cursor: "pointer" }}
               >
                 {ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download Android App"}
-              </a>
+              </button>
             )}
           </div>
         </div>

@@ -9,4 +9,23 @@
     <color name="white">#FFFFFFFF</color>
     <color name="emerald_deep">#FF0A3D2E</color>
     <color name="gold_accent">#FFD4AF37</color>
+
+    <!-- Ghousiya Islamic Widgets Palette -->
+    <color name="widget_bg_start">#FF073528</color>
+    <color name="widget_bg_end">#FF031B14</color>
+    <color name="widget_gold_border">#B3D4AF37</color>
+    <color name="widget_card_surface">#FF0A4233</color>
+    <color name="widget_card_surface_arch">#FF0D4F3E</color>
+    <color name="widget_gold_bright">#FFF5D77F</color>
+    <color name="widget_gold_dark">#FF9C7A14</color>
+    <color name="widget_text_primary">#FFFFFFFF</color>
+    <color name="widget_text_secondary">#FFB8D5C8</color>
+    <color name="widget_text_gold">#FFFFD700</color>
+    <color name="widget_pill_normal_bg">#FF08382B</color>
+    <color name="widget_pill_active_bg">#FFD4AF37</color>
+    <color name="widget_pill_active_text">#FF031B14</color>
+    <color name="widget_jumuah_green">#FF22C55E</color>
+    <color name="widget_dim_day">#FF4D7063</color>
+    <color name="widget_today_bg">#FFD4AF37</color>
+    <color name="widget_today_text">#FF021A13</color>
 </resources>

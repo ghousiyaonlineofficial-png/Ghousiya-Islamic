@@ -49,7 +49,9 @@ data class LocalUserPrefs(
     val communityRingtoneUri: String = "",
     val lastSeenCommunityMsgSec: Long = 0L,
     val lastPushedCommunityMsgKey: String = "",
-    val lastNotifiedUpdateVersionCode: Int = 0
+    val lastNotifiedUpdateVersionCode: Int = 0,
+    val dismissedUpdateVersionCode: Int = 0,
+    val superAdminThemeId: String = ""
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -89,7 +91,9 @@ class UserPreferencesDataStore(private val context: Context) {
         val LAST_SEEN_COMMUNITY_MSG_SEC = androidx.datastore.preferences.core.longPreferencesKey("last_seen_community_msg_sec")
         val LAST_PUSHED_COMMUNITY_MSG_KEY = stringPreferencesKey("last_pushed_community_msg_key")
         val LAST_NOTIFIED_UPDATE_VERSION = intPreferencesKey("last_notified_update_version")
+        val DISMISSED_UPDATE_VERSION = intPreferencesKey("dismissed_update_version")
         val TRACKED_APP_INSTALL = booleanPreferencesKey("tracked_app_install")
+        val SUPER_ADMIN_THEME_ID = stringPreferencesKey("super_admin_theme_id")
     }
 
     val prefsFlow: Flow<LocalUserPrefs> = context.ghousiyaDataStore.data.map { p ->
@@ -128,14 +132,22 @@ class UserPreferencesDataStore(private val context: Context) {
             communityRingtoneUri = p[Keys.COMMUNITY_RINGTONE_URI] ?: "",
             lastSeenCommunityMsgSec = p[Keys.LAST_SEEN_COMMUNITY_MSG_SEC] ?: 0L,
             lastPushedCommunityMsgKey = p[Keys.LAST_PUSHED_COMMUNITY_MSG_KEY] ?: "",
-            lastNotifiedUpdateVersionCode = p[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0
+            lastNotifiedUpdateVersionCode = p[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0,
+            dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_VERSION] ?: 0,
+            superAdminThemeId = p[Keys.SUPER_ADMIN_THEME_ID] ?: ""
         )
     }
 
     suspend fun getSnapshot(): LocalUserPrefs = prefsFlow.first()
 
     suspend fun setLanguage(lang: String) {
-        context.ghousiyaDataStore.edit { it[Keys.LANGUAGE] = if (lang == "ur") "ur" else "en" }
+        val selected = if (lang == "ur") "ur" else "en"
+        context.ghousiyaDataStore.edit { it[Keys.LANGUAGE] = selected }
+        try {
+            com.example.widgets.WidgetDataHelper.saveLanguage(context, selected)
+            com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(context)
+            com.example.widgets.GhousiyaCalendarWidgetProvider.updateAllWidgets(context)
+        } catch (_: Exception) {}
     }
 
     suspend fun setTasbeehCount(count: Int) {
@@ -143,7 +155,14 @@ class UserPreferencesDataStore(private val context: Context) {
     }
 
     suspend fun setPersonalHijriOffset(offset: Int) {
-        context.ghousiyaDataStore.edit { it[Keys.PERSONAL_HIJRI_OFFSET] = offset.coerceIn(-2, 2) }
+        val coerced = offset.coerceIn(-2, 2)
+        context.ghousiyaDataStore.edit { it[Keys.PERSONAL_HIJRI_OFFSET] = coerced }
+        try {
+            val global = com.example.widgets.WidgetDataHelper.getTotalHijriOffset(context) - coerced
+            com.example.widgets.WidgetDataHelper.saveHijriOffsets(context, global, coerced)
+            com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(context)
+            com.example.widgets.GhousiyaCalendarWidgetProvider.updateAllWidgets(context)
+        } catch (_: Exception) {}
     }
 
     suspend fun saveSelectedApprovedMasjid(masjid: Masjid) {
@@ -156,6 +175,20 @@ class UserPreferencesDataStore(private val context: Context) {
             it[Keys.MAGHRIB_TIME] = masjid.maghrib
             it[Keys.ISHA_TIME] = masjid.isha
         }
+        try {
+            val address = masjid.address.ifBlank { masjid.areaName }
+            com.example.widgets.WidgetDataHelper.savePrayerTimings(
+                context = context,
+                masjidName = masjid.name,
+                masjidAddress = address,
+                fajr = masjid.fajr,
+                zuhr = masjid.zuhr,
+                asr = masjid.asr,
+                maghrib = masjid.maghrib,
+                isha = masjid.isha
+            )
+            com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(context)
+        } catch (_: Exception) {}
     }
 
     suspend fun setPrayerNotifEnabled(prayer: String, enabled: Boolean) {
@@ -259,6 +292,25 @@ class UserPreferencesDataStore(private val context: Context) {
             val current = it[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0
             if (versionCode > current) {
                 it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = versionCode
+            }
+        }
+    }
+
+    suspend fun setDismissedUpdateVersion(versionCode: Int) {
+        context.ghousiyaDataStore.edit {
+            val current = it[Keys.DISMISSED_UPDATE_VERSION] ?: 0
+            if (versionCode > current) {
+                it[Keys.DISMISSED_UPDATE_VERSION] = versionCode
+            }
+        }
+    }
+
+    suspend fun setSuperAdminThemeId(themeId: String) {
+        val clean = themeId.trim()
+        if (clean.isEmpty()) return
+        context.ghousiyaDataStore.edit {
+            if (it[Keys.SUPER_ADMIN_THEME_ID] != clean) {
+                it[Keys.SUPER_ADMIN_THEME_ID] = clean
             }
         }
     }

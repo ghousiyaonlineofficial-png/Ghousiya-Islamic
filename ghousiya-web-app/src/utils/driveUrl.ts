@@ -30,5 +30,5 @@ export function toDriveDownloadUrl(rawUrl: string): string | null {
   const safe = safeHttpsUrl(rawUrl);
   if (!safe) return null;
   const id = extractDriveFileId(safe);
-  return id ? `https://drive.google.com/uc?export=download&id=${id}` : safe;
+  return id ? `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t` : safe;
 }

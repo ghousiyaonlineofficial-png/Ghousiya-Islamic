@@ -155,15 +155,31 @@ class GhousiyaViewModel(
                 initialValue = AppUpdateSettings()
             )
 
-    private val _dismissedUpdateVersionCode = MutableStateFlow(0)
-    val dismissedUpdateVersionCode: StateFlow<Int> = _dismissedUpdateVersionCode.asStateFlow()
+    private val _sessionDismissedUpdateVersion = MutableStateFlow(0)
+    private val _forceReopenUpdatePrompt = MutableStateFlow(false)
+    val dismissedUpdateVersionCode: StateFlow<Int> = combine(
+        localPrefs,
+        _sessionDismissedUpdateVersion,
+        _forceReopenUpdatePrompt
+    ) { prefs, sessionDismissed, forced ->
+        if (forced) 0 else maxOf(prefs.dismissedUpdateVersionCode, sessionDismissed)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = Int.MAX_VALUE
+    )
 
     fun dismissUpdatePrompt(versionCode: Int) {
-        _dismissedUpdateVersionCode.value = maxOf(_dismissedUpdateVersionCode.value, versionCode)
+        _forceReopenUpdatePrompt.value = false
+        _sessionDismissedUpdateVersion.value = maxOf(_sessionDismissedUpdateVersion.value, versionCode)
+        viewModelScope.launch {
+            prefsStore.setDismissedUpdateVersion(versionCode)
+        }
     }
 
     fun reopenUpdatePrompt() {
-        _dismissedUpdateVersionCode.value = 0
+        _sessionDismissedUpdateVersion.value = 0
+        _forceReopenUpdatePrompt.value = true
     }
 
     val systemNotifications: StateFlow<UiState<List<SystemNotification>>> =
@@ -271,6 +287,16 @@ class GhousiyaViewModel(
         }
 
         viewModelScope.launch {
+            brandingSettings.collect { branding ->
+                val resolvedTheme = branding.androidThemeId?.takeIf { it.isNotBlank() }
+                    ?: branding.themeTemplateId?.takeIf { it.isNotBlank() }
+                if (!resolvedTheme.isNullOrBlank()) {
+                    prefsStore.setSuperAdminThemeId(resolvedTheme)
+                }
+            }
+        }
+
+        viewModelScope.launch {
             approvedMasjids.collect { state ->
                 if (state is UiState.Success) {
                     val prefs = prefsStore.getSnapshot()
@@ -289,6 +315,43 @@ class GhousiyaViewModel(
                     }
                 }
             }
+        }
+
+        // Keep Home Screen Widgets synced with global Hijri offset and current user preferences
+        viewModelScope.launch {
+            globalHijriSettings.collect { settings ->
+                try {
+                    val prefs = prefsStore.getSnapshot()
+                    com.example.widgets.WidgetDataHelper.saveHijriOffsets(
+                        appContext,
+                        settings.globalOffset.toInt(),
+                        prefs.personalHijriOffset
+                    )
+                    com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(appContext)
+                    com.example.widgets.GhousiyaCalendarWidgetProvider.updateAllWidgets(appContext)
+                } catch (_: Exception) {}
+            }
+        }
+
+        viewModelScope.launch {
+            try {
+                val prefs = prefsStore.getSnapshot()
+                if (prefs.selectedMasjidName.isNotBlank()) {
+                    com.example.widgets.WidgetDataHelper.savePrayerTimings(
+                        context = appContext,
+                        masjidName = prefs.selectedMasjidName,
+                        masjidAddress = "",
+                        fajr = prefs.fajrTime,
+                        zuhr = prefs.zuhrTime,
+                        asr = prefs.asrTime,
+                        maghrib = prefs.maghribTime,
+                        isha = prefs.ishaTime
+                    )
+                }
+                com.example.widgets.WidgetDataHelper.saveLanguage(appContext, prefs.language)
+                com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(appContext)
+                com.example.widgets.GhousiyaCalendarWidgetProvider.updateAllWidgets(appContext)
+            } catch (_: Exception) {}
         }
 
         // Auto-notify in tray when Super Admin publishes a newer App Update

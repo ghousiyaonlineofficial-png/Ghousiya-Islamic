@@ -65,8 +65,11 @@ fun resolveSafeUpdateUrl(settings: AppUpdateSettings, branding: BrandingSettings
         ?: return null
     val driveId = Regex("/d/([a-zA-Z0-9_-]{10,})").find(raw)?.groupValues?.getOrNull(1)
         ?: Regex("[?&]id=([a-zA-Z0-9_-]{10,})").find(raw)?.groupValues?.getOrNull(1)
-    return if (driveId != null && raw.contains("drive.google.com", ignoreCase = true)) {
-        "https://drive.google.com/uc?export=download&id=$driveId"
+    return if (driveId != null &&
+        (raw.contains("drive.google.com", ignoreCase = true) ||
+            raw.contains("drive.usercontent.google.com", ignoreCase = true))
+    ) {
+        "https://drive.usercontent.google.com/download?id=$driveId&export=download&confirm=t"
     } else {
         raw
     }

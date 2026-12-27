@@ -58,7 +58,10 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
 const AA_SESSION_KEY = "ghousiya_aa_session_start";
 const LANG_KEY = "ghousiya_aa_lang";
+const AA_THEME_KEY = "ghousiya_aa_theme_id";
 const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+applyThemeTemplate(typeof window !== "undefined" ? localStorage.getItem(AA_THEME_KEY) : null);
 
 const cleanTime = (val: string | null | undefined, fallback: string) =>
   val && TIME_REGEX.test(val.trim()) ? val.trim() : fallback;
@@ -126,7 +129,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    applyThemeTemplate(branding.areaAdminThemeId || branding.themeTemplateId);
+    const remoteId = branding.areaAdminThemeId || branding.themeTemplateId;
+    const effectiveId = remoteId || localStorage.getItem(AA_THEME_KEY);
+    const applied = applyThemeTemplate(effectiveId);
+    if (remoteId) {
+      localStorage.setItem(AA_THEME_KEY, applied.id);
+    }
   }, [branding.themeTemplateId, branding.areaAdminThemeId]);
 
   const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
