@@ -4,6 +4,7 @@ import { Edit3, MapPin, Plus, Save, Search, Trash2, UserPlus, X } from "lucide-r
 import { db } from "../firebase";
 import type { AreaBounds, AreaItem } from "../types";
 import { searchOsmAreas, type OsmAreaSearchResult } from "../utils/osmAreaSearch";
+import { KARACHI_DISTRICTS } from "../utils/karachiDistricts";
 import { type AreaBoundaryOverlay, FreeOsmMap } from "./FreeOsmMap";
 
 interface Props {
@@ -312,7 +313,68 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify, onAssignAdmin
           }}
         >
           <label style={{ display: "block", fontWeight: 700, fontSize: "0.86rem", color: "#064e3b", marginBottom: 8 }}>
-            Search Area or City on Map (auto-highlights complete area boundary)
+            🏛️ Quick Karachi District &amp; Town Selector (1-Click Pre-fill)
+          </label>
+          <select
+            className="field"
+            style={{ width: "100%", marginBottom: 10, padding: "8px 12px", borderRadius: 8, border: "1px solid #064E3B", background: "#fff", fontWeight: 600, color: "#064E3B" }}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (!val) return;
+              const [distId, townId] = val.split("___");
+              const district = KARACHI_DISTRICTS.find((d) => d.districtId === distId);
+              if (!district) return;
+              if (townId === "DISTRICT_ROOT") {
+                setSlug(district.districtId);
+                setNameEn(district.districtNameEn);
+                setNameUr(district.districtNameUr);
+                setCity("Karachi");
+                setCountry("Pakistan");
+                // Find average lat/lng of towns or default
+                setLat("24.8607");
+                setLng("67.0011");
+                setBounds(null);
+                setBoundaryGeoJson(null);
+                onNotify(`Selected District: ${district.districtNameEn}`);
+              } else {
+                const town = district.towns.find((t) => t.id === townId);
+                if (town) {
+                  setSlug(town.id);
+                  setNameEn(town.nameEn);
+                  setNameUr(town.nameUr);
+                  setCity("Karachi");
+                  setCountry("Pakistan");
+                  setLat(String(town.lat));
+                  setLng(String(town.lng));
+                  setBounds({
+                    south: town.lat - 0.04,
+                    north: town.lat + 0.04,
+                    west: town.lng - 0.04,
+                    east: town.lng + 0.04,
+                  });
+                  setBoundaryGeoJson(null);
+                  setFitKey(`town_${town.id}_${Date.now()}`);
+                  onNotify(`Selected Town: ${town.nameEn} (${district.districtNameEn})`);
+                }
+              }
+            }}
+            defaultValue=""
+          >
+            <option value="" disabled>-- Select Karachi District or Town --</option>
+            {KARACHI_DISTRICTS.map((d) => (
+              <optgroup key={d.districtId} label={`${d.districtNameEn} – ${d.districtNameUr}`}>
+                <option value={`${d.districtId}___DISTRICT_ROOT`}>⭐ Add Whole [{d.districtNameEn}]</option>
+                {d.towns.map((t) => (
+                  <option key={t.id} value={`${d.districtId}___${t.id}`}>
+                    &nbsp;&nbsp;📍 {t.nameEn} ({t.nameUr})
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+
+          <label style={{ display: "block", fontWeight: 700, fontSize: "0.86rem", color: "#064e3b", marginBottom: 8 }}>
+            Search Area or City on OpenStreetMap
           </label>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <input
@@ -325,7 +387,7 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify, onAssignAdmin
                   void runAreaSearch();
                 }
               }}
-              placeholder="e.g. Garden Karachi, Garden Town Lahore, Gulshan-e-Iqbal, Multan..."
+              placeholder="e.g. Garden Karachi, Gulshan-e-Iqbal, Orangi Town..."
               style={{ flex: "1 1 260px" }}
             />
             <button type="button" className="btn btn-primary" onClick={() => void runAreaSearch()} disabled={searching}>
