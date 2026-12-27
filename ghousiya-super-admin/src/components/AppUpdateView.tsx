@@ -79,16 +79,40 @@ export function AppUpdateView({
     Math.min(parsedLatest, Math.floor(Number(minSupportedVersionCode) || 1))
   );
 
+  const handleToggleUpdateEnabled = (checked: boolean) => {
+    setUpdateEnabled(checked);
+    if (checked && parsedLatest <= 1) {
+      setLatestVersionCode("2");
+      if (!latestVersionName.trim() || latestVersionName.trim() === "1.0") {
+        setLatestVersionName("1.1");
+      }
+    }
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!db) return;
 
-    const cleanUrl = updateUrl.trim();
+    const cleanUrl =
+      updateUrl.trim() ||
+      branding.playStoreUrl?.trim() ||
+      branding.androidApkUrl?.trim() ||
+      "";
     if (!isSafeHttps(cleanUrl)) {
       onNotify(
         ur
           ? "اپ ڈیٹ لنک https:// سے شروع ہونا ضروری ہے۔"
           : "Update URL must start with https://",
+        true
+      );
+      return;
+    }
+
+    if (updateEnabled && parsedLatest <= 1) {
+      onNotify(
+        ur
+          ? "ایپ میں پاپ اپ دکھانے کے لیے Latest Build Number کم از کم 2 رکھیں (کیونکہ موجودہ ایپ Build 1 ہے)۔"
+          : "Set Latest Build Number to 2 or higher so installed Build 1 users see the update popup.",
         true
       );
       return;
@@ -161,11 +185,11 @@ export function AppUpdateView({
           </p>
         </div>
         <div
-          className={`pill ${updateEnabled ? (forceUpdate ? "pill-warn" : "pill-ok") : "pill-neutral"}`}
+          className={`pill ${updateEnabled ? (parsedLatest <= 1 || forceUpdate ? "pill-warn" : "pill-ok") : "pill-neutral"}`}
           style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px" }}
         >
           {updateEnabled ? (
-            forceUpdate ? (
+            parsedLatest <= 1 || forceUpdate ? (
               <ShieldAlert size={15} />
             ) : (
               <ArrowUpCircle size={15} />
@@ -175,13 +199,17 @@ export function AppUpdateView({
           )}
           <span>
             {updateEnabled
-              ? forceUpdate
+              ? parsedLatest <= 1
                 ? ur
-                  ? `لازمی اپ ڈیٹ فعال (Build ${parsedLatest})`
-                  : `Force Update Active (Build ${parsedLatest})`
-                : ur
-                  ? `اختیاری اپ ڈیٹ فعال (Build ${parsedLatest})`
-                  : `Optional Update Active (Build ${parsedLatest})`
+                  ? "انتباہ: پاپ اپ کے لیے Build 2+ ضروری ہے"
+                  : "Set Build >= 2 to trigger popup"
+                : forceUpdate
+                  ? ur
+                    ? `لازمی اپ ڈیٹ فعال (Build ${parsedLatest})`
+                    : `Force Update Active (Build ${parsedLatest})`
+                  : ur
+                    ? `اختیاری اپ ڈیٹ فعال (Build ${parsedLatest})`
+                    : `Optional Update Active (Build ${parsedLatest})`
               : ur
                 ? "اپ ڈیٹ نوٹس بند ہے"
                 : "Update Prompt Disabled"}
@@ -222,10 +250,18 @@ export function AppUpdateView({
             <input
               type="checkbox"
               checked={updateEnabled}
-              onChange={(e) => setUpdateEnabled(e.target.checked)}
+              onChange={(e) => handleToggleUpdateEnabled(e.target.checked)}
               style={{ width: 20, height: 20 }}
             />
           </label>
+
+          {updateEnabled && parsedLatest <= 1 && (
+            <div className="alert alert-error" style={{ margin: 0 }}>
+              {ur
+                ? "موجودہ ایپ کا Build نمبر 1 ہے۔ پاپ اپ چلانے کے لیے Build نمبر 2 یا اس سے زیادہ رکھیں۔"
+                : "Installed app is Build 1. Set Latest Build Number to 2 or higher so the update popup appears."}
+            </div>
+          )}
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div className="field">
@@ -247,15 +283,26 @@ export function AppUpdateView({
               <label htmlFor="upd-version-code">
                 {ur ? "لیٹسٹ Build نمبر (versionCode)" : "Latest Build Number (versionCode)"}
               </label>
-              <input
-                id="upd-version-code"
-                type="number"
-                min={1}
-                max={100000}
-                value={latestVersionCode}
-                onChange={(e) => setLatestVersionCode(e.target.value)}
-                required
-              />
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  id="upd-version-code"
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={latestVersionCode}
+                  onChange={(e) => setLatestVersionCode(e.target.value)}
+                  required
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setLatestVersionCode(String(parsedLatest + 1))}
+                  title="Increment build number by 1"
+                >
+                  +1
+                </button>
+              </div>
             </div>
           </div>
 

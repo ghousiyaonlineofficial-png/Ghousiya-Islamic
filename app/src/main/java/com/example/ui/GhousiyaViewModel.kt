@@ -16,6 +16,7 @@ import com.example.data.GhousiyaRepository
 import com.example.data.GlobalHijriSettings
 import com.example.data.GlobalNotificationSettings
 import com.example.data.HomeSection
+import com.example.data.IslamicLibraryItem
 import com.example.data.LiveBanner
 import com.example.data.LocalUserPrefs
 import com.example.data.Masjid
@@ -186,6 +187,19 @@ class GhousiyaViewModel(
 
     val homeSections: StateFlow<List<HomeSection>> =
         repository.observeHomeSections(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val islamicLibrary: StateFlow<List<IslamicLibraryItem>> =
+        repository.observeIslamicLibrary(currentUserId)
             .catch { error ->
                 val fsErr = findFirestoreException(error)
                 if (fsErr == null && error is CancellationException) throw error
@@ -594,6 +608,45 @@ class GhousiyaViewModel(
         groupType: String
     ): Result<Unit> = repository.createCommunityGroup(community, name, description, groupType)
 
+    fun trackAppLaunchIfNeeded() {
+        val shouldTrackOpen: Boolean
+        synchronized(sessionLock) {
+            if (sessionOpenTracked) {
+                shouldTrackOpen = false
+            } else {
+                sessionOpenTracked = true
+                shouldTrackOpen = true
+            }
+        }
+        viewModelScope.launch {
+            val alreadyInstalled = prefsStore.hasTrackedAppInstall()
+            val isNewInstall = !alreadyInstalled
+            if (!shouldTrackOpen && !isNewInstall) return@launch
+            val ok = repository.trackAppAnalytics(
+                isNewInstall = isNewInstall,
+                incrementOpen = shouldTrackOpen
+            )
+            if (ok && isNewInstall) {
+                prefsStore.markAppInstallTracked()
+            }
+        }
+    }
+
+    fun trackFeatureEvent(metricKey: String) {
+        val shouldTrack: Boolean
+        synchronized(sessionLock) {
+            if (metricKey == "directionsClicks") {
+                shouldTrack = true
+            } else {
+                shouldTrack = sessionFeaturesTracked.add(metricKey)
+            }
+        }
+        if (!shouldTrack) return
+        viewModelScope.launch {
+            repository.trackAppAnalytics(featureKey = metricKey)
+        }
+    }
+
     private fun <T> Flow<T>.toUiStateFlow(fallbackMessage: String): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
@@ -612,4 +665,13 @@ class GhousiyaViewModel(
         generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
+
+    companion object {
+        private val sessionLock = Any()
+
+        @Volatile
+        private var sessionOpenTracked = false
+
+        private val sessionFeaturesTracked = mutableSetOf<String>()
+    }
 }

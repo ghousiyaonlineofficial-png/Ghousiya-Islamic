@@ -1,7 +1,7 @@
-import { FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Bell, BookOpenCheck, CalendarDays, Edit3, Save, Send, ShieldCheck, Trash2, X } from "lucide-react";
+import { Bell, BookOpenCheck, CalendarDays, Edit3, ImagePlus, Save, Send, ShieldCheck, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { SuperStrings } from "../i18n";
 import type {
@@ -9,9 +9,13 @@ import type {
   AuditLogEntry,
   GlobalHijriSettings,
   GlobalNotificationSettings,
+  IslamicLibraryItem,
+  Language,
   QuranSourceSettings,
   SystemNotificationRecord,
 } from "../types";
+import { uploadImage } from "../utils/imageUpload";
+import { IslamicLibraryManager } from "./IslamicLibraryManager";
 
 const HIJRI_MONTHS_EN = [
   "Muharram", "Safar", "Rabi' al-Awwal", "Rabi' al-Thani",
@@ -204,7 +208,11 @@ export function NotificationsView({
   const [category, setCategory] = useState<"general" | "prayer" | "ramadan">("general");
   const [audience, setAudience] = useState<"all" | "area">("all");
   const [areaId, setAreaId] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [deliveryStatus, setDeliveryStatus] = useState<"queued" | "published" | "sent" | "failed">("published");
+  const [uploadingImg, setUploadingImg] = useState(false);
   const [busy, setBusy] = useState(false);
+  const formCardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setNotif({ ...notifications, ramadanNotificationsAllowed: notifications.ramadanNotificationsAllowed ?? true });
@@ -263,6 +271,8 @@ export function NotificationsView({
     setCategory("general");
     setAudience("all");
     setAreaId("");
+    setImageUrl("");
+    setDeliveryStatus("published");
   };
 
   const startEditNotice = (n: SystemNotificationRecord) => {
@@ -272,6 +282,36 @@ export function NotificationsView({
     setCategory(n.category);
     setAudience(n.audience);
     setAreaId(n.areaId || "");
+    setImageUrl(n.imageUrl || "");
+    setDeliveryStatus(n.deliveryStatus || "published");
+    window.requestAnimationFrame(() => {
+      formCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingImg(true);
+    try {
+      const url = await uploadImage(file, 1280);
+      setImageUrl(url);
+      onNotify("Notification image uploaded.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Image upload failed.", true);
+    } finally {
+      setUploadingImg(false);
+      e.target.value = "";
+    }
+  };
+
+  const sanitizeImageUrl = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("https://") || trimmed.startsWith("data:image/")) {
+      return trimmed.slice(0, 280000);
+    }
+    throw new Error("Image URL must start with https:// or be uploaded via the image picker.");
   };
 
   const deleteNotice = async (n: SystemNotificationRecord) => {
@@ -302,17 +342,33 @@ export function NotificationsView({
 
   const publishNotice = async (e: FormEvent) => {
     e.preventDefault();
+    const cleanTitle = title.trim().slice(0, 120);
+    const cleanBody = body.trim().slice(0, 600);
+    if (cleanTitle.length < 2 || cleanBody.length < 2) {
+      onNotify("Title and message must be at least 2 characters.", true);
+      return;
+    }
+    let cleanImage: string | null = null;
+    try {
+      cleanImage = sanitizeImageUrl(imageUrl);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Invalid image URL.", true);
+      return;
+    }
     const foundArea = areas.find((a) => a.id === areaId);
     setBusy(true);
     try {
       if (editingNotice && db) {
         await updateDoc(doc(db, "system_notifications", editingNotice.id), {
-          title: title.trim().slice(0, 120),
-          body: body.trim().slice(0, 600),
+          title: cleanTitle,
+          body: cleanBody,
           audience,
           category,
           areaId: audience === "area" ? areaId : null,
           areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
+          imageUrl: cleanImage,
+          deliveryStatus,
+          updatedAt: serverTimestamp(),
         });
         await addDoc(collection(db, "audit_logs"), {
           actorUid,
@@ -322,23 +378,28 @@ export function NotificationsView({
           targetCollection: "system_notifications",
           targetId: editingNotice.id,
           areaId: audience === "area" ? areaId : null,
-          summary: `Updated notification: ${title.trim()}`,
-          previousValues: { title: editingNotice.title, audience: editingNotice.audience, category: editingNotice.category },
-          newValues: { title: title.trim(), audience, category },
+          summary: `Updated notification: ${cleanTitle}`,
+          previousValues: {
+            title: editingNotice.title,
+            audience: editingNotice.audience,
+            category: editingNotice.category,
+            deliveryStatus: editingNotice.deliveryStatus,
+          },
+          newValues: { title: cleanTitle, audience, category, deliveryStatus },
           createdAt: serverTimestamp(),
         });
         resetNoticeForm();
-        onNotify("Notification updated.");
+        onNotify("Notification updated live across Web & Android.");
         return;
       }
 
       let handled = false;
-      if (functions) {
+      if (functions && !cleanImage) {
         try {
           const fn = httpsCallable(functions, "publishSystemNotification");
           await fn({
-            title: title.trim(),
-            body: body.trim(),
+            title: cleanTitle,
+            body: cleanBody,
             category,
             audience,
             areaId: audience === "area" ? areaId : null,
@@ -351,12 +412,13 @@ export function NotificationsView({
       }
       if (!handled && db) {
         const ref = await addDoc(collection(db, "system_notifications"), {
-          title: title.trim().slice(0, 120),
-          body: body.trim().slice(0, 600),
+          title: cleanTitle,
+          body: cleanBody,
           audience,
           category,
           areaId: audience === "area" ? areaId : null,
           areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
+          imageUrl: cleanImage,
           deliveryStatus: "published",
           sentBy: actorUid,
           createdAt: serverTimestamp(),
@@ -369,8 +431,8 @@ export function NotificationsView({
           targetCollection: "system_notifications",
           targetId: ref.id,
           areaId: audience === "area" ? areaId : null,
-          summary: `Published ${category} notification (${audience}): ${title.trim()}`,
-          newValues: { title: title.trim(), audience, category },
+          summary: `Published ${category} notification (${audience}): ${cleanTitle}`,
+          newValues: { title: cleanTitle, audience, category },
           createdAt: serverTimestamp(),
         });
       }
@@ -433,8 +495,17 @@ export function NotificationsView({
         </button>
       </div>
 
-      <div className="card">
-        <h3>{editingNotice ? `Edit Notification — ${editingNotice.title}` : t.broadcastTitle}</h3>
+      <div
+        ref={formCardRef}
+        className="card"
+        style={editingNotice ? { border: "2px solid var(--gold-500, #c89b3c)" } : undefined}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+          <h3 style={{ margin: 0 }}>
+            {editingNotice ? `Edit Notification — ${editingNotice.title}` : t.broadcastTitle}
+          </h3>
+          {editingNotice && <span className="pill pill-warn">Editing Mode</span>}
+        </div>
         <form onSubmit={publishNotice}>
           <div className="form-grid">
             <div className="field">
@@ -467,14 +538,58 @@ export function NotificationsView({
                 </select>
               </div>
             )}
+            {editingNotice && (
+              <div className="field">
+                <label>Delivery Status</label>
+                <select
+                  value={deliveryStatus}
+                  onChange={(e) =>
+                    setDeliveryStatus(e.target.value as "queued" | "published" | "sent" | "failed")
+                  }
+                >
+                  <option value="published">Published</option>
+                  <option value="sent">Sent</option>
+                  <option value="queued">Queued</option>
+                  <option value="failed">Failed</option>
+                </select>
+              </div>
+            )}
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label>Attachment Image URL (optional https:// or upload)</label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  placeholder="https://... (optional announcement banner)"
+                  style={{ flex: 1, minWidth: 220 }}
+                />
+                <label className="btn btn-outline btn-sm" style={{ cursor: "pointer" }}>
+                  <ImagePlus size={15} /> {uploadingImg ? "Uploading..." : "Upload Image"}
+                  <input type="file" accept="image/*" hidden onChange={handleImageUpload} disabled={uploadingImg || busy} />
+                </label>
+                {imageUrl && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setImageUrl("")}>
+                    <X size={14} /> Clear
+                  </button>
+                )}
+              </div>
+              {imageUrl && (imageUrl.startsWith("https://") || imageUrl.startsWith("data:image/")) && (
+                <img
+                  src={imageUrl}
+                  alt="Notification attachment preview"
+                  style={{ marginTop: 8, maxHeight: 120, borderRadius: 10, objectFit: "cover", border: "1px solid var(--border)" }}
+                />
+              )}
+            </div>
           </div>
           <div className="field" style={{ marginTop: 12 }}>
             <label>Message</label>
             <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} minLength={2} maxLength={600} required />
           </div>
           <div className="actions-row" style={{ marginTop: 12 }}>
-            <button type="submit" className="btn btn-gold" disabled={busy}>
-              <Send size={15} /> {editingNotice ? t.save : t.sendNotification}
+            <button type="submit" className="btn btn-gold" disabled={busy || uploadingImg}>
+              {editingNotice ? <Save size={15} /> : <Send size={15} />}
+              {editingNotice ? ` ${t.save} Changes` : ` ${t.sendNotification}`}
             </button>
             {editingNotice && (
               <button type="button" className="btn btn-outline" onClick={resetNoticeForm}>
@@ -492,16 +607,39 @@ export function NotificationsView({
         ) : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Title</th><th>Category</th><th>Audience</th><th>Delivery</th><th>Time</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Title &amp; Message</th><th>Category</th><th>Audience</th><th>Delivery</th><th>Time</th><th>Actions</th></tr></thead>
               <tbody>
                 {sentList.map((n) => (
-                  <tr key={n.id}>
-                    <td><strong>{n.title}</strong><div style={{ color: "var(--muted)", fontSize: "0.78rem" }}>{n.body}</div></td>
+                  <tr key={n.id} style={editingNotice?.id === n.id ? { background: "rgba(200, 155, 60, 0.08)" } : undefined}>
+                    <td>
+                      <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                        {n.imageUrl && (n.imageUrl.startsWith("https://") || n.imageUrl.startsWith("data:image/")) && (
+                          <img
+                            src={n.imageUrl}
+                            alt={n.title}
+                            style={{ width: 44, height: 44, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+                          />
+                        )}
+                        <div>
+                          <strong>{n.title}</strong>
+                          <div style={{ color: "var(--muted)", fontSize: "0.78rem" }}>{n.body}</div>
+                        </div>
+                      </div>
+                    </td>
                     <td><span className="pill pill-neutral">{n.category}</span></td>
                     <td>{n.audience === "all" ? t.audienceAll : n.areaName || n.areaId}</td>
-                    <td><span className="pill pill-ok">{n.deliveryStatus}</span></td>
+                    <td>
+                      <span className={`pill ${n.deliveryStatus === "failed" ? "pill-danger" : n.deliveryStatus === "queued" ? "pill-warn" : "pill-ok"}`}>
+                        {n.deliveryStatus}
+                      </span>
+                    </td>
                     <td style={{ whiteSpace: "nowrap", fontSize: "0.78rem", color: "var(--muted)" }}>
-                      {n.createdAt?.toDate ? n.createdAt.toDate().toLocaleString() : "—"}
+                      <div>{n.createdAt?.toDate ? n.createdAt.toDate().toLocaleString() : "—"}</div>
+                      {n.updatedAt?.toDate && (
+                        <div style={{ fontSize: "0.72rem", color: "var(--emerald-800)" }}>
+                          Updated: {n.updatedAt.toDate().toLocaleDateString()}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div className="actions-row">
@@ -509,7 +647,7 @@ export function NotificationsView({
                           <Edit3 size={13} /> {t.edit}
                         </button>
                         <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => deleteNotice(n)} title={t.delete}>
-                          <Trash2 size={13} />
+                          <Trash2 size={13} /> {t.delete}
                         </button>
                       </div>
                     </td>
@@ -526,12 +664,16 @@ export function NotificationsView({
 
 export function QuranManagementView({
   quran,
+  libraryItems,
+  lang,
   actorUid,
   actorEmail,
   onNotify,
   t,
 }: {
   quran: QuranSourceSettings;
+  libraryItems: IslamicLibraryItem[];
+  lang: Language;
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -646,6 +788,15 @@ export function QuranManagementView({
           </div>
         </form>
       </div>
+
+      <IslamicLibraryManager
+        mode="quran"
+        items={libraryItems}
+        actorUid={actorUid}
+        actorEmail={actorEmail}
+        lang={lang}
+        onNotify={onNotify}
+      />
     </>
   );
 }

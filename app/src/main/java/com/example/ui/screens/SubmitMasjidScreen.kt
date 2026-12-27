@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -72,6 +74,7 @@ import com.example.ui.theme.Gold100
 import com.example.ui.theme.Gold700
 import com.example.utils.LocationHelper
 import com.example.utils.TimeUtils
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -114,6 +117,10 @@ fun SubmitMasjidScreen(
     var userLng by remember { mutableStateOf<Double?>(null) }
     var mapCenterVersion by remember { mutableIntStateOf(0) }
     var isDetectingLocation by remember { mutableStateOf(false) }
+    var isResolvingPlace by remember { mutableStateOf(false) }
+    var isSearchingMap by remember { mutableStateOf(false) }
+    var lastAutoFilledAddress by remember { mutableStateOf<String?>(null) }
+    var lastAutoFilledArea by remember { mutableStateOf<String?>(null) }
     var locationDetected by remember { mutableStateOf(false) }
     var locationAttempted by remember { mutableStateOf(false) }
 
@@ -131,6 +138,84 @@ fun SubmitMasjidScreen(
     var isSubmitting by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    fun applyResolvedPlaceToFields(
+        place: LocationHelper.ResolvedPlace?,
+        lat: Double,
+        lng: Double,
+        forceAddressUpdate: Boolean
+    ) {
+        if (place == null) return
+        val newAddress = place.address?.trim()?.takeIf { it.isNotEmpty() }
+        if (newAddress != null && (forceAddressUpdate || address.isBlank())) {
+            lastAutoFilledAddress = newAddress
+            address = newAddress
+        }
+        val cityText = place.city?.trim().orEmpty()
+        val subAreaText = place.area?.trim().orEmpty()
+        if (areas.isNotEmpty()) {
+            val matchedByName = areas.firstOrNull { a ->
+                val en = a.nameEn.lowercase(Locale.ROOT)
+                val ur = a.nameUr.lowercase(Locale.ROOT)
+                val ct = a.city.lowercase(Locale.ROOT)
+                (cityText.isNotEmpty() && (ct.contains(cityText.lowercase(Locale.ROOT)) || en.contains(cityText.lowercase(Locale.ROOT)))) ||
+                    (subAreaText.isNotEmpty() && (en.contains(subAreaText.lowercase(Locale.ROOT)) || ur.contains(subAreaText.lowercase(Locale.ROOT))))
+            }
+            val matched = matchedByName ?: areas.minByOrNull { a ->
+                if (a.latitude == 0.0 && a.longitude == 0.0) Double.MAX_VALUE
+                else TimeUtils.haversineDistanceKm(lat, lng, a.latitude, a.longitude)
+            }?.takeIf { a ->
+                (a.latitude != 0.0 || a.longitude != 0.0) &&
+                    TimeUtils.haversineDistanceKm(lat, lng, a.latitude, a.longitude) <= 35.0
+            }
+            if (matched != null) {
+                selectedArea = matched
+            }
+        } else {
+            val label = when {
+                subAreaText.isNotEmpty() && cityText.isNotEmpty() && !subAreaText.equals(cityText, ignoreCase = true) ->
+                    "$subAreaText, $cityText"
+                cityText.isNotEmpty() -> cityText
+                subAreaText.isNotEmpty() -> subAreaText
+                else -> ""
+            }
+            if (label.isNotEmpty() && (forceAddressUpdate || customAreaName.isBlank())) {
+                lastAutoFilledArea = label
+                customAreaName = label
+            }
+        }
+    }
+
+    fun resolveAndFillFromCoords(lat: Double, lng: Double, forceAddressUpdate: Boolean) {
+        scope.launch {
+            isResolvingPlace = true
+            val place = LocationHelper.reverseGeocodePlace(context, lat, lng)
+            isResolvingPlace = false
+            applyResolvedPlaceToFields(place, lat, lng, forceAddressUpdate = forceAddressUpdate)
+        }
+    }
+
+    fun moveMapToQuery(query: String, showToastOnMiss: Boolean = false) {
+        val clean = query.trim()
+        if (clean.length < 3) return
+        scope.launch {
+            isSearchingMap = true
+            val pt = LocationHelper.forwardGeocode(context, clean)
+            isSearchingMap = false
+            if (pt != null) {
+                pickedLat = pt.latitude
+                pickedLng = pt.longitude
+                mapCenterVersion++
+                locationDetected = false
+            } else if (showToastOnMiss) {
+                Toast.makeText(
+                    context,
+                    if (strings.isUrdu) "یہ مقام نقشے پر نہیں ملا" else "Location not found on map",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     fun detectAndApplyLocation(forceAddressUpdate: Boolean = false) {
         if (isDetectingLocation) return
         scope.launch {
@@ -145,16 +230,7 @@ fun SubmitMasjidScreen(
                 userLng = loc.longitude
                 mapCenterVersion++
                 locationDetected = true
-                if (forceAddressUpdate || address.isBlank()) {
-                    val detectedAddress = LocationHelper.reverseGeocodeAddress(
-                        context = context,
-                        lat = loc.latitude,
-                        lng = loc.longitude
-                    )
-                    if (!detectedAddress.isNullOrBlank() && (forceAddressUpdate || address.isBlank())) {
-                        address = detectedAddress
-                    }
-                }
+                resolveAndFillFromCoords(loc.latitude, loc.longitude, forceAddressUpdate = forceAddressUpdate)
             } else {
                 Toast.makeText(
                     context,
@@ -164,6 +240,29 @@ fun SubmitMasjidScreen(
                 ).show()
             }
         }
+    }
+
+    // Auto-move map whenever user types a location in Full Address
+    LaunchedEffect(address) {
+        val trimmed = address.trim()
+        if (trimmed.length < 4 || trimmed == lastAutoFilledAddress) return@LaunchedEffect
+        delay(850L)
+        if (trimmed != address.trim()) return@LaunchedEffect
+        val cityHint = if (areas.isNotEmpty()) selectedArea?.city.orEmpty() else customAreaName.trim()
+        val combined = if (cityHint.isNotBlank() && !trimmed.contains(cityHint, ignoreCase = true)) {
+            "$trimmed, $cityHint"
+        } else trimmed
+        moveMapToQuery(combined, showToastOnMiss = false)
+    }
+
+    // Auto-move map whenever user types a City/Area manually
+    LaunchedEffect(customAreaName) {
+        if (areas.isNotEmpty()) return@LaunchedEffect
+        val trimmed = customAreaName.trim()
+        if (trimmed.length < 3 || trimmed == lastAutoFilledArea) return@LaunchedEffect
+        delay(850L)
+        if (trimmed != customAreaName.trim()) return@LaunchedEffect
+        moveMapToQuery(trimmed, showToastOnMiss = false)
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -280,12 +379,14 @@ fun SubmitMasjidScreen(
                                     text = { Text(area.localizedName(strings.isUrdu)) },
                                     onClick = {
                                         selectedArea = area
+                                        areaExpanded = false
                                         if (area.latitude != 0.0 || area.longitude != 0.0) {
                                             pickedLat = area.latitude
                                             pickedLng = area.longitude
                                             mapCenterVersion++
+                                        } else {
+                                            moveMapToQuery("${area.nameEn}, ${area.city}", showToastOnMiss = false)
                                         }
-                                        areaExpanded = false
                                     }
                                 )
                             }
@@ -311,6 +412,27 @@ fun SubmitMasjidScreen(
                     onValueChange = { address = it },
                     label = { Text(strings.fullAddressLabel) },
                     minLines = 2,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val cityHint = if (areas.isNotEmpty()) selectedArea?.city.orEmpty() else customAreaName.trim()
+                                val query = if (cityHint.isNotBlank() && !address.contains(cityHint, ignoreCase = true)) {
+                                    "${address.trim()}, $cityHint"
+                                } else address.trim()
+                                moveMapToQuery(query, showToastOnMiss = true)
+                            },
+                            enabled = address.trim().length >= 3 && !isSearchingMap
+                        ) {
+                            if (isSearchingMap) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    Icons.Default.Search,
+                                    contentDescription = if (strings.isUrdu) "نقشے پر تلاش کریں" else "Find on map"
+                                )
+                            }
+                        }
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -333,6 +455,18 @@ fun SubmitMasjidScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Emerald800
                             )
+                        } else if (isResolvingPlace) {
+                            Text(
+                                text = if (strings.isUrdu) "شہر اور پتہ خودکار طور پر درج کیا جا رہا ہے…" else "Auto-filling city & address from map…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Emerald800
+                            )
+                        } else if (isSearchingMap) {
+                            Text(
+                                text = if (strings.isUrdu) "نقشے کو اس مقام پر لے جایا جا رہا ہے…" else "Moving map to entered location…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Emerald800
+                            )
                         } else if (locationDetected) {
                             Text(
                                 text = if (strings.isUrdu) "GPS لوکیشن خودکار طور پر لگ گئی" else "GPS location auto-detected",
@@ -341,7 +475,7 @@ fun SubmitMasjidScreen(
                             )
                         } else if (locationAttempted) {
                             Text(
-                                text = if (strings.isUrdu) "پن لگانے کے لیے نقشے پر ٹیپ کریں" else "Tap the map or drag pin to adjust",
+                                text = if (strings.isUrdu) "پن لگانے کے لیے نقشے پر ٹیپ کریں" else "Tap the map to auto-fill city & address",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -385,14 +519,8 @@ fun SubmitMasjidScreen(
                     onLocationPicked = { lat, lng ->
                         pickedLat = lat
                         pickedLng = lng
-                        scope.launch {
-                            if (address.isBlank()) {
-                                val detected = LocationHelper.reverseGeocodeAddress(context, lat, lng)
-                                if (!detected.isNullOrBlank() && address.isBlank()) {
-                                    address = detected
-                                }
-                            }
-                        }
+                        locationDetected = false
+                        resolveAndFillFromCoords(lat, lng, forceAddressUpdate = true)
                     }
                 )
                 Spacer(Modifier.height(4.dp))

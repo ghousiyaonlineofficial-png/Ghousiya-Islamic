@@ -66,6 +66,7 @@ import com.example.ui.screens.HijriCalendarScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MasjidDetailScreen
 import com.example.ui.screens.MasjidsScreen
+import com.example.ui.screens.MasnoonDuasScreen
 import com.example.ui.screens.MyRequestsScreen
 import com.example.ui.screens.NotificationsSettingsScreen
 import com.example.ui.screens.ProfileScreen
@@ -87,6 +88,7 @@ object Routes {
     const val HOME = "home"
     const val MASJIDS = "masjids"
     const val QURAN = "quran"
+    const val MASNOON_DUAS = "masnoon_duas"
     const val QIBLA = "qibla"
     const val PROFILE = "profile"
     const val TASBEEH = "tasbeeh"
@@ -211,6 +213,10 @@ private fun GhousiyaMainContent(
         }
     )
 
+    LaunchedEffect(Unit) {
+        vm.trackAppLaunchIfNeeded()
+    }
+
     LaunchedEffect(firebaseUser?.uid) {
         if (firebaseUser != null) {
             vm.ensureProfile(firebaseUser)
@@ -247,6 +253,7 @@ private fun GhousiyaMainContent(
     val systemNotificationsState by vm.systemNotifications.collectAsStateWithLifecycle()
     val liveBanners by vm.liveBanners.collectAsStateWithLifecycle()
     val homeSections by vm.homeSections.collectAsStateWithLifecycle()
+    val islamicLibrary by vm.islamicLibrary.collectAsStateWithLifecycle()
     val brandingSettings by vm.brandingSettings.collectAsStateWithLifecycle()
     val appUpdateSettings by vm.appUpdateSettings.collectAsStateWithLifecycle()
     val dismissedUpdateVersion by vm.dismissedUpdateVersionCode.collectAsStateWithLifecycle()
@@ -353,11 +360,13 @@ private fun GhousiyaMainContent(
                             }
                         },
                         onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
-                        onOpenCommunity = { navController.navigate(Routes.COMMUNITY) }
+                        onOpenCommunity = { navController.navigate(Routes.COMMUNITY) },
+                        onOpenMasnoonDuas = { navController.navigate(Routes.MASNOON_DUAS) }
                     )
                 }
 
                 composable(Routes.COMMUNITY) {
+                    LaunchedEffect(Unit) { vm.trackFeatureEvent("communityViews") }
                     val userProfile = (userProfileState as? UiState.Success)?.data
                     val senderName = userProfile?.displayName?.takeIf { it.isNotBlank() }
                         ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() }
@@ -387,6 +396,7 @@ private fun GhousiyaMainContent(
                 }
 
                 composable(Routes.MASJIDS) {
+                    LaunchedEffect(Unit) { vm.trackFeatureEvent("masjidViews") }
                     MasjidsScreen(
                         masjidsState = masjidsState,
                         areasState = areasState,
@@ -406,6 +416,7 @@ private fun GhousiyaMainContent(
                 }
 
                 composable(Routes.QURAN) {
+                    LaunchedEffect(Unit) { vm.trackFeatureEvent("quranViews") }
                     QuranScreen(
                         surahs = surahs,
                         paras = paras,
@@ -413,9 +424,19 @@ private fun GhousiyaMainContent(
                         lastReadSurah = localPrefs.lastReadSurah,
                         lastReadAyah = localPrefs.lastReadAyah,
                         fontSizeSp = localPrefs.quranFontSizeSp,
+                        driveItems = islamicLibrary.filter {
+                            it.category == "quran_arabic" || it.category == "quran_translation"
+                        },
                         onLoadQuran = { vm.loadQuranIfNeeded() },
                         onChangeFontSize = { vm.setQuranFontSize(it) },
                         onBookmark = { s, a -> vm.saveQuranBookmark(s, a) }
+                    )
+                }
+
+                composable(Routes.MASNOON_DUAS) {
+                    MasnoonDuasScreen(
+                        items = islamicLibrary.filter { it.category == "masnoon_duain" },
+                        onBack = { navController.popBackStack() }
                     )
                 }
 
@@ -428,6 +449,8 @@ private fun GhousiyaMainContent(
                         com.example.ui.screens.GuestProfileScreen(
                             isUrdu = strings.isUrdu,
                             branding = brandingSettings,
+                            appUpdateSettings = appUpdateSettings,
+                            onCheckForUpdates = { vm.reopenUpdatePrompt() },
                             onSignInClick = {
                                 onRequireLogin(
                                     null,
@@ -548,6 +571,7 @@ private fun GhousiyaMainContent(
                                     )
                                 }
                             },
+                            onOpenDirections = { vm.trackFeatureEvent("directionsClicks") },
                             onBack = { navController.popBackStack() }
                         )
                     } else {

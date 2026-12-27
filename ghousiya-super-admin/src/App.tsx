@@ -11,6 +11,7 @@ import { collection, doc, getDocs, limit, onSnapshot, orderBy, query } from "fir
 import { httpsCallable } from "firebase/functions";
 import {
   ArrowUpCircle,
+  BarChart3,
   Bell,
   BookOpenCheck,
   Building2,
@@ -19,6 +20,7 @@ import {
   CheckSquare,
   ClipboardList,
   Globe,
+  Heart,
   Home,
   KeyRound,
   LayoutDashboard,
@@ -38,12 +40,14 @@ import {
 import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError, SUPER_ADMIN_EMAIL } from "./firebase";
 import { SA_STRINGS } from "./i18n";
 import { AboutUsManager } from "./components/AboutUsManager";
+import { AnalyticsView } from "./components/AnalyticsView";
 import { AppUpdateView } from "./components/AppUpdateView";
 import { AreaAdminsView } from "./components/AreaAdminsView";
 import { AreasView } from "./components/AreasView";
 import { BannersView } from "./components/BannersView";
 import { BrandingView } from "./components/BrandingView";
 import { CommunityView } from "./components/CommunityView";
+import { IslamicLibraryManager } from "./components/IslamicLibraryManager";
 import { ApprovalsView, MasjidsView } from "./components/MasjidsAndApprovalsView";
 import { HijriCalendarView, NotificationsView, QuranManagementView } from "./components/NotificationsAndQuranView";
 import { AuditView, RamadanView } from "./components/RamadanSettingsAuditView";
@@ -60,10 +64,12 @@ import type {
   CommunityRecord,
   GlobalHijriSettings,
   GlobalNotificationSettings,
+  IslamicLibraryItem,
   Language,
   LiveBannerRecord,
   Masjid,
   MasjidSubmission,
+  PlatformAnalyticsRecord,
   QuranSourceSettings,
   RamadanCalendar,
   RamadanCalendarVersion,
@@ -110,6 +116,8 @@ export default function App() {
   const [communities, setCommunities] = useState<CommunityRecord[]>([]);
   const [communityGroups, setCommunityGroups] = useState<CommunityGroupRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [analyticsDocs, setAnalyticsDocs] = useState<PlatformAnalyticsRecord[]>([]);
+  const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
   const [branding, setBranding] = useState<BrandingSettings>({});
   const [appUpdateSettings, setAppUpdateSettings] = useState<AppUpdateSettings>({});
   const [hijriSettings, setHijriSettings] = useState<GlobalHijriSettings>({ globalOffset: 0, maxPersonalOffset: 2 });
@@ -302,9 +310,31 @@ export default function App() {
       onSnapshot(doc(db, "app_settings", "app_update"), (snap) => {
         setAppUpdateSettings(snap.exists() ? (snap.data() as AppUpdateSettings) : {});
       }),
+      onSnapshot(collection(db, "platform_analytics"), (s) => {
+        setAnalyticsDocs(
+          s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PlatformAnalyticsRecord, "id">) }))
+        );
+      }),
+      onSnapshot(collection(db, "islamic_library"), (s) => {
+        setLibraryItems(
+          s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<IslamicLibraryItem, "id">) }))
+        );
+      }),
     ];
     return () => unsubs.forEach((u) => u());
   }, [user]);
+
+  const analyticsSummary = useMemo(
+    () => analyticsDocs.find((d) => d.id === "summary") || null,
+    [analyticsDocs]
+  );
+  const analyticsDaily = useMemo(
+    () =>
+      analyticsDocs
+        .filter((d) => d.id.startsWith("daily_"))
+        .sort((a, b) => (b.date || b.id).localeCompare(a.date || a.id)),
+    [analyticsDocs]
+  );
 
   const pendingMasjids = submissions.filter((s) => s.status === "pending").length;
   const pendingTimings = timingRequests.filter((r) => r.status === "pending").length;
@@ -449,6 +479,7 @@ export default function App() {
 
   const navItems: { id: SuperTab; label: string; icon: ReactNode; badge?: number }[] = [
     { id: "overview", label: t.navOverview, icon: <LayoutDashboard size={18} /> },
+    { id: "analytics", label: lang === "ur" ? "ڈاؤنلوڈز اور وزٹس" : "Downloads & Visits", icon: <BarChart3 size={18} /> },
     { id: "home_page", label: lang === "ur" ? "ہوم پیج" : "Home Page", icon: <Home size={18} /> },
     { id: "users", label: t.navUsers, icon: <UserCheck size={18} /> },
     { id: "area_admins", label: t.navAreaAdmins, icon: <Users size={18} />, badge: pendingAdminApps },
@@ -461,6 +492,7 @@ export default function App() {
     { id: "banners", label: t.navBanners, icon: <Megaphone size={18} /> },
     { id: "community", label: t.navCommunity, icon: <MessageSquare size={18} /> },
     { id: "quran", label: t.navQuran, icon: <BookOpenCheck size={18} /> },
+    { id: "duas", label: lang === "ur" ? "مسنون دعائیں" : "Masnoon Duain", icon: <Heart size={18} /> },
     { id: "themes", label: lang === "ur" ? "تھیم ٹیمپلیٹس (12)" : "Themes (12)", icon: <LayoutTemplate size={18} /> },
     { id: "branding", label: t.navBranding, icon: <Palette size={18} /> },
     { id: "app_update", label: lang === "ur" ? "ایپ اپ ڈیٹ" : "App Update", icon: <ArrowUpCircle size={18} /> },
@@ -555,6 +587,44 @@ export default function App() {
                     {notifSettings.notificationsEnabled ? t.enabled : t.disabled}
                   </div>
                 </div>
+                <div
+                  className="stat-card gold"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setTab("analytics")}
+                  title="Open full analytics"
+                >
+                  <div className="stat-label">{lang === "ur" ? "ویب وزٹس" : "Web Visits"}</div>
+                  <div className="stat-value">{(analyticsSummary?.webVisits ?? 0).toLocaleString()}</div>
+                </div>
+                <div
+                  className="stat-card gold"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setTab("analytics")}
+                  title="Open full analytics"
+                >
+                  <div className="stat-label">{lang === "ur" ? "ایپ ڈاؤنلوڈز" : "APK / App Downloads"}</div>
+                  <div className="stat-value">
+                    {((analyticsSummary?.apkDownloads ?? 0) + (analyticsSummary?.playStoreClicks ?? 0)).toLocaleString()}
+                  </div>
+                </div>
+                <div
+                  className="stat-card"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setTab("analytics")}
+                  title="Open full analytics"
+                >
+                  <div className="stat-label">{lang === "ur" ? "اینڈرائیڈ انسٹالز" : "Android Installs"}</div>
+                  <div className="stat-value">{(analyticsSummary?.androidInstalls ?? 0).toLocaleString()}</div>
+                </div>
+                <div
+                  className="stat-card"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setTab("analytics")}
+                  title="Open full analytics"
+                >
+                  <div className="stat-label">{lang === "ur" ? "ایپ اوپنز" : "Android App Opens"}</div>
+                  <div className="stat-value">{(analyticsSummary?.androidAppOpens ?? 0).toLocaleString()}</div>
+                </div>
               </div>
 
               <div className="card">
@@ -582,6 +652,17 @@ export default function App() {
                 )}
               </div>
             </>
+          )}
+
+          {tab === "analytics" && (
+            <AnalyticsView
+              summary={analyticsSummary}
+              dailyRows={analyticsDaily}
+              totalUsers={users.length}
+              totalMasjids={masjids.length}
+              lang={lang}
+              onNotify={notify}
+            />
           )}
 
           {tab === "home_page" && (
@@ -673,7 +754,26 @@ export default function App() {
           )}
 
           {tab === "quran" && (
-            <QuranManagementView quran={quranSettings} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
+            <QuranManagementView
+              quran={quranSettings}
+              libraryItems={libraryItems.filter((item) => item.category !== "masnoon_duain")}
+              lang={lang}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+              t={t}
+            />
+          )}
+
+          {tab === "duas" && (
+            <IslamicLibraryManager
+              mode="duas"
+              items={libraryItems.filter((item) => item.category === "masnoon_duain")}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              lang={lang}
+              onNotify={notify}
+            />
           )}
 
           {tab === "themes" && (

@@ -22,15 +22,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.FormatSize
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -53,14 +61,20 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.IslamicLibraryItem
 import com.example.data.QuranAyah
 import com.example.data.QuranParaInfo
 import com.example.data.QuranRepository
 import com.example.data.QuranSurah
+import com.example.ui.components.DriveViewerDialog
 import com.example.ui.components.GhousiyaTopBar
+import com.example.ui.components.openDriveExternalUrl
+import com.example.ui.components.toDriveDownloadUrl
+import com.example.ui.components.toDrivePreviewUrl
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AmiriArabicFamily
 import com.example.ui.theme.Emerald100
@@ -83,6 +97,7 @@ fun QuranScreen(
     lastReadSurah: Int,
     lastReadAyah: Int,
     fontSizeSp: Int,
+    driveItems: List<IslamicLibraryItem> = emptyList(),
     onLoadQuran: () -> Unit,
     onChangeFontSize: (Int) -> Unit,
     onBookmark: (Int, Int) -> Unit,
@@ -93,10 +108,22 @@ fun QuranScreen(
 
     LaunchedEffect(Unit) { onLoadQuran() }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Surahs, 1 = Paras
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Surahs, 1 = Paras, 2 = Translation & Drive
     var searchQuery by remember { mutableStateOf("") }
+    var driveFilter by remember { mutableStateOf("all") }
+    var readerDriveItem by remember { mutableStateOf<IslamicLibraryItem?>(null) }
     var selectedSurah by remember { mutableStateOf<QuranSurah?>(null) }
     var selectedPara by remember { mutableStateOf<QuranParaInfo?>(null) }
+
+    if (readerDriveItem != null) {
+        val item = readerDriveItem!!
+        DriveViewerDialog(
+            title = if (strings.isUrdu && !item.titleUr.isNullOrBlank()) item.titleUr else item.titleEn,
+            driveUrl = item.driveUrl,
+            isUrdu = strings.isUrdu,
+            onDismiss = { readerDriveItem = null }
+        )
+    }
 
     if (selectedSurah != null) {
         val surah = selectedSurah!!
@@ -229,14 +256,26 @@ fun QuranScreen(
                     Tab(
                         selected = activeTab == 0,
                         onClick = { activeTab = 0 },
-                        text = { Text(strings.quranSurahsTab) },
+                        text = { Text(strings.quranSurahsTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.testTag("quran_surahs_tab")
                     )
                     Tab(
                         selected = activeTab == 1,
                         onClick = { activeTab = 1 },
-                        text = { Text(strings.quranParasTab) },
+                        text = { Text(strings.quranParasTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.testTag("quran_paras_tab")
+                    )
+                    Tab(
+                        selected = activeTab == 2,
+                        onClick = { activeTab = 2 },
+                        text = {
+                            Text(
+                                text = if (strings.isUrdu) "قرآن و ترجمہ" else "Drive & Tarjuma",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("quran_drive_tab")
                     )
                 }
 
@@ -311,7 +350,7 @@ fun QuranScreen(
                             }
                         }
                     }
-                } else {
+                } else if (activeTab == 1) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
@@ -364,6 +403,176 @@ fun QuranScreen(
                                             color = Emerald800,
                                             fontWeight = FontWeight.Bold
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val filteredDrive = remember(driveItems, driveFilter) {
+                        driveItems
+                            .filter { it.active && (it.category == "quran_arabic" || it.category == "quran_translation") }
+                            .filter { driveFilter == "all" || it.category == driveFilter }
+                            .sortedBy { it.order }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = driveFilter == "all",
+                            onClick = { driveFilter = "all" },
+                            label = { Text(if (strings.isUrdu) "سب" else "All") }
+                        )
+                        FilterChip(
+                            selected = driveFilter == "quran_arabic",
+                            onClick = { driveFilter = "quran_arabic" },
+                            label = { Text(if (strings.isUrdu) "قرآن عربی" else "Arabic") }
+                        )
+                        FilterChip(
+                            selected = driveFilter == "quran_translation",
+                            onClick = { driveFilter = "quran_translation" },
+                            label = { Text(if (strings.isUrdu) "مع ترجمہ" else "Translation") }
+                        )
+                    }
+
+                    if (filteredDrive.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MenuBook,
+                                    contentDescription = null,
+                                    tint = Emerald800,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = if (strings.isUrdu) {
+                                        "سپر ایڈمن کی جانب سے گوگل ڈرائیو پر اپ لوڈ کیا گیا قرآن عربی یا ترجمہ یہاں نظر آئے گا۔"
+                                    } else {
+                                        "Quran Arabic & Translation Google Drive files uploaded by Super Admin will appear here."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textAlign = TextAlign.Center,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(filteredDrive, key = { it.id }) { item ->
+                                val title = if (strings.isUrdu && !item.titleUr.isNullOrBlank()) item.titleUr else item.titleEn
+                                val subTitle = if (strings.isUrdu && !item.titleUr.isNullOrBlank()) item.titleEn else item.titleUr
+                                val previewUrl = toDrivePreviewUrl(item.driveUrl)
+                                val downloadUrl = toDriveDownloadUrl(item.driveUrl)
+                                val catBadge = if (item.category == "quran_arabic") {
+                                    if (strings.isUrdu) "قرآن عربی" else "Quran Arabic"
+                                } else {
+                                    if (strings.isUrdu) "قرآن مع ترجمہ" else "Quran Translation"
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(color = Gold100, shape = RoundedCornerShape(8.dp)) {
+                                                Text(
+                                                    text = catBadge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Gold700,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = item.fileType.uppercase(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Emerald900
+                                        )
+                                        if (!subTitle.isNullOrBlank()) {
+                                            Text(
+                                                text = subTitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!item.description.isNullOrBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = item.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(Modifier.height(12.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (previewUrl != null) {
+                                                Button(
+                                                    onClick = { readerDriveItem = item },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(if (strings.isUrdu) "پڑھیں" else "Read")
+                                                }
+                                            }
+                                            if (downloadUrl != null) {
+                                                OutlinedButton(
+                                                    onClick = { openDriveExternalUrl(context, downloadUrl) },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(if (strings.isUrdu) "ڈاؤنلوڈ" else "Download")
+                                                }
+                                            }
+                                            if (previewUrl != null) {
+                                                OutlinedButton(onClick = { openDriveExternalUrl(context, previewUrl) }) {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Filled.OpenInNew,
+                                                        contentDescription = if (strings.isUrdu) "ڈرائیو میں کھولیں" else "Open in Drive",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

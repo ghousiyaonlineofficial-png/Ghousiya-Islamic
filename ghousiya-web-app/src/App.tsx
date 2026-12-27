@@ -23,6 +23,7 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  Heart,
   Home,
   ImagePlus,
   Info,
@@ -46,6 +47,7 @@ import {
   X,
 } from "lucide-react";
 import { AboutTab } from "./components/AboutTab";
+import { DuasTab } from "./components/DuasTab";
 import { PublicOsmMap } from "./components/PublicOsmMap";
 import { QuranTab } from "./components/QuranTab";
 import { SubmitMasjidModal } from "./components/SubmitMasjidModal";
@@ -61,6 +63,7 @@ import type {
   CommunityMessageRecord,
   CommunityRecord,
   GlobalHijriSettings,
+  IslamicLibraryItem,
   Language,
   LiveBannerRecord,
   Masjid,
@@ -69,6 +72,7 @@ import type {
   WebTab,
 } from "./types";
 import { playAlertTone } from "./utils/alertSound";
+import { trackAnalyticsIncrements, trackWebSessionVisit, trackWebTabViewOnce } from "./utils/analytics";
 import { uploadWebImage } from "./utils/cloudinary";
 import { applyThemeTemplate } from "./utils/themeTemplates";
 
@@ -131,6 +135,7 @@ export default function App() {
   const [homeSections, setHomeSections] = useState<AboutSectionRecord[]>([]);
   const [aboutSections, setAboutSections] = useState<AboutSectionRecord[]>([]);
   const [termsSections, setTermsSections] = useState<AboutSectionRecord[]>([]);
+  const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
   const [globalHijriOffset, setGlobalHijriOffset] = useState<number>(0);
   const [banners, setBanners] = useState<LiveBannerRecord[]>([]);
   const [areas, setAreas] = useState<AreaItem[]>([]);
@@ -214,6 +219,16 @@ export default function App() {
   useEffect(() => {
     applyThemeTemplate(branding.webAppThemeId || branding.themeTemplateId);
   }, [branding.themeTemplateId, branding.webAppThemeId]);
+
+  useEffect(() => {
+    trackWebSessionVisit(db);
+  }, []);
+
+  useEffect(() => {
+    if (tab === "masjids") trackWebTabViewOnce(db, "masjidViews");
+    else if (tab === "quran") trackWebTabViewOnce(db, "quranViews");
+    else if (tab === "community") trackWebTabViewOnce(db, "communityViews");
+  }, [tab]);
 
   useEffect(() => {
     if (!db) return;
@@ -331,6 +346,16 @@ export default function App() {
           setTermsSections(rows);
         },
         () => setTermsSections([])
+      ),
+      onSnapshot(
+        query(collection(db, "islamic_library"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<IslamicLibraryItem, "id">) }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          setLibraryItems(rows);
+        },
+        () => setLibraryItems([])
       ),
     ];
     return () => unsubs.forEach((u) => u());
@@ -515,6 +540,12 @@ export default function App() {
     );
   };
 
+  const trackDownloadClick = () => {
+    void trackAnalyticsIncrements(db, {
+      [apkUrl ? "apkDownloads" : "playStoreClicks"]: 1,
+    });
+  };
+
   const copyDownloadLink = () => {
     if (!primaryDownloadUrl) return;
     navigator.clipboard?.writeText(primaryDownloadUrl).then(() => {
@@ -572,6 +603,7 @@ export default function App() {
               rel="noopener noreferrer"
               className="btn btn-gold btn-sm"
               style={{ padding: "5px 12px" }}
+              onClick={trackDownloadClick}
             >
               <Download size={14} />
               {ur ? "ابھی اپ ڈیٹ کریں" : "Get Update"}
@@ -598,7 +630,13 @@ export default function App() {
 
           <div className="topbar-actions">
             {primaryDownloadUrl && (
-              <a href={primaryDownloadUrl} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
+              <a
+                href={primaryDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-gold btn-sm"
+                onClick={trackDownloadClick}
+              >
                 <Download size={15} />
                 {ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download APK"}
               </a>
@@ -661,6 +699,7 @@ export default function App() {
               { id: "home", label: ur ? "ہوم" : "Home", icon: <Home size={16} /> },
               { id: "masjids", label: ur ? "مساجد اور اوقات" : "Masjids", icon: <Building2 size={16} /> },
               { id: "quran", label: ur ? "قرآن پاک" : "Quran", icon: <BookOpen size={16} /> },
+              { id: "duas", label: ur ? "مسنون دعائیں" : "Masnoon Duain", icon: <Heart size={16} /> },
               { id: "tools", label: ur ? "قبلہ، تسبیح، ہجری" : "Tools", icon: <Compass size={16} /> },
               { id: "ramadan", label: ur ? "رمضان کیلنڈر" : "Ramadan", icon: <Calendar size={16} /> },
               { id: "community", label: ur ? "کمیونٹی" : "Community", icon: <MessageSquare size={16} /> },
@@ -697,6 +736,9 @@ export default function App() {
                   <button type="button" className="btn btn-outline-light" onClick={() => setTab("quran")}>
                     <BookOpen size={17} /> {ur ? "قرآن پاک" : "Read Quran"}
                   </button>
+                  <button type="button" className="btn btn-outline-light" onClick={() => setTab("duas")}>
+                    <Heart size={17} /> {ur ? "مسنون دعائیں" : "Masnoon Duain"}
+                  </button>
                   <button type="button" className="btn btn-outline-light" onClick={() => setTab("community")}>
                     <MessageSquare size={17} /> {ur ? "کمیونٹی" : "Community"}
                   </button>
@@ -715,7 +757,13 @@ export default function App() {
                 </p>
                 {primaryDownloadUrl ? (
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <a href={primaryDownloadUrl} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
+                    <a
+                      href={primaryDownloadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-gold btn-sm"
+                      onClick={trackDownloadClick}
+                    >
                       <Download size={15} /> {apkUrl ? (ur ? "APK ڈاؤنلوڈ" : "Download APK") : "Google Play"}
                     </a>
                     <button type="button" className="btn btn-outline-light btn-sm" onClick={copyDownloadLink}>
@@ -964,6 +1012,7 @@ export default function App() {
                             target="_blank"
                             rel="noopener noreferrer"
                             className="btn btn-emerald btn-sm"
+                            onClick={() => void trackAnalyticsIncrements(db, { directionsClicks: 1 })}
                           >
                             <Navigation size={13} /> {ur ? "راستہ دیکھیں" : "Directions"}
                           </a>
@@ -977,7 +1026,21 @@ export default function App() {
           </>
         )}
 
-        {tab === "quran" && <QuranTab ur={ur} />}
+        {tab === "quran" && (
+          <QuranTab
+            ur={ur}
+            libraryItems={libraryItems.filter(
+              (item) => item.category === "quran_arabic" || item.category === "quran_translation"
+            )}
+          />
+        )}
+
+        {tab === "duas" && (
+          <DuasTab
+            items={libraryItems.filter((item) => item.category === "masnoon_duain")}
+            ur={ur}
+          />
+        )}
 
         {tab === "tools" && <ToolsTab ur={ur} globalHijriOffset={globalHijriOffset} />}
 
@@ -1269,7 +1332,12 @@ export default function App() {
               {ur ? "ایریا ایڈمن لاگ ان" : "Area Admin Login"}
             </a>
             {primaryDownloadUrl && (
-              <a href={primaryDownloadUrl} target="_blank" rel="noopener noreferrer">
+              <a
+                href={primaryDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={trackDownloadClick}
+              >
                 {ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download Android App"}
               </a>
             )}

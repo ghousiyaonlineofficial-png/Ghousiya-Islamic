@@ -361,3 +361,23 @@ data class AppUpdateSettings(
     val updateUrl: String? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class IslamicLibraryItem(
+    @DocumentId val id: String = "",
+    val category: String = "quran_arabic",
+    val titleEn: String = "",
+    val titleUr: String? = null,
+    val description: String? = null,
+    val arabicText: String? = null,
+    val translationText: String? = null,
+    val driveUrl: String = "",
+    val fileType: String = "pdf",
+    val language: String? = "ar",
+    val order: Int = 0,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

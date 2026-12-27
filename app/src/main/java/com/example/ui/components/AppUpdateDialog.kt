@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,7 +53,12 @@ import com.example.data.AppUpdateSettings
 import com.example.data.BrandingSettings
 
 fun resolveSafeUpdateUrl(settings: AppUpdateSettings, branding: BrandingSettings): String? {
-    val candidates = listOf(settings.updateUrl, branding.playStoreUrl, branding.androidApkUrl)
+    val candidates = listOf(
+        settings.updateUrl,
+        branding.playStoreUrl,
+        branding.androidApkUrl,
+        branding.webAppUrl
+    )
     return candidates
         .mapNotNull { it?.trim() }
         .firstOrNull { it.startsWith("https://") }
@@ -119,7 +125,11 @@ fun AppUpdateDialog(
                 .fillMaxWidth()
                 .testTag("app_update_dialog")
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 580.dp)
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -181,8 +191,9 @@ fun AppUpdateDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
@@ -229,65 +240,68 @@ fun AppUpdateDialog(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (!forceUpdate) {
-                            OutlinedButton(
-                                onClick = onDismiss,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("app_update_later_button")
-                            ) {
-                                Text(text = if (isUrdu) "بعد میں" else "Later")
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                if (targetUrl != null) {
-                                    val opened = runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
-                                        )
-                                    }.isSuccess
-                                    if (!opened) {
-                                        Toast.makeText(
-                                            context,
-                                            if (isUrdu) "اپ ڈیٹ لنک نہیں کھل سکا" else "Could not open update link",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                } else {
-                                    Toast.makeText(
-                                        context,
-                                        if (isUrdu) "اپ ڈیٹ لنک ابھی سیٹ نہیں ہوا" else "Update link is not configured yet",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            enabled = targetUrl != null,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (!forceUpdate) {
+                        OutlinedButton(
+                            onClick = onDismiss,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary
-                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("app_update_now_button")
+                                .testTag("app_update_later_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = if (isUrdu) "اپ ڈیٹ کریں" else "Update Now")
+                            Text(text = if (isUrdu) "بعد میں" else "Later")
                         }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (targetUrl != null) {
+                                val opened = runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
+                                    )
+                                }.isSuccess
+                                if (!opened) {
+                                    Toast.makeText(
+                                        context,
+                                        if (isUrdu) "اپ ڈیٹ لنک نہیں کھل سکا" else "Could not open update link",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else if (!forceUpdate) {
+                                    onDismiss()
+                                }
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    if (isUrdu) "اپ ڈیٹ لنک ابھی سیٹ نہیں ہوا" else "Update link is not configured yet",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("app_update_now_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = if (isUrdu) "اپ ڈیٹ کریں" else "Update Now")
                     }
                 }
             }

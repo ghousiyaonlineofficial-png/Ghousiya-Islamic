@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { addDoc, collection, serverTimestamp } from "firebase/firestore";
-import { ImagePlus, LocateFixed, X } from "lucide-react";
+import { ImagePlus, LocateFixed, Search, X } from "lucide-react";
 import { db } from "../firebase";
 import type { AreaItem } from "../types";
 import { uploadWebImage } from "../utils/cloudinary";
@@ -31,10 +31,98 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [geocoding, setGeocoding] = useState(false);
 
   const mapBoxRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<{ setView: (c: [number, number], z: number) => unknown; remove: () => void } | null>(null);
   const markerRef = useRef<{ setLatLng: (c: [number, number]) => void } | null>(null);
+  const lastAutoAddressRef = useRef<string>("");
+
+  const haversineKm = (aLat: number, aLng: number, bLat: number, bLng: number) => {
+    const R = 6371;
+    const dLat = ((bLat - aLat) * Math.PI) / 180;
+    const dLng = ((bLng - aLng) * Math.PI) / 180;
+    const s =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((aLat * Math.PI) / 180) *
+        Math.cos((bLat * Math.PI) / 180) *
+        Math.sin(dLng / 2) *
+        Math.sin(dLng / 2);
+    return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+  };
+
+  const reverseGeocodeAndFill = async (la: number, ln: number) => {
+    setGeocoding(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${la.toFixed(6)}&lon=${ln.toFixed(6)}&zoom=17&addressdetails=1`
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        display_name?: string;
+        address?: Record<string, string | undefined>;
+      };
+      if (data.display_name) {
+        lastAutoAddressRef.current = data.display_name.trim();
+        setAddress(data.display_name.trim());
+      }
+      const addr = data.address || {};
+      const city = (addr.city || addr.town || addr.village || addr.county || "").toLowerCase();
+      const sub = (addr.suburb || addr.neighbourhood || addr.city_district || "").toLowerCase();
+      const byName = areas.find((a) => {
+        const ct = (a.city || "").toLowerCase();
+        const en = (a.nameEn || "").toLowerCase();
+        return (city && (ct.includes(city) || en.includes(city))) || (sub && en.includes(sub));
+      });
+      if (byName) {
+        setAreaId(byName.id);
+      } else if (areas.length > 0) {
+        let best = areas[0];
+        let bestDist = Infinity;
+        for (const a of areas) {
+          if (!a.latitude && !a.longitude) continue;
+          const d = haversineKm(la, ln, a.latitude, a.longitude);
+          if (d < bestDist) {
+            bestDist = d;
+            best = a;
+          }
+        }
+        if (bestDist <= 35) setAreaId(best.id);
+      }
+    } catch {
+      // ignore network error cleanly
+    } finally {
+      setGeocoding(false);
+    }
+  };
+
+  const moveMapToText = async (queryText: string) => {
+    const q = queryText.trim();
+    if (q.length < 3) return;
+    setGeocoding(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`
+      );
+      if (!res.ok) return;
+      const list = (await res.json()) as { lat?: string; lon?: string }[];
+      const first = list[0];
+      const la = first?.lat ? parseFloat(first.lat) : NaN;
+      const ln = first?.lon ? parseFloat(first.lon) : NaN;
+      if (Number.isFinite(la) && Number.isFinite(ln)) {
+        const rLat = parseFloat(la.toFixed(6));
+        const rLng = parseFloat(ln.toFixed(6));
+        setLat(rLat);
+        setLng(rLng);
+        markerRef.current?.setLatLng([rLat, rLng]);
+        mapRef.current?.setView([rLat, rLng], 15);
+      }
+    } catch {
+      // ignore network error cleanly
+    } finally {
+      setGeocoding(false);
+    }
+  };
 
   useEffect(() => {
     const L = (window as unknown as {
@@ -46,17 +134,23 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
     }).L;
     if (!L || !mapBoxRef.current || mapRef.current) return;
     const map = L.map(mapBoxRef.current).setView([lat, lng], 13);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap © CARTO" }).addTo(map);
     const marker = L.marker([lat, lng], { draggable: true }).addTo(map);
     marker.on("dragend", () => {
       const p = marker.getLatLng();
-      setLat(parseFloat(p.lat.toFixed(6)));
-      setLng(parseFloat(p.lng.toFixed(6)));
+      const la = parseFloat(p.lat.toFixed(6));
+      const ln = parseFloat(p.lng.toFixed(6));
+      setLat(la);
+      setLng(ln);
+      void reverseGeocodeAndFill(la, ln);
     });
     map.on("click", (e: { latlng: { lat: number; lng: number } }) => {
-      marker.setLatLng([e.latlng.lat, e.latlng.lng]);
-      setLat(parseFloat(e.latlng.lat.toFixed(6)));
-      setLng(parseFloat(e.latlng.lng.toFixed(6)));
+      const la = parseFloat(e.latlng.lat.toFixed(6));
+      const ln = parseFloat(e.latlng.lng.toFixed(6));
+      marker.setLatLng([la, ln]);
+      setLat(la);
+      setLng(ln);
+      void reverseGeocodeAndFill(la, ln);
     });
     mapRef.current = map;
     markerRef.current = marker;
@@ -67,6 +161,34 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
     };
   }, []);
 
+  useEffect(() => {
+    const trimmed = address.trim();
+    if (trimmed.length < 4 || trimmed === lastAutoAddressRef.current) return;
+    const timer = window.setTimeout(() => {
+      const area = areas.find((a) => a.id === areaId);
+      const cityHint = area?.city || "";
+      const q = cityHint && !trimmed.toLowerCase().includes(cityHint.toLowerCase())
+        ? `${trimmed}, ${cityHint}`
+        : trimmed;
+      void moveMapToText(q);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [address]);
+
+  const handleAreaChange = (newAreaId: string) => {
+    setAreaId(newAreaId);
+    const area = areas.find((a) => a.id === newAreaId);
+    if (!area) return;
+    if (area.latitude || area.longitude) {
+      setLat(area.latitude);
+      setLng(area.longitude);
+      markerRef.current?.setLatLng([area.latitude, area.longitude]);
+      mapRef.current?.setView([area.latitude, area.longitude], 14);
+    } else {
+      void moveMapToText(`${area.nameEn}, ${area.city}`);
+    }
+  };
+
   const detectGps = () => {
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition((pos) => {
@@ -76,6 +198,7 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
       setLng(ln);
       markerRef.current?.setLatLng([la, ln]);
       mapRef.current?.setView([la, ln], 15);
+      void reverseGeocodeAndFill(la, ln);
     });
   };
 
@@ -147,16 +270,47 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
         {error && <div style={{ color: "#b91c1c", background: "#fef2f2", padding: "8px 12px", borderRadius: 10, marginBottom: 12, fontSize: "0.86rem" }}>{error}</div>}
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <input className="input" placeholder={ur ? "مسجد کا نام" : "Masjid Name"} value={name} onChange={(e) => setName(e.target.value)} minLength={2} maxLength={120} required />
-          <select className="select" value={areaId} onChange={(e) => setAreaId(e.target.value)} required>
+          <select className="select" value={areaId} onChange={(e) => handleAreaChange(e.target.value)} required>
             {areas.map((a) => (
               <option key={a.id} value={a.id}>{ur ? a.nameUr || a.nameEn : a.nameEn} ({a.city})</option>
             ))}
           </select>
-          <input className="input" placeholder={ur ? "مکمل پتہ" : "Full Address"} value={address} onChange={(e) => setAddress(e.target.value)} minLength={4} maxLength={300} required />
+          <div style={{ display: "flex", gap: 6 }}>
+            <input
+              className="input"
+              style={{ flex: 1 }}
+              placeholder={ur ? "مکمل پتہ" : "Full Address"}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              minLength={4}
+              maxLength={300}
+              required
+            />
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={geocoding || address.trim().length < 3}
+              onClick={() => {
+                const area = areas.find((a) => a.id === areaId);
+                const q = area?.city && !address.toLowerCase().includes(area.city.toLowerCase())
+                  ? `${address.trim()}, ${area.city}`
+                  : address.trim();
+                void moveMapToText(q);
+              }}
+              title={ur ? "نقشے پر تلاش کریں" : "Find on map"}
+            >
+              <Search size={14} />
+            </button>
+          </div>
 
           <div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>{ur ? "نقشے پر مقام منتخب کریں" : "Pick location on map"} ({lat.toFixed(4)}, {lng.toFixed(4)})</span>
+              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>
+                {geocoding
+                  ? (ur ? "مقام تلاش کیا جا رہا ہے..." : "Resolving location...")
+                  : (ur ? "نقشے پر مقام منتخب کریں" : "Pick location on map")}{" "}
+                ({lat.toFixed(4)}, {lng.toFixed(4)})
+              </span>
               <button type="button" className="btn btn-outline btn-sm" onClick={detectGps}><LocateFixed size={14} /> GPS</button>
             </div>
             <div ref={mapBoxRef} style={{ height: 210, borderRadius: 12, border: "1px solid var(--border)", overflow: "hidden" }} />

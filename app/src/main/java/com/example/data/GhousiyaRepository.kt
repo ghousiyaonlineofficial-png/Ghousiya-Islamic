@@ -9,6 +9,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +18,9 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class GhousiyaRepository(
     private val db: FirebaseFirestore,
@@ -455,11 +459,25 @@ class GhousiyaRepository(
                 .snapshots()
                 .map { snapshot ->
                     if (snapshot.exists()) {
+                        val rawLatest = snapshot.get("latestVersionCode")
+                        val parsedLatest = when (rawLatest) {
+                            is Number -> rawLatest.toInt()
+                            is String -> rawLatest.toIntOrNull() ?: 1
+                            else -> 1
+                        }.coerceIn(1, 100000)
+
+                        val rawMin = snapshot.get("minSupportedVersionCode")
+                        val parsedMin = when (rawMin) {
+                            is Number -> rawMin.toInt()
+                            is String -> rawMin.toIntOrNull() ?: 1
+                            else -> 1
+                        }.coerceIn(1, 100000)
+
                         AppUpdateSettings(
                             updateEnabled = snapshot.getBoolean("updateEnabled") ?: false,
-                            latestVersionCode = (snapshot.getLong("latestVersionCode") ?: 1L).toInt().coerceIn(1, 100000),
+                            latestVersionCode = parsedLatest,
                             latestVersionName = snapshot.getString("latestVersionName"),
-                            minSupportedVersionCode = (snapshot.getLong("minSupportedVersionCode") ?: 1L).toInt().coerceIn(1, 100000),
+                            minSupportedVersionCode = parsedMin,
                             forceUpdate = snapshot.getBoolean("forceUpdate") ?: false,
                             updateTitle = snapshot.getString("updateTitle"),
                             updateMessage = snapshot.getString("updateMessage"),
@@ -534,6 +552,26 @@ class GhousiyaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(
                         HomeSection::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.order }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- Islamic Library: Quran Arabic/Translation & Masnoon Duain (Google Drive) ---
+    fun observeIslamicLibrary(userId: String?): Flow<List<IslamicLibraryItem>> = flow {
+        val path = "islamic_library"
+        emitAll(
+            db.collection("islamic_library")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        IslamicLibraryItem::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedBy { it.order }
                 }
@@ -764,6 +802,52 @@ class GhousiyaRepository(
         val exceptionToLog = firestoreError ?: (error as? Exception)
         if (exceptionToLog != null && expectedUid != null && auth.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, operationType, path)
+        }
+    }
+
+    suspend fun trackAppAnalytics(
+        isNewInstall: Boolean = false,
+        incrementOpen: Boolean = false,
+        featureKey: String? = null
+    ): Boolean {
+        return try {
+            val allowedFeatures = setOf("masjidViews", "quranViews", "communityViews", "directionsClicks")
+            val validFeature = featureKey?.takeIf { it in allowedFeatures }
+            if (!isNewInstall && !incrementOpen && validFeature == null) return true
+
+            val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val summaryUpdates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val dailyUpdates = mutableMapOf<String, Any>(
+                "date" to dateStr,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (isNewInstall) {
+                summaryUpdates["androidInstalls"] = FieldValue.increment(1L)
+                dailyUpdates["androidInstalls"] = FieldValue.increment(1L)
+            }
+            if (incrementOpen) {
+                summaryUpdates["androidAppOpens"] = FieldValue.increment(1L)
+                dailyUpdates["androidAppOpens"] = FieldValue.increment(1L)
+            }
+            if (validFeature != null) {
+                summaryUpdates[validFeature] = FieldValue.increment(1L)
+                dailyUpdates[validFeature] = FieldValue.increment(1L)
+            }
+
+            db.collection("platform_analytics").document("summary")
+                .set(summaryUpdates, SetOptions.merge())
+                .await()
+            db.collection("platform_analytics").document("daily_$dateStr")
+                .set(dailyUpdates, SetOptions.merge())
+                .await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
     }
 }

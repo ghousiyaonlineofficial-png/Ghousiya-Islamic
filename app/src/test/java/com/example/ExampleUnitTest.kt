@@ -1,5 +1,10 @@
 package com.example
 
+import com.example.data.AppUpdateSettings
+import com.example.data.BrandingSettings
+import com.example.ui.components.isForceUpdateRequired
+import com.example.ui.components.isUpdateAvailable
+import com.example.ui.components.resolveSafeUpdateUrl
 import com.example.ui.navigation.Routes
 import com.example.utils.HijriCalendarUtil
 import com.example.utils.QiblaCalculator
@@ -112,5 +117,37 @@ class ExampleUnitTest {
         routes.forEach { route ->
             assertFalse("User app must not expose admin route: $route", route.contains("admin", ignoreCase = true))
         }
+    }
+
+    @Test
+    fun appUpdateHelpers_gateVersionsAndHttpsUrlsCorrectly() {
+        val sameBuild = AppUpdateSettings(updateEnabled = true, latestVersionCode = BuildConfig.VERSION_CODE)
+        assertFalse(isUpdateAvailable(sameBuild))
+
+        val newerBuild = AppUpdateSettings(
+            updateEnabled = true,
+            latestVersionCode = BuildConfig.VERSION_CODE + 1,
+            forceUpdate = true,
+            updateUrl = "https://play.google.com/store/apps/details?id=com.ghousiya.islamic"
+        )
+        assertTrue(isUpdateAvailable(newerBuild))
+        assertTrue(isForceUpdateRequired(newerBuild))
+        assertEquals(
+            "https://play.google.com/store/apps/details?id=com.ghousiya.islamic",
+            resolveSafeUpdateUrl(newerBuild, BrandingSettings())
+        )
+
+        val unsafeUrlFallback = AppUpdateSettings(
+            updateEnabled = true,
+            latestVersionCode = BuildConfig.VERSION_CODE + 1,
+            updateUrl = "http://insecure.example.com/app.apk"
+        )
+        assertEquals(
+            "https://drive.google.com/file/d/abc/view",
+            resolveSafeUpdateUrl(
+                unsafeUrlFallback,
+                BrandingSettings(androidApkUrl = "https://drive.google.com/file/d/abc/view")
+            )
+        )
     }
 }

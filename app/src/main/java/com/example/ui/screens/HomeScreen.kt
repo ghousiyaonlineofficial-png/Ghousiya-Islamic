@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mosque
@@ -132,7 +133,8 @@ fun HomeScreen(
     onOpenRamadan: () -> Unit,
     onOpenMyRequests: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenCommunity: () -> Unit = {}
+    onOpenCommunity: () -> Unit = {},
+    onOpenMasnoonDuas: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val todayCal = remember { Calendar.getInstance() }
@@ -169,6 +171,7 @@ fun HomeScreen(
             HomeShortcut(strings.tasbeehCounter, Icons.Default.TouchApp, "shortcut_tasbeeh", true, onOpenTasbeeh),
             HomeShortcut(strings.hijriCalendar, Icons.Default.CalendarMonth, "shortcut_hijri", false, onOpenHijriCalendar),
             HomeShortcut(strings.arabicQuran, Icons.Default.MenuBook, "shortcut_quran", true, onOpenQuran),
+            HomeShortcut(if (strings.isUrdu) "مسنون دعائیں" else "Masnoon Duain", Icons.Default.Favorite, "shortcut_duas", true, onOpenMasnoonDuas),
             HomeShortcut(strings.ramadanCalendar, Icons.Default.NightsStay, "shortcut_ramadan", false, onOpenRamadan),
             HomeShortcut(strings.myRequests, Icons.Default.PendingActions, "shortcut_requests", false, onOpenMyRequests)
         )

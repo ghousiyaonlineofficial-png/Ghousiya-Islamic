@@ -618,20 +618,120 @@ service cloud.firestore {
       allow delete: if isValidId(sectionId) && isSuperAdmin();
     }
 
-    // --- System & Area Notifications (Super Admin write only; public read for official announcements) ---
+    // --- Islamic Library: Quran Arabic/Translation & Masnoon Duain (Google Drive links, Super Admin CRUD; public read active) ---
+    function isValidIslamicLibraryItem(data) {
+      return containsNoSecrets(data) &&
+        data.category in ['quran_arabic', 'quran_translation', 'masnoon_duain'] &&
+        data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 120 &&
+        (!('titleUr' in data) || data.titleUr == null || (data.titleUr is string && data.titleUr.size() <= 120)) &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 600)) &&
+        (!('arabicText' in data) || data.arabicText == null || (data.arabicText is string && data.arabicText.size() <= 2500)) &&
+        (!('translationText' in data) || data.translationText == null || (data.translationText is string && data.translationText.size() <= 2500)) &&
+        data.driveUrl is string && data.driveUrl.size() >= 8 && data.driveUrl.size() <= 500 &&
+        data.driveUrl.matches('^https://.*') &&
+        data.fileType in ['pdf', 'audio', 'doc', 'link'] &&
+        (!('language' in data) || data.language == null || data.language in ['ar', 'ur', 'en', 'ar_ur', 'ar_en']) &&
+        data.order is int && data.order >= 0 && data.order <= 1000 &&
+        data.active is bool &&
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /islamic_library/{itemId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin();
+      allow create: if isValidId(itemId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['category', 'titleEn', 'driveUrl', 'fileType', 'order', 'active', 'createdAt', 'updatedAt']) &&
+        isValidIslamicLibraryItem(incoming());
+      allow update: if isValidId(itemId) && isSuperAdmin() &&
+        isValidIslamicLibraryItem(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(itemId) && isSuperAdmin();
+    }
+
+    // --- System & Area Notifications (Super Admin full CRUD; public read for official announcements) ---
+    function isValidSystemNotification(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 600 &&
+        data.audience in ['all', 'area'] &&
+        data.category in ['general', 'prayer', 'ramadan'] &&
+        (!('areaId' in data) || data.areaId == null || (data.areaId is string && data.areaId.size() <= 128)) &&
+        (!('areaName' in data) || data.areaName == null || (data.areaName is string && data.areaName.size() <= 120)) &&
+        isValidPhotoUrl(data, 'imageUrl') &&
+        data.deliveryStatus in ['queued', 'published', 'sent', 'failed'];
+    }
+
     match /system_notifications/{notificationId} {
       allow get, list: if true;
-      allow create, update: if isValidId(notificationId) && isSuperAdmin() &&
-        incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
-        incoming().body is string && incoming().body.size() >= 2 && incoming().body.size() <= 600 &&
-        incoming().audience in ['all', 'area'] &&
-        incoming().category in ['general', 'prayer', 'ramadan'] &&
-        (!('areaId' in incoming()) || incoming().areaId == null || (incoming().areaId is string && incoming().areaId.size() <= 128)) &&
-        (!('areaName' in incoming()) || incoming().areaName == null || (incoming().areaName is string && incoming().areaName.size() <= 120)) &&
-        isValidPhotoUrl(incoming(), 'imageUrl') &&
-        incoming().deliveryStatus in ['queued', 'published', 'sent', 'failed'] &&
+      allow create: if isValidId(notificationId) && isSuperAdmin() &&
+        isValidSystemNotification(incoming()) &&
         isValidTimestamp(incoming().createdAt);
+      allow update: if isValidId(notificationId) && isSuperAdmin() &&
+        isValidSystemNotification(incoming()) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == null || isValidTimestamp(incoming().updatedAt));
       allow delete: if isValidId(notificationId) && isSuperAdmin();
+    }
+
+    // --- Platform Analytics (Visits, Downloads, Android Installs & Feature Engagement) ---
+    function isValidAnalyticsCreateStep(key) {
+      return !(key in incoming()) || (incoming()[key] is int && incoming()[key] >= 0 && incoming()[key] <= 5);
+    }
+
+    function isValidAnalyticsUpdateStep(key) {
+      return !(key in incoming()) || (
+        incoming()[key] is int &&
+        incoming()[key] >= 0 &&
+        (
+          (!(key in existing()) && incoming()[key] <= 5) ||
+          ((key in existing()) && incoming()[key] >= existing()[key] && incoming()[key] <= existing()[key] + 5)
+        )
+      );
+    }
+
+    match /platform_analytics/{docId} {
+      allow get, list: if isSuperAdmin();
+      allow delete: if isSuperAdmin();
+      allow create: if isValidId(docId) &&
+        (docId == 'summary' || docId.matches('^daily_[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+        incoming().keys().hasOnly([
+          'date', 'webVisits', 'uniqueWebVisitors', 'apkDownloads', 'playStoreClicks',
+          'androidInstalls', 'androidAppOpens', 'masjidViews', 'quranViews',
+          'communityViews', 'directionsClicks', 'updatedAt'
+        ]) &&
+        isValidTimestamp(incoming().updatedAt) &&
+        (!('date' in incoming()) || incoming().date == null || (incoming().date is string && incoming().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        isValidAnalyticsCreateStep('webVisits') &&
+        isValidAnalyticsCreateStep('uniqueWebVisitors') &&
+        isValidAnalyticsCreateStep('apkDownloads') &&
+        isValidAnalyticsCreateStep('playStoreClicks') &&
+        isValidAnalyticsCreateStep('androidInstalls') &&
+        isValidAnalyticsCreateStep('androidAppOpens') &&
+        isValidAnalyticsCreateStep('masjidViews') &&
+        isValidAnalyticsCreateStep('quranViews') &&
+        isValidAnalyticsCreateStep('communityViews') &&
+        isValidAnalyticsCreateStep('directionsClicks');
+
+      allow update: if isValidId(docId) &&
+        (docId == 'summary' || docId.matches('^daily_[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+        incoming().keys().hasOnly([
+          'date', 'webVisits', 'uniqueWebVisitors', 'apkDownloads', 'playStoreClicks',
+          'androidInstalls', 'androidAppOpens', 'masjidViews', 'quranViews',
+          'communityViews', 'directionsClicks', 'updatedAt'
+        ]) &&
+        isValidTimestamp(incoming().updatedAt) &&
+        (!('date' in incoming()) || incoming().date == null || (incoming().date is string && incoming().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('date' in existing()) || incoming().date == existing().date) &&
+        isValidAnalyticsUpdateStep('webVisits') &&
+        isValidAnalyticsUpdateStep('uniqueWebVisitors') &&
+        isValidAnalyticsUpdateStep('apkDownloads') &&
+        isValidAnalyticsUpdateStep('playStoreClicks') &&
+        isValidAnalyticsUpdateStep('androidInstalls') &&
+        isValidAnalyticsUpdateStep('androidAppOpens') &&
+        isValidAnalyticsUpdateStep('masjidViews') &&
+        isValidAnalyticsUpdateStep('quranViews') &&
+        isValidAnalyticsUpdateStep('communityViews') &&
+        isValidAnalyticsUpdateStep('directionsClicks');
     }
 
     // --- Live Advertising Banners (Super Admin write only; active banners readable by users & area admins) ---

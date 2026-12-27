@@ -56,6 +56,7 @@ fun MasjidDetailScreen(
     pendingRequestForMasjid: TimingRequest?,
     onEnableNotifications: () -> Unit,
     onRequestTimingChange: () -> Unit,
+    onOpenDirections: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -249,7 +250,10 @@ fun MasjidDetailScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
-                    onClick = { openExternalMaps(context, masjid.latitude, masjid.longitude, masjid.name) },
+                    onClick = {
+                        onOpenDirections()
+                        openExternalMaps(context, masjid.latitude, masjid.longitude, masjid.name)
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()

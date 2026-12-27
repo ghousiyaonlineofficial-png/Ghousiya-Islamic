@@ -256,6 +256,7 @@ export interface SystemNotificationRecord {
   deliveryStatus: "queued" | "published" | "sent" | "failed";
   sentBy?: string | null;
   createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
 }
 
 export type BannerTarget = "all" | "users" | "area_admins";
@@ -390,8 +391,47 @@ export interface AppUpdateSettings {
   updatedAt?: Timestamp | null;
 }
 
+export interface PlatformAnalyticsRecord {
+  id: string;
+  date?: string | null;
+  webVisits?: number;
+  uniqueWebVisitors?: number;
+  apkDownloads?: number;
+  playStoreClicks?: number;
+  androidInstalls?: number;
+  androidAppOpens?: number;
+  masjidViews?: number;
+  quranViews?: number;
+  communityViews?: number;
+  directionsClicks?: number;
+  updatedAt?: Timestamp | null;
+}
+
+export type IslamicLibraryCategory = "quran_arabic" | "quran_translation" | "masnoon_duain";
+export type IslamicLibraryFileType = "pdf" | "audio" | "doc" | "link";
+export type IslamicLibraryLanguage = "ar" | "ur" | "en" | "ar_ur" | "ar_en";
+
+export interface IslamicLibraryItem {
+  id: string;
+  category: IslamicLibraryCategory;
+  titleEn: string;
+  titleUr?: string | null;
+  description?: string | null;
+  arabicText?: string | null;
+  translationText?: string | null;
+  driveUrl: string;
+  fileType: IslamicLibraryFileType;
+  language?: IslamicLibraryLanguage | null;
+  order: number;
+  active: boolean;
+  updatedBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export type SuperTab =
   | "overview"
+  | "analytics"
   | "home_page"
   | "users"
   | "area_admins"
@@ -407,4 +447,5 @@ export type SuperTab =
   | "branding"
   | "app_update"
   | "quran"
+  | "duas"
   | "audit";

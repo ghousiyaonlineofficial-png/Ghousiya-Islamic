@@ -117,49 +117,141 @@ object LocationHelper {
         }
     }
 
+    data class ResolvedPlace(
+        val address: String? = null,
+        val city: String? = null,
+        val area: String? = null
+    )
+
+    data class GeoPoint(
+        val latitude: Double,
+        val longitude: Double
+    )
+
     /**
-     * Reverse-geocodes coordinates into a concise human-readable address.
-     * Uses Android Geocoder first, then falls back to free OpenStreetMap Nominatim.
+     * Reverse-geocodes coordinates into a structured address, city, and sub-area/neighbourhood.
+     * Uses Android Geocoder first, then falls back to OpenStreetMap Nominatim (addressdetails=1).
      */
-    suspend fun reverseGeocodeAddress(
+    suspend fun reverseGeocodePlace(
         context: Context,
         lat: Double,
         lng: Double
-    ): String? = withContext(Dispatchers.IO) {
+    ): ResolvedPlace? = withContext(Dispatchers.IO) {
         val androidResult = runCatching {
             if (!Geocoder.isPresent()) return@runCatching null
             val geocoder = Geocoder(context, Locale.getDefault())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                suspendCancellableCoroutine<String?> { cont ->
+            val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine<android.location.Address?> { cont ->
                     geocoder.getFromLocation(lat, lng, 1) { addresses ->
-                        val line = addresses.firstOrNull()?.getAddressLine(0)
-                        if (cont.isActive) cont.resume(line)
+                        if (cont.isActive) cont.resume(addresses.firstOrNull())
                     }
                 }
             } else {
                 @Suppress("DEPRECATION")
-                geocoder.getFromLocation(lat, lng, 1)?.firstOrNull()?.getAddressLine(0)
+                geocoder.getFromLocation(lat, lng, 1)?.firstOrNull()
             }
-        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            if (addr != null) {
+                val full = addr.getAddressLine(0)?.trim()?.takeIf { it.isNotEmpty() }
+                val city = (addr.locality ?: addr.subAdminArea ?: addr.adminArea)?.trim()?.takeIf { it.isNotEmpty() }
+                val area = (addr.subLocality ?: addr.thoroughfare)?.trim()?.takeIf { it.isNotEmpty() }
+                if (full != null || city != null || area != null) {
+                    ResolvedPlace(address = full, city = city, area = area)
+                } else null
+            } else null
+        }.getOrNull()
 
-        if (androidResult != null) return@withContext androidResult
+        if (androidResult != null && (!androidResult.address.isNullOrBlank() || !androidResult.city.isNullOrBlank())) {
+            return@withContext androidResult
+        }
 
-        // Fallback to free OpenStreetMap Nominatim reverse geocoding
+        // Fallback to free OpenStreetMap Nominatim reverse geocoding with structured address details
         runCatching {
             val url = String.format(
                 Locale.US,
-                "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.6f&lon=%.6f&zoom=17&addressdetails=0",
+                "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.6f&lon=%.6f&zoom=17&addressdetails=1",
                 lat,
                 lng
             )
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "GhousiyaIslamicApp/1.0")
+                .header("User-Agent", "GhousiyaIslamicApp/1.0 (+https://ghousiyaislamic.web.app)")
                 .build()
             nominatimClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
-                val body = resp.body?.string().orEmpty()
-                JSONObject(body).optString("display_name", "").trim().takeIf { it.isNotEmpty() }
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val displayName = json.optString("display_name", "").trim().takeIf { it.isNotEmpty() }
+                val addrObj = json.optJSONObject("address")
+                val city = addrObj?.let {
+                    listOf("city", "town", "village", "municipality", "county", "state")
+                        .firstNotNullOfOrNull { key -> it.optString(key, "").trim().takeIf { s -> s.isNotEmpty() } }
+                }
+                val area = addrObj?.let {
+                    listOf("suburb", "neighbourhood", "quarter", "city_district", "hamlet", "road")
+                        .firstNotNullOfOrNull { key -> it.optString(key, "").trim().takeIf { s -> s.isNotEmpty() } }
+                }
+                if (displayName != null || city != null || area != null) {
+                    ResolvedPlace(address = displayName, city = city, area = area)
+                } else null
+            }
+        }.getOrNull() ?: androidResult
+    }
+
+    /**
+     * Reverse-geocodes coordinates into a concise human-readable address.
+     */
+    suspend fun reverseGeocodeAddress(
+        context: Context,
+        lat: Double,
+        lng: Double
+    ): String? = reverseGeocodePlace(context, lat, lng)?.address
+
+    /**
+     * Forward-geocodes a city, area, or full address text into latitude/longitude coordinates.
+     * Uses Android Geocoder first, then falls back to OpenStreetMap Nominatim Search.
+     */
+    suspend fun forwardGeocode(
+        context: Context,
+        queryText: String
+    ): GeoPoint? = withContext(Dispatchers.IO) {
+        val q = queryText.trim()
+        if (q.length < 3) return@withContext null
+
+        val androidPoint = runCatching {
+            if (!Geocoder.isPresent()) return@runCatching null
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine<android.location.Address?> { cont ->
+                    geocoder.getFromLocationName(q, 1) { addresses ->
+                        if (cont.isActive) cont.resume(addresses.firstOrNull())
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocationName(q, 1)?.firstOrNull()
+            }
+            if (addr != null && (addr.latitude != 0.0 || addr.longitude != 0.0)) {
+                GeoPoint(addr.latitude, addr.longitude)
+            } else null
+        }.getOrNull()
+
+        if (androidPoint != null) return@withContext androidPoint
+
+        // Fallback to free OpenStreetMap Nominatim search
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(q, "UTF-8")
+            val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=$encoded"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "GhousiyaIslamicApp/1.0 (+https://ghousiyaislamic.web.app)")
+                .build()
+            nominatimClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val arr = org.json.JSONArray(resp.body?.string().orEmpty())
+                if (arr.length() == 0) return@runCatching null
+                val first = arr.getJSONObject(0)
+                val lat = first.optString("lat", "").toDoubleOrNull()
+                val lon = first.optString("lon", "").toDoubleOrNull()
+                if (lat != null && lon != null) GeoPoint(lat, lon) else null
             }
         }.getOrNull()
     }

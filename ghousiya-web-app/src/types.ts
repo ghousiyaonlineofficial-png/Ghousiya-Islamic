@@ -1,7 +1,7 @@
 import type { Timestamp } from "firebase/firestore";
 
 export type Language = "en" | "ur";
-export type WebTab = "home" | "masjids" | "quran" | "tools" | "ramadan" | "community" | "announcements" | "about" | "terms";
+export type WebTab = "home" | "masjids" | "quran" | "duas" | "tools" | "ramadan" | "community" | "announcements" | "about" | "terms";
 
 export interface BrandingSettings {
   appName?: string;
@@ -164,4 +164,24 @@ export interface AppUpdateSettings {
   updateNotesUr?: string | null;
   updateUrl?: string | null;
   updatedAt?: Timestamp | null;
+}
+
+export type IslamicLibraryCategory = "quran_arabic" | "quran_translation" | "masnoon_duain";
+export type IslamicLibraryFileType = "pdf" | "audio" | "doc" | "link";
+export type IslamicLibraryLanguage = "ar" | "ur" | "en" | "ar_ur" | "ar_en";
+
+export interface IslamicLibraryItem {
+  id: string;
+  category: IslamicLibraryCategory;
+  titleEn: string;
+  titleUr?: string | null;
+  description?: string | null;
+  arabicText?: string | null;
+  translationText?: string | null;
+  driveUrl: string;
+  fileType: IslamicLibraryFileType;
+  language?: IslamicLibraryLanguage | null;
+  order: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
 }

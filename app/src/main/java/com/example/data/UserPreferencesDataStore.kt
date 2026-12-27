@@ -87,6 +87,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val COMMUNITY_RINGTONE_URI = stringPreferencesKey("community_ringtone_uri")
         val LAST_SEEN_COMMUNITY_MSG_SEC = androidx.datastore.preferences.core.longPreferencesKey("last_seen_community_msg_sec")
         val LAST_PUSHED_COMMUNITY_MSG_KEY = stringPreferencesKey("last_pushed_community_msg_key")
+        val TRACKED_APP_INSTALL = booleanPreferencesKey("tracked_app_install")
     }
 
     val prefsFlow: Flow<LocalUserPrefs> = context.ghousiyaDataStore.data.map { p ->
@@ -236,6 +237,17 @@ class UserPreferencesDataStore(private val context: Context) {
             if (epochSec > current) {
                 it[Keys.LAST_SEEN_COMMUNITY_MSG_SEC] = epochSec
             }
+        }
+    }
+
+    suspend fun hasTrackedAppInstall(): Boolean {
+        val prefs = context.ghousiyaDataStore.data.first()
+        return prefs[Keys.TRACKED_APP_INSTALL] ?: false
+    }
+
+    suspend fun markAppInstallTracked() {
+        context.ghousiyaDataStore.edit {
+            it[Keys.TRACKED_APP_INSTALL] = true
         }
     }
 }

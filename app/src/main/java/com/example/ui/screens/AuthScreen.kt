@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,7 +66,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.AppUpdateSettings
 import com.example.data.BrandingSettings
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
@@ -72,6 +76,7 @@ import com.example.ui.components.SmartImage
 import com.example.ui.components.BrandLogoImage
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LanguageToggleChip
+import com.example.ui.components.isUpdateAvailable
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.Emerald900
 import com.example.ui.theme.Emerald950
@@ -339,6 +344,8 @@ fun AuthScreen(
 fun GuestProfileScreen(
     isUrdu: Boolean,
     branding: BrandingSettings = BrandingSettings(),
+    appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
+    onCheckForUpdates: () -> Unit = {},
     onSignInClick: () -> Unit,
     onToggleLanguage: () -> Unit,
     onOpenNotifications: () -> Unit
@@ -531,6 +538,56 @@ fun GuestProfileScreen(
                                 )
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                             }
+                        }
+                    }
+                    val updateReady = isUpdateAvailable(appUpdateSettings)
+                    val targetVersion = appUpdateSettings.latestVersionName?.takeIf { it.isNotBlank() }
+                        ?: "${appUpdateSettings.latestVersionCode}.0"
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    androidx.compose.material3.Surface(
+                        onClick = {
+                            if (updateReady) {
+                                onCheckForUpdates()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    if (isUrdu) {
+                                        "آپ پہلے سے تازہ ترین ورژن v${BuildConfig.VERSION_NAME} استعمال کر رہے ہیں۔"
+                                    } else {
+                                        "You are on the latest version (v${BuildConfig.VERSION_NAME})."
+                                    },
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        color = if (updateReady) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("guest_check_update_row")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isUrdu) "ایپ اپ ڈیٹ چیک کریں" else "Check for Updates",
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = if (updateReady) {
+                                        if (isUrdu) "نیا ورژن v$targetVersion دستیاب ہے" else "New update v$targetVersion available"
+                                    } else {
+                                        if (isUrdu) "موجودہ ورژن v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                                        else "Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                         }
                     }
                 }
