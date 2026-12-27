@@ -16,9 +16,13 @@ class MainActivity : ComponentActivity() {
         PushNotificationHelper.createNotificationChannel(applicationContext)
 
         val openNotifications = intent?.getBooleanExtra(PushNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) ?: false
+        val openUpdatePrompt = intent?.getBooleanExtra(PushNotificationHelper.EXTRA_OPEN_UPDATE_PROMPT, false) ?: false
 
         setContent {
-            GhousiyaAppRoot(startOnNotifications = openNotifications)
+            GhousiyaAppRoot(
+                startOnNotifications = openNotifications,
+                openUpdatePrompt = openUpdatePrompt
+            )
         }
     }
 }

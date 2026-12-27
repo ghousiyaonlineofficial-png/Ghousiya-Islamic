@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.BuildConfig
 import com.example.data.AppUpdateSettings
 import com.example.data.AreaItem
 import com.example.data.BrandingSettings
@@ -286,6 +287,29 @@ class GhousiyaViewModel(
                             PrayerNotificationScheduler.rescheduleAll(appContext, prefsStore.getSnapshot())
                         }
                     }
+                }
+            }
+        }
+
+        // Auto-notify in tray when Super Admin publishes a newer App Update
+        viewModelScope.launch {
+            combine(appUpdateSettings, localPrefs) { upd, prefs ->
+                upd to prefs
+            }.collect { (upd, prefs) ->
+                if (upd.updateEnabled &&
+                    upd.latestVersionCode > BuildConfig.VERSION_CODE &&
+                    upd.latestVersionCode > prefs.lastNotifiedUpdateVersionCode
+                ) {
+                    val vName = upd.latestVersionName?.takeIf { it.isNotBlank() } ?: "${upd.latestVersionCode}.0"
+                    PushNotificationHelper.showAppUpdateNotification(
+                        context = appContext,
+                        versionCode = upd.latestVersionCode,
+                        versionName = vName,
+                        title = upd.updateTitle,
+                        message = upd.updateMessage,
+                        isUrdu = prefs.language == "ur"
+                    )
+                    prefsStore.setLastNotifiedUpdateVersion(upd.latestVersionCode)
                 }
             }
         }

@@ -41,7 +41,19 @@ export function QuranTab({
   ur: boolean;
   libraryItems?: IslamicLibraryItem[];
 }) {
-  const [section, setSection] = useState<"surahs" | "drive">("surahs");
+  const quranLibraryCount = useMemo(
+    () => libraryItems.filter((i) => i.category === "quran_arabic" || i.category === "quran_translation").length,
+    [libraryItems]
+  );
+  const [userPickedSection, setUserPickedSection] = useState(false);
+  const [section, setSection] = useState<"surahs" | "drive">(() =>
+    quranLibraryCount > 0 ? "drive" : "surahs"
+  );
+  useEffect(() => {
+    if (quranLibraryCount > 0 && !userPickedSection) {
+      setSection("drive");
+    }
+  }, [quranLibraryCount, userPickedSection]);
   const [driveFilter, setDriveFilter] = useState<"all" | "quran_arabic" | "quran_translation">("all");
   const [driveSearch, setDriveSearch] = useState("");
   const [previewItem, setPreviewItem] = useState<IslamicLibraryItem | null>(null);
@@ -200,17 +212,25 @@ export function QuranTab({
         <div className="area-chips" style={{ margin: 0 }}>
           <button
             type="button"
-            className={`area-chip ${section === "surahs" ? "active" : ""}`}
-            onClick={() => setSection("surahs")}
+            className={`area-chip ${section === "drive" ? "active" : ""}`}
+            onClick={() => {
+              setUserPickedSection(true);
+              setSection("drive");
+            }}
           >
-            {ur ? "114 سورتیں (عربی)" : "114 Surahs (Arabic)"}
+            {ur
+              ? `قرآن عربی و ترجمہ (${quranLibraryCount})`
+              : `Admin Quran & Translation (${quranLibraryCount})`}
           </button>
           <button
             type="button"
-            className={`area-chip ${section === "drive" ? "active" : ""}`}
-            onClick={() => setSection("drive")}
+            className={`area-chip ${section === "surahs" ? "active" : ""}`}
+            onClick={() => {
+              setUserPickedSection(true);
+              setSection("surahs");
+            }}
           >
-            {ur ? `قرآن عربی و ترجمہ (${libraryItems.length})` : `Arabic & Translation Drive (${libraryItems.length})`}
+            {ur ? "114 سورتیں (عربی)" : "114 Surahs (Arabic)"}
           </button>
         </div>
       </div>

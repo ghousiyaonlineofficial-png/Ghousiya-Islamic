@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { db } from "../firebase";
 import type { BrandingSettings } from "../types";
+import { extractDriveFileId, toDriveDownloadUrl } from "../utils/driveUrl";
 import { uploadImage } from "../utils/imageUpload";
 import { AboutUsManager } from "./AboutUsManager";
 
@@ -153,7 +154,10 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
     }
   };
 
-  const activeDownloadLink = androidApkUrl.trim() || playStoreUrl.trim();
+  const apkDriveId = extractDriveFileId(androidApkUrl);
+  const apkDirectDownloadUrl = apkDriveId ? toDriveDownloadUrl(androidApkUrl) : "";
+  const activeDownloadLink =
+    (apkDriveId ? apkDirectDownloadUrl : androidApkUrl.trim()) || playStoreUrl.trim();
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -231,6 +235,41 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
             <small className="muted">
               AI Studio settings menu se APK export kar ke Google Drive / GitHub Release / Cloudinary / server par upload karein aur uska direct https:// link yahan paste karein.
             </small>
+            {apkDriveId && (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: "8px 10px",
+                  borderRadius: 10,
+                  background: "#ECFDF5",
+                  border: "1px solid #A7F3D0",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  fontSize: "0.8rem",
+                  color: "#065F46",
+                }}
+              >
+                <span>
+                  Google Drive File ID: <strong>{apkDriveId}</strong> (Make sure Drive sharing is{" "}
+                  <strong>Anyone with the link</strong>)
+                </span>
+                {androidApkUrl.trim() !== apkDirectDownloadUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setAndroidApkUrl(apkDirectDownloadUrl);
+                      onNotify("Converted to direct Google Drive APK download link!");
+                    }}
+                  >
+                    Convert to Direct Download Link
+                  </button>
+                )}
+              </div>
+            )}
           </label>
 
           <label className="field">

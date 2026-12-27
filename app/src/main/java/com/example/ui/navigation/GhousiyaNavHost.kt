@@ -1,6 +1,11 @@
 package com.example.ui.navigation
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,6 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -113,7 +119,10 @@ private data class BottomNavTab(
 )
 
 @Composable
-fun GhousiyaAppRoot(startOnNotifications: Boolean = false) {
+fun GhousiyaAppRoot(
+    startOnNotifications: Boolean = false,
+    openUpdatePrompt: Boolean = false
+) {
     val context = LocalContext.current
     val prefsStore = remember(context) { UserPreferencesDataStore(context.applicationContext) }
     val preAuthPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = com.example.data.LocalUserPrefs())
@@ -148,6 +157,7 @@ fun GhousiyaAppRoot(startOnNotifications: Boolean = false) {
                 GhousiyaMainContent(
                     firebaseUser = user,
                     startOnNotifications = startOnNotifications,
+                    openUpdatePrompt = openUpdatePrompt,
                     pendingPostAuthRoute = if (user != null) pendingPostAuthRoute else null,
                     onConsumePendingRoute = { pendingPostAuthRoute = null },
                     onRequireLogin = { targetRoute, reason ->
@@ -189,6 +199,7 @@ fun GhousiyaAppRoot(startOnNotifications: Boolean = false) {
 private fun GhousiyaMainContent(
     firebaseUser: FirebaseUser?,
     startOnNotifications: Boolean = false,
+    openUpdatePrompt: Boolean = false,
     pendingPostAuthRoute: String? = null,
     onConsumePendingRoute: () -> Unit = {},
     onRequireLogin: (targetRoute: String?, reason: String) -> Unit,
@@ -213,8 +224,22 @@ private fun GhousiyaMainContent(
         }
     )
 
+    val hostContext = LocalContext.current
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
     LaunchedEffect(Unit) {
         vm.trackAppLaunchIfNeeded()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                hostContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     LaunchedEffect(firebaseUser?.uid) {
@@ -231,6 +256,12 @@ private fun GhousiyaMainContent(
     LaunchedEffect(startOnNotifications) {
         if (startOnNotifications) {
             navController.navigate(Routes.NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(openUpdatePrompt) {
+        if (openUpdatePrompt) {
+            vm.reopenUpdatePrompt()
         }
     }
 

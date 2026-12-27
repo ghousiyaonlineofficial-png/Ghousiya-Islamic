@@ -54,6 +54,7 @@ import { SubmitMasjidModal } from "./components/SubmitMasjidModal";
 import { TermsTab } from "./components/TermsTab";
 import { ToolsTab } from "./components/ToolsTab";
 import { auth, db, googleProvider, isFirebaseConfigured } from "./firebase";
+import { extractDriveFileId, toDriveDownloadUrl } from "./utils/driveUrl";
 import type {
   AboutSectionRecord,
   AppUpdateSettings,
@@ -163,6 +164,8 @@ export default function App() {
   const userUidRef = useRef<string | null>(null);
   const annInitRef = useRef(false);
   const lastAnnIdRef = useRef<string | null>(null);
+  const appUpdateInitRef = useRef(false);
+  const lastAppUpdateVerRef = useRef<number>(0);
   const msgInitGroupRef = useRef<string | null>(null);
   const lastMsgIdRef = useRef<string | null>(null);
 
@@ -205,7 +208,11 @@ export default function App() {
   const brandLogo = safeImage(branding.logoUrl);
   const apkUrl = safeHttps(branding.androidApkUrl);
   const playStoreUrl = safeHttps(branding.playStoreUrl);
-  const liveUpdateUrl = safeHttps(appUpdate.updateUrl) || playStoreUrl || apkUrl;
+  const rawUpdateOrApkUrl = safeHttps(appUpdate.updateUrl) || playStoreUrl || apkUrl;
+  const liveUpdateUrl =
+    rawUpdateOrApkUrl && extractDriveFileId(rawUpdateOrApkUrl)
+      ? toDriveDownloadUrl(rawUpdateOrApkUrl) || rawUpdateOrApkUrl
+      : rawUpdateOrApkUrl;
   const primaryDownloadUrl = liveUpdateUrl;
   const websiteUrl = safeHttps(branding.websiteUrl);
   const superAdminUrl = safeHttps(branding.superAdminUrl) || "https://gen-lang-client-0636850362.web.app";
@@ -240,7 +247,19 @@ export default function App() {
       ),
       onSnapshot(
         doc(db, "app_settings", "app_update"),
-        (snap) => setAppUpdate(snap.exists() ? (snap.data() as AppUpdateSettings) : {}),
+        (snap) => {
+          const next = snap.exists() ? (snap.data() as AppUpdateSettings) : {};
+          const verCode = next.latestVersionCode ?? 1;
+          if (!appUpdateInitRef.current) {
+            appUpdateInitRef.current = true;
+            lastAppUpdateVerRef.current = next.updateEnabled ? verCode : 0;
+          } else if (next.updateEnabled && verCode > 1 && verCode !== lastAppUpdateVerRef.current) {
+            lastAppUpdateVerRef.current = verCode;
+            if (soundEnabledRef.current) playAlertTone("announcement");
+            showToast(`📲 New Android Update v${next.latestVersionName || verCode} available!`);
+          }
+          setAppUpdate(next);
+        },
         () => {}
       ),
       onSnapshot(

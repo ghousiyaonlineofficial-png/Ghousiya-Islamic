@@ -59,9 +59,17 @@ fun resolveSafeUpdateUrl(settings: AppUpdateSettings, branding: BrandingSettings
         branding.androidApkUrl,
         branding.webAppUrl
     )
-    return candidates
+    val raw = candidates
         .mapNotNull { it?.trim() }
         .firstOrNull { it.startsWith("https://") }
+        ?: return null
+    val driveId = Regex("/d/([a-zA-Z0-9_-]{10,})").find(raw)?.groupValues?.getOrNull(1)
+        ?: Regex("[?&]id=([a-zA-Z0-9_-]{10,})").find(raw)?.groupValues?.getOrNull(1)
+    return if (driveId != null && raw.contains("drive.google.com", ignoreCase = true)) {
+        "https://drive.google.com/uc?export=download&id=$driveId"
+    } else {
+        raw
+    }
 }
 
 fun isUpdateAvailable(settings: AppUpdateSettings): Boolean =

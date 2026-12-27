@@ -48,7 +48,8 @@ data class LocalUserPrefs(
     val notifRingtoneUri: String = "",
     val communityRingtoneUri: String = "",
     val lastSeenCommunityMsgSec: Long = 0L,
-    val lastPushedCommunityMsgKey: String = ""
+    val lastPushedCommunityMsgKey: String = "",
+    val lastNotifiedUpdateVersionCode: Int = 0
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -87,6 +88,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val COMMUNITY_RINGTONE_URI = stringPreferencesKey("community_ringtone_uri")
         val LAST_SEEN_COMMUNITY_MSG_SEC = androidx.datastore.preferences.core.longPreferencesKey("last_seen_community_msg_sec")
         val LAST_PUSHED_COMMUNITY_MSG_KEY = stringPreferencesKey("last_pushed_community_msg_key")
+        val LAST_NOTIFIED_UPDATE_VERSION = intPreferencesKey("last_notified_update_version")
         val TRACKED_APP_INSTALL = booleanPreferencesKey("tracked_app_install")
     }
 
@@ -125,7 +127,8 @@ class UserPreferencesDataStore(private val context: Context) {
             notifRingtoneUri = p[Keys.NOTIF_RINGTONE_URI] ?: "",
             communityRingtoneUri = p[Keys.COMMUNITY_RINGTONE_URI] ?: "",
             lastSeenCommunityMsgSec = p[Keys.LAST_SEEN_COMMUNITY_MSG_SEC] ?: 0L,
-            lastPushedCommunityMsgKey = p[Keys.LAST_PUSHED_COMMUNITY_MSG_KEY] ?: ""
+            lastPushedCommunityMsgKey = p[Keys.LAST_PUSHED_COMMUNITY_MSG_KEY] ?: "",
+            lastNotifiedUpdateVersionCode = p[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0
         )
     }
 
@@ -248,6 +251,15 @@ class UserPreferencesDataStore(private val context: Context) {
     suspend fun markAppInstallTracked() {
         context.ghousiyaDataStore.edit {
             it[Keys.TRACKED_APP_INSTALL] = true
+        }
+    }
+
+    suspend fun setLastNotifiedUpdateVersion(versionCode: Int) {
+        context.ghousiyaDataStore.edit {
+            val current = it[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0
+            if (versionCode > current) {
+                it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = versionCode
+            }
         }
     }
 }

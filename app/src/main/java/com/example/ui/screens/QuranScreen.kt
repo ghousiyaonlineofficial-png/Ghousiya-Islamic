@@ -112,7 +112,13 @@ fun QuranScreen(
 
     LaunchedEffect(Unit) { onLoadQuran() }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Surahs, 1 = Paras, 2 = Translation & Drive
+    var userPickedTab by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableIntStateOf(if (driveItems.isNotEmpty()) 2 else 0) } // 0 = Surahs, 1 = Paras, 2 = Super Admin Quran
+    LaunchedEffect(driveItems.isNotEmpty()) {
+        if (driveItems.isNotEmpty() && !userPickedTab) {
+            activeTab = 2
+        }
+    }
     var searchQuery by remember { mutableStateOf("") }
     var driveFilter by remember { mutableStateOf("all") }
     var readerDriveItem by remember { mutableStateOf<IslamicLibraryItem?>(null) }
@@ -201,14 +207,14 @@ fun QuranScreen(
                 )
             }
 
-            if (isLoading) {
+            if (isLoading && activeTab != 2) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             } else {
-                // Resume reading card
+                // Resume reading card (shown on built-in Surah/Para tabs)
                 val resumeSurah = surahs.firstOrNull { it.number == lastReadSurah }
-                if (resumeSurah != null) {
+                if (resumeSurah != null && activeTab != 2) {
                     Surface(
                         onClick = { selectedSurah = resumeSurah },
                         shape = RoundedCornerShape(16.dp),
@@ -259,22 +265,32 @@ fun QuranScreen(
                 ) {
                     Tab(
                         selected = activeTab == 0,
-                        onClick = { activeTab = 0 },
+                        onClick = {
+                            userPickedTab = true
+                            activeTab = 0
+                        },
                         text = { Text(strings.quranSurahsTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.testTag("quran_surahs_tab")
                     )
                     Tab(
                         selected = activeTab == 1,
-                        onClick = { activeTab = 1 },
+                        onClick = {
+                            userPickedTab = true
+                            activeTab = 1
+                        },
                         text = { Text(strings.quranParasTab, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.testTag("quran_paras_tab")
                     )
                     Tab(
                         selected = activeTab == 2,
-                        onClick = { activeTab = 2 },
+                        onClick = {
+                            userPickedTab = true
+                            activeTab = 2
+                        },
                         text = {
+                            val countSuffix = if (driveItems.isNotEmpty()) " (${driveItems.size})" else ""
                             Text(
-                                text = if (strings.isUrdu) "قرآن و ترجمہ" else "Drive & Tarjuma",
+                                text = (if (strings.isUrdu) "قرآن و ترجمہ" else "Admin Quran") + countSuffix,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

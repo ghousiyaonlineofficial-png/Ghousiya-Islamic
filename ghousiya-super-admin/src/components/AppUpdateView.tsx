@@ -1,8 +1,10 @@
 import { FormEvent, useEffect, useState } from "react";
 import { addDoc, collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
 import {
   AlertTriangle,
   ArrowUpCircle,
+  BellRing,
   CheckCircle2,
   ExternalLink,
   RefreshCw,
@@ -10,8 +12,9 @@ import {
   ShieldAlert,
   Smartphone,
 } from "lucide-react";
-import { db } from "../firebase";
+import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { AppUpdateSettings, BrandingSettings, Language } from "../types";
+import { extractDriveFileId, toDriveDownloadUrl } from "../utils/driveUrl";
 
 interface AppUpdateViewProps {
   settings: AppUpdateSettings;
@@ -55,6 +58,7 @@ export function AppUpdateView({
   const [updateUrl, setUpdateUrl] = useState(
     settings.updateUrl || branding.playStoreUrl || branding.androidApkUrl || ""
   );
+  const [sendPushNotification, setSendPushNotification] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -78,6 +82,8 @@ export function AppUpdateView({
     1,
     Math.min(parsedLatest, Math.floor(Number(minSupportedVersionCode) || 1))
   );
+  const updateDriveId = extractDriveFileId(updateUrl);
+  const updateDriveDirectUrl = updateDriveId ? toDriveDownloadUrl(updateUrl) : "";
 
   const handleToggleUpdateEnabled = (checked: boolean) => {
     setUpdateEnabled(checked);
@@ -146,6 +152,58 @@ export function AppUpdateView({
       };
 
       await setDoc(doc(db, "app_settings", "app_update"), payload, { merge: true });
+
+      let pushSent = false;
+      if (updateEnabled && sendPushNotification && parsedLatest >= 2) {
+        const notifTitle = `App Update v${payload.latestVersionName}: ${payload.updateTitle}`.slice(0, 120);
+        const rawNotes = (ur ? payload.updateNotesUr || payload.updateNotesEn : payload.updateNotesEn || payload.updateNotesUr) || "";
+        const notifBody = [
+          payload.updateMessage || "New version is available.",
+          rawNotes ? rawNotes : "",
+          cleanUrl ? `Download: ${cleanUrl}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 600);
+
+        let handledByFn = false;
+        if (functions) {
+          try {
+            const fn = httpsCallable(functions, "publishSystemNotification");
+            await fn({
+              title: notifTitle,
+              body: notifBody,
+              category: "general",
+              audience: "all",
+              areaId: null,
+              areaName: null,
+            });
+            handledByFn = true;
+            pushSent = true;
+          } catch (fnErr) {
+            if (!isFunctionUnavailableError(fnErr)) {
+              // Fallback below if callable errors unexpectedly
+              handledByFn = false;
+            }
+          }
+        }
+        if (!handledByFn) {
+          await addDoc(collection(db, "system_notifications"), {
+            title: notifTitle,
+            body: notifBody,
+            audience: "all",
+            category: "general",
+            areaId: null,
+            areaName: null,
+            imageUrl: null,
+            deliveryStatus: "published",
+            sentBy: actorUid,
+            createdAt: serverTimestamp(),
+          });
+          pushSent = true;
+        }
+      }
+
       await addDoc(collection(db, "audit_logs"), {
         actorUid,
         actorRole: "super_admin",
@@ -153,14 +211,18 @@ export function AppUpdateView({
         action: "UPDATE_APP_VERSION",
         targetCollection: "app_settings",
         targetId: "app_update",
-        summary: `App update v${payload.latestVersionName} (build ${payload.latestVersionCode}) • ${payload.updateEnabled ? (payload.forceUpdate ? "FORCE" : "OPTIONAL") : "DISABLED"}`,
+        summary: `App update v${payload.latestVersionName} (build ${payload.latestVersionCode}) • ${payload.updateEnabled ? (payload.forceUpdate ? "FORCE" : "OPTIONAL") : "DISABLED"}${pushSent ? " + PUSH" : ""}`,
         createdAt: serverTimestamp(),
       }).catch(() => {});
 
       onNotify(
-        ur
-          ? "ایپ اپ ڈیٹ سیٹنگز لائیو محفوظ ہو گئیں!"
-          : "App update settings saved live! All connected users see it immediately."
+        pushSent
+          ? ur
+            ? "ایپ اپ ڈیٹ سیٹنگز محفوظ ہو گئیں اور تمام یوزرز کو نوٹیفکیشن بھیج دیا گیا!"
+            : "App update saved & notification sent to all users!"
+          : ur
+            ? "ایپ اپ ڈیٹ سیٹنگز لائیو محفوظ ہو گئیں!"
+            : "App update settings saved live! All connected users see it immediately."
       );
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to save app update settings", true);
@@ -379,6 +441,47 @@ export function AppUpdateView({
                 )}
               </div>
             )}
+            {updateDriveId && (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: "8px 10px",
+                  borderRadius: 10,
+                  background: "#ECFDF5",
+                  border: "1px solid #A7F3D0",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  fontSize: "0.8rem",
+                  color: "#065F46",
+                }}
+              >
+                <span>
+                  Drive File ID: <strong>{updateDriveId}</strong> •{" "}
+                  {ur
+                    ? "ڈرائیو شیئرنگ 'Anyone with the link' پر رکھیں"
+                    : "Ensure Drive sharing is Anyone with the link"}
+                </span>
+                {updateUrl.trim() !== updateDriveDirectUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setUpdateUrl(updateDriveDirectUrl);
+                      onNotify(
+                        ur
+                          ? "ڈائریکٹ ڈاؤن لوڈ لنک بن گیا!"
+                          : "Converted to direct Google Drive download link!"
+                      );
+                    }}
+                  >
+                    {ur ? "ڈائریکٹ ڈاؤن لوڈ لنک بنائیں" : "Convert to Direct Download"}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="field">
@@ -432,6 +535,34 @@ export function AppUpdateView({
               maxLength={1000}
             />
           </div>
+
+          {updateEnabled && (
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "rgba(15, 81, 50, 0.06)",
+                border: "1px solid rgba(15, 81, 50, 0.25)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={sendPushNotification}
+                onChange={(e) => setSendPushNotification(e.target.checked)}
+                style={{ width: 18, height: 18 }}
+              />
+              <BellRing size={16} style={{ color: "var(--primary)", flexShrink: 0 }} />
+              <span style={{ fontSize: "0.86rem", fontWeight: 600 }}>
+                {ur
+                  ? "تمام یوزرز کو ایپ اپ ڈیٹ کا نوٹیفکیشن بھیجیں (Push & Announcement)"
+                  : "Send Push & Announcement Notification to All Users"}
+              </span>
+            </label>
+          )}
 
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
             <button type="submit" className="btn btn-primary" disabled={saving}>

@@ -3,13 +3,15 @@ package com.example.notifications
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.SystemNotification
-import com.example.data.UserProfile
 import com.example.data.UserPreferencesDataStore
+import com.example.data.UserProfile
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.tasks.await
 
 class CommunityNotificationWorker(
@@ -18,31 +20,63 @@ class CommunityNotificationWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val currentUser = try {
-            FirebaseAuth.getInstance().currentUser
-        } catch (_: Exception) {
-            null
-        } ?: return Result.success()
+        val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
         val prefsStore = UserPreferencesDataStore(applicationContext)
         val prefs = prefsStore.getSnapshot()
-        if (!prefs.announcementsEnabled || !prefs.globalNotifAllowed) {
-            return Result.success()
-        }
 
         return try {
             val dbId = applicationContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(dbId)
 
-            // Fetch user profile for areaId
-            val userDoc = db.collection("users").document(currentUser.uid).get().await()
-            val userProfile = if (userDoc.exists()) {
-                userDoc.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else null
-            val userAreaId = userProfile?.areaId
+            // 1) Check live app update even if user is guest or announcements toggle is off
+            runCatching {
+                val updateDoc = db.collection("app_settings").document("app_update").get().await()
+                if (updateDoc.exists()) {
+                    val enabled = updateDoc.getBoolean("updateEnabled") ?: false
+                    val rawLatest = updateDoc.get("latestVersionCode")
+                    val latestCode = when (rawLatest) {
+                        is Number -> rawLatest.toInt()
+                        is String -> rawLatest.toIntOrNull() ?: 1
+                        else -> 1
+                    }.coerceIn(1, 100000)
 
-            // Query published notifications
+                    if (enabled &&
+                        latestCode > BuildConfig.VERSION_CODE &&
+                        latestCode > prefs.lastNotifiedUpdateVersionCode
+                    ) {
+                        val vName = updateDoc.getString("latestVersionName")?.takeIf { it.isNotBlank() }
+                            ?: "$latestCode.0"
+                        PushNotificationHelper.showAppUpdateNotification(
+                            context = applicationContext,
+                            versionCode = latestCode,
+                            versionName = vName,
+                            title = updateDoc.getString("updateTitle"),
+                            message = updateDoc.getString("updateMessage"),
+                            isUrdu = prefs.language == "ur"
+                        )
+                        prefsStore.setLastNotifiedUpdateVersion(latestCode)
+                    }
+                }
+            }
+
+            if (!prefs.announcementsEnabled || !prefs.globalNotifAllowed) {
+                return Result.success()
+            }
+
+            // Fetch user profile for areaId when signed in
+            val userAreaId = if (currentUser != null) {
+                runCatching {
+                    val userDoc = db.collection("users").document(currentUser.uid).get().await()
+                    if (userDoc.exists()) {
+                        userDoc.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.areaId
+                    } else null
+                }.getOrNull()
+            } else null
+
+            // Query newest published notifications (ordered descending so latest updates are never skipped)
             val notifsSnap = db.collection("system_notifications")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(20)
                 .get()
                 .await()
@@ -76,7 +110,7 @@ class CommunityNotificationWorker(
             }
 
             Result.success()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Result.retry()
         }
     }
