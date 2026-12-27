@@ -53,7 +53,7 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
       setLat(parseFloat(p.lat.toFixed(6)));
       setLng(parseFloat(p.lng.toFixed(6)));
     });
-    map.on("click", (e) => {
+    map.on("click", (e: { latlng: { lat: number; lng: number } }) => {
       marker.setLatLng([e.latlng.lat, e.latlng.lng]);
       setLat(parseFloat(e.latlng.lat.toFixed(6)));
       setLng(parseFloat(e.latlng.lng.toFixed(6)));

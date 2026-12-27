@@ -1,7 +1,7 @@
 import { FormEvent, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Camera, Check, Edit3, Image as ImageIcon, Plus, Save, Share2, Trash2, X } from "lucide-react";
+import { Check, Edit3, Image as ImageIcon, Plus, Save, Share2, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { AreaItem, Masjid, MasjidSubmission, TimingRequest } from "../types";
 import { FreeOsmMap } from "./FreeOsmMap";

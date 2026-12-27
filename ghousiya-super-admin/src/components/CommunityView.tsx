@@ -370,7 +370,8 @@ export function CommunityView({
 
   // Promote / Demote ANY user as Community Admin (syncs adminUids across community & its groups)
   const toggleCommunityAdmin = async (uid: string, email: string | null | undefined, isAlreadyAdmin: boolean) => {
-    if (!db || !selectedCommunity) return;
+    const firestore = db;
+    if (!firestore || !selectedCommunity) return;
     if (uid === actorUid && isAlreadyAdmin) {
       onNotify("Super Admin cannot remove themselves as owner.", true);
       return;
@@ -378,7 +379,7 @@ export function CommunityView({
     setBusy(true);
     try {
       const cleanEmail = (email || "").trim().slice(0, 120);
-      await updateDoc(doc(db, "communities", selectedCommunity.id), {
+      await updateDoc(doc(firestore, "communities", selectedCommunity.id), {
         adminUids: isAlreadyAdmin ? arrayRemove(uid) : arrayUnion(uid),
         ...(cleanEmail ? { adminEmails: isAlreadyAdmin ? arrayRemove(cleanEmail) : arrayUnion(cleanEmail) } : {}),
         updatedAt: serverTimestamp(),
@@ -386,7 +387,7 @@ export function CommunityView({
       // Mirror to all groups inside this community for immediate chat admin privileges
       await Promise.all(
         communityGroups.map((g) =>
-          updateDoc(doc(db, "community_groups", g.id), {
+          updateDoc(doc(firestore, "community_groups", g.id), {
             adminUids: isAlreadyAdmin ? arrayRemove(uid) : arrayUnion(uid),
             updatedAt: serverTimestamp(),
           }).catch(() => {})
