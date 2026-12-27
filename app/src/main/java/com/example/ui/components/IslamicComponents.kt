@@ -76,14 +76,21 @@ import org.json.JSONObject
 @Composable
 fun BrandLogoImage(
     modifier: Modifier = Modifier,
-    size: Dp = 52.dp
+    logoUrl: String? = null,
+    size: Dp = 52.dp,
+    contentDescription: String = "Ghousiya Islamic emblem"
 ) {
-    val preview = if (LocalInspectionMode.current) painterResource(R.drawable.img_app_icon_fg) else null
+    val cleanUrl = logoUrl?.trim()?.takeIf {
+        it.startsWith("https://") || it.startsWith("http://") || it.startsWith("data:image/")
+    }
+    val fallback = painterResource(R.drawable.img_app_icon_fg)
+    val model: Any = cleanUrl ?: R.drawable.img_app_icon_fg
+
     AsyncImage(
-        model = R.drawable.img_app_icon_fg,
-        contentDescription = "Ghousiya Islamic emblem",
-        placeholder = preview,
-        error = preview,
+        model = model,
+        contentDescription = contentDescription,
+        placeholder = fallback,
+        error = fallback,
         contentScale = ContentScale.Crop,
         modifier = modifier
             .size(size)

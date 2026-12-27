@@ -170,10 +170,26 @@ class GhousiyaRepository(
                 .whereEqualTo("active", true)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
+                    val remote = snapshot.toObjects(
                         AreaItem::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.nameEn.lowercase() }
+                    )
+                    if (remote.isNotEmpty()) {
+                        remote.sortedBy { it.nameEn.lowercase() }
+                    } else {
+                        KarachiDistrictsSeedData.districtsAndTowns.map { s ->
+                            AreaItem(
+                                id = s.id,
+                                nameEn = s.nameEn,
+                                nameUr = s.nameUr,
+                                city = "Karachi",
+                                country = "Pakistan",
+                                latitude = s.latitude,
+                                longitude = s.longitude,
+                                active = true
+                            )
+                        }.sortedBy { it.nameEn.lowercase() }
+                    }
                 }
                 .catch { error ->
                     logStreamErrorIfActive(error, OperationType.LIST, path, userId)

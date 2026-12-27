@@ -379,18 +379,11 @@ fun GuestProfileScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (dynamicLogo != null) {
-                        SmartImage(
-                            model = dynamicLogo,
-                            contentDescription = branding.appName ?: strings.appTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(76.dp)
-                                .clip(CircleShape)
-                        )
-                    } else {
-                        BrandLogoImage(size = 76.dp)
-                    }
+                    BrandLogoImage(
+                        logoUrl = branding.logoUrl,
+                        size = 76.dp,
+                        contentDescription = branding.appName ?: strings.appTitle
+                    )
                     Text(
                         text = branding.appName?.trim()?.takeIf { it.isNotEmpty() }
                             ?: if (isUrdu) "مہمان صارف (بغیر لاگ ان)" else "Guest Mode",

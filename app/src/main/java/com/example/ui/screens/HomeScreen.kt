@@ -248,21 +248,11 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            val dynamicLogo = branding.logoUrl?.trim()?.takeIf {
-                                it.startsWith("https://") || it.startsWith("data:image/")
-                            }
-                            if (dynamicLogo != null) {
-                                SmartImage(
-                                    model = dynamicLogo,
-                                    contentDescription = branding.appName ?: strings.appTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                )
-                            } else {
-                                BrandLogoImage(size = 44.dp)
-                            }
+                            BrandLogoImage(
+                                logoUrl = branding.logoUrl,
+                                size = 44.dp,
+                                contentDescription = branding.appName ?: strings.appTitle
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

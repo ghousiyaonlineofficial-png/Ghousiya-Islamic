@@ -293,6 +293,8 @@ class GhousiyaViewModel(
                 if (!resolvedTheme.isNullOrBlank()) {
                     prefsStore.setSuperAdminThemeId(resolvedTheme)
                 }
+                val logo = branding.logoUrl?.trim() ?: ""
+                prefsStore.setCachedBrandLogoUrl(logo)
             }
         }
 

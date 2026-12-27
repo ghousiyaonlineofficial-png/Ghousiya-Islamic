@@ -51,7 +51,8 @@ data class LocalUserPrefs(
     val lastPushedCommunityMsgKey: String = "",
     val lastNotifiedUpdateVersionCode: Int = 0,
     val dismissedUpdateVersionCode: Int = 0,
-    val superAdminThemeId: String = ""
+    val superAdminThemeId: String = "",
+    val cachedBrandLogoUrl: String = ""
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -94,6 +95,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val DISMISSED_UPDATE_VERSION = intPreferencesKey("dismissed_update_version")
         val TRACKED_APP_INSTALL = booleanPreferencesKey("tracked_app_install")
         val SUPER_ADMIN_THEME_ID = stringPreferencesKey("super_admin_theme_id")
+        val CACHED_BRAND_LOGO_URL = stringPreferencesKey("cached_brand_logo_url")
     }
 
     val prefsFlow: Flow<LocalUserPrefs> = context.ghousiyaDataStore.data.map { p ->
@@ -134,7 +136,8 @@ class UserPreferencesDataStore(private val context: Context) {
             lastPushedCommunityMsgKey = p[Keys.LAST_PUSHED_COMMUNITY_MSG_KEY] ?: "",
             lastNotifiedUpdateVersionCode = p[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0,
             dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_VERSION] ?: 0,
-            superAdminThemeId = p[Keys.SUPER_ADMIN_THEME_ID] ?: ""
+            superAdminThemeId = p[Keys.SUPER_ADMIN_THEME_ID] ?: "",
+            cachedBrandLogoUrl = p[Keys.CACHED_BRAND_LOGO_URL] ?: ""
         )
     }
 
@@ -311,6 +314,17 @@ class UserPreferencesDataStore(private val context: Context) {
         context.ghousiyaDataStore.edit {
             if (it[Keys.SUPER_ADMIN_THEME_ID] != clean) {
                 it[Keys.SUPER_ADMIN_THEME_ID] = clean
+            }
+        }
+    }
+
+    suspend fun setCachedBrandLogoUrl(logoUrl: String) {
+        val clean = logoUrl.trim()
+        context.ghousiyaDataStore.edit {
+            if (clean.isEmpty()) {
+                it.remove(Keys.CACHED_BRAND_LOGO_URL)
+            } else if (it[Keys.CACHED_BRAND_LOGO_URL] != clean) {
+                it[Keys.CACHED_BRAND_LOGO_URL] = clean
             }
         }
     }

@@ -172,26 +172,62 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.35fr) minmax(280px, 0.9fr)", gap: 18, alignItems: "start" }}>
         <form onSubmit={handleSave} className="card" style={{ padding: 20, display: "grid", gap: 14 }}>
-          <h3 style={{ margin: 0 }}>Platform Identity &amp; Logo</h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <h3 style={{ margin: 0 }}>Platform Identity &amp; Default App Icon</h3>
+            <span style={{ fontSize: 12, padding: "3px 8px", borderRadius: 8, background: logoUrl ? "#DCFCE7" : "#FEF3C7", color: logoUrl ? "#166534" : "#92400E", fontWeight: 700 }}>
+              {logoUrl ? "✓ Custom Icon Active (Default)" : "ℹ Standard Default Emblem"}
+            </span>
+          </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 14, padding: 12, borderRadius: 12, background: "#F8FAFC", border: "1px solid rgba(15,23,42,0.08)" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16, padding: 14, borderRadius: 12, background: "#F8FAFC", border: "1px solid rgba(15,23,42,0.08)" }}>
             {logoUrl ? (
-              <img src={logoUrl} alt="Brand logo" style={{ width: 68, height: 68, borderRadius: 16, objectFit: "cover", border: "2px solid #D4AF37" }} />
+              <img src={logoUrl} alt="Brand logo" style={{ width: 72, height: 72, borderRadius: 18, objectFit: "cover", border: "2px solid #D4AF37", boxShadow: "0 2px 8px rgba(0,0,0,0.1)" }} />
             ) : (
-              <div style={{ width: 68, height: 68, borderRadius: 16, background: "#064E3B", color: "#FCD34D", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 22 }}>
-                GI
+              <div style={{ width: 72, height: 72, borderRadius: 18, background: "linear-gradient(135deg, #064E3B, #022C22)", color: "#FCD34D", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 24, border: "2px solid #D4AF37" }}>
+                🕌
               </div>
             )}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <label className="btn btn-primary btn-sm" style={{ cursor: "pointer" }}>
-                <ImagePlus size={15} /> {uploading ? "Uploading..." : logoUrl ? "Change Logo" : "Upload Logo"}
-                <input type="file" accept="image/*" hidden disabled={uploading} onChange={handleLogoUpload} />
-              </label>
-              {logoUrl && (
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => setLogoUrl(null)}>
-                  <Trash2 size={14} /> Remove Logo
-                </button>
-              )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 240 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <label className="btn btn-primary btn-sm" style={{ cursor: "pointer" }}>
+                  <ImagePlus size={15} /> {uploading ? "Uploading..." : logoUrl ? "Change Icon" : "Upload Icon"}
+                  <input type="file" accept="image/*" hidden disabled={uploading} onChange={handleLogoUpload} />
+                </label>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    style={{ color: "#DC2626", borderColor: "#FCA5A5" }}
+                    onClick={() => {
+                      setLogoUrl(null);
+                      onNotify("Icon removed! Save Branding to restore default platform emblem.");
+                    }}
+                  >
+                    <Trash2 size={14} /> Delete / Reset Icon
+                  </button>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <input
+                  type="text"
+                  placeholder="Or paste direct Image URL / Drive Link"
+                  value={logoUrl || ""}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    if (!raw) {
+                      setLogoUrl(null);
+                    } else if (extractDriveFileId(raw)) {
+                      setLogoUrl(toDriveDownloadUrl(raw) || raw);
+                    } else {
+                      setLogoUrl(raw);
+                    }
+                  }}
+                  style={{ fontSize: 12, padding: "5px 8px", borderRadius: 8, border: "1px solid #CBD5E1", width: "100%" }}
+                />
+              </div>
+              <span style={{ fontSize: 11, color: "#64748B" }}>
+                Yeh icon/logo tamam Android App, Web App aur Admin Panels par default show hoga. Delete karne par default emblem restore ho jaye ga.
+              </span>
             </div>
           </div>
 
