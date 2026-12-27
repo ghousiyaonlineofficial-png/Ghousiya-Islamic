@@ -80,7 +80,7 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
         let best = areas[0];
         let bestDist = Infinity;
         for (const a of areas) {
-          if (!a.latitude && !a.longitude) continue;
+          if (typeof a.latitude !== "number" || typeof a.longitude !== "number") continue;
           const d = haversineKm(la, ln, a.latitude, a.longitude);
           if (d < bestDist) {
             bestDist = d;
@@ -179,7 +179,7 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
     setAreaId(newAreaId);
     const area = areas.find((a) => a.id === newAreaId);
     if (!area) return;
-    if (area.latitude || area.longitude) {
+    if (typeof area.latitude === "number" && typeof area.longitude === "number" && (area.latitude !== 0 || area.longitude !== 0)) {
       setLat(area.latitude);
       setLng(area.longitude);
       markerRef.current?.setLatLng([area.latitude, area.longitude]);
