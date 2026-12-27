@@ -17,7 +17,7 @@ interface AboutUsManagerProps {
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
-  collectionName?: "about_sections" | "terms_sections";
+  collectionName?: "about_sections" | "terms_sections" | "home_sections";
   heading?: string;
   subtitle?: string;
   itemLabel?: string;

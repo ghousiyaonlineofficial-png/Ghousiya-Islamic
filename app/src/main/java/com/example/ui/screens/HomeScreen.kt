@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,12 +82,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.AppUpdateSettings
 import com.example.data.BrandingSettings
+import com.example.data.HomeSection
 import com.example.data.LiveBanner
 import com.example.data.LocalUserPrefs
 import com.example.ui.components.BrandLogoImage
 import com.example.ui.components.LanguageToggleChip
 import com.example.ui.components.SmartImage
+import com.example.ui.components.isUpdateAvailable
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
@@ -114,7 +118,10 @@ fun HomeScreen(
     globalHijriOffset: Int,
     unreadAnnouncementCount: Int = 0,
     banners: List<LiveBanner> = emptyList(),
+    homeSections: List<HomeSection> = emptyList(),
     branding: BrandingSettings = BrandingSettings(),
+    appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
+    onOpenUpdateDialog: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onOpenMasjids: () -> Unit,
     onOpenPrayerTimings: () -> Unit,
@@ -382,6 +389,53 @@ fun HomeScreen(
             }
         }
 
+        // Live App Update banner when a newer build is configured by Super Admin
+        if (isUpdateAvailable(appUpdateSettings)) {
+            item(key = "app_update_banner") {
+                val verName = appUpdateSettings.latestVersionName?.takeIf { it.isNotBlank() }
+                    ?: "${appUpdateSettings.latestVersionCode}.0"
+                Surface(
+                    onClick = onOpenUpdateDialog,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 12.dp)
+                        .testTag("home_update_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = if (strings.isUrdu) "نیا اپ ڈیٹ" else "New Update",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (strings.isUrdu) "نیا ورژن v$verName دستیاب ہے" else "New Update v$verName Available",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = if (strings.isUrdu) "اپ ڈیٹ کرنے کے لیے ٹیپ کریں" else "Tap to view details & update now",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Next prayer summary card overlapping bottom slightly
         item {
             AnimatedVisibility(
@@ -519,6 +573,72 @@ fun HomeScreen(
                         }
                         if (pair.size == 1) {
                             Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (homeSections.isNotEmpty()) {
+            item(key = "home_custom_sections") {
+                Spacer(Modifier.height(22.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    homeSections.forEach { section ->
+                        val titleText = if (strings.isUrdu) {
+                            section.titleUr?.trim()?.takeIf { it.isNotEmpty() } ?: section.titleEn
+                        } else {
+                            section.titleEn
+                        }
+                        val contentText = if (strings.isUrdu) {
+                            section.contentUr?.trim()?.takeIf { it.isNotEmpty() } ?: section.contentEn
+                        } else {
+                            section.contentEn
+                        }
+                        val safeImg = section.imageUrl?.trim()?.takeIf {
+                            it.startsWith("https://") || it.startsWith("data:image/")
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                            tonalElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_custom_section_card")
+                        ) {
+                            Column {
+                                if (safeImg != null) {
+                                    SmartImage(
+                                        model = safeImg,
+                                        contentDescription = titleText,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(168.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = titleText,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = contentText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }

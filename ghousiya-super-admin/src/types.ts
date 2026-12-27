@@ -375,8 +375,24 @@ export interface AboutSectionRecord {
   updatedAt?: Timestamp | null;
 }
 
+export interface AppUpdateSettings {
+  updateEnabled?: boolean;
+  latestVersionCode?: number;
+  latestVersionName?: string | null;
+  minSupportedVersionCode?: number;
+  forceUpdate?: boolean;
+  updateTitle?: string | null;
+  updateMessage?: string | null;
+  updateNotesEn?: string | null;
+  updateNotesUr?: string | null;
+  updateUrl?: string | null;
+  updatedBy?: string | null;
+  updatedAt?: Timestamp | null;
+}
+
 export type SuperTab =
   | "overview"
+  | "home_page"
   | "users"
   | "area_admins"
   | "areas"
@@ -389,5 +405,6 @@ export type SuperTab =
   | "community"
   | "themes"
   | "branding"
+  | "app_update"
   | "quran"
   | "audit";

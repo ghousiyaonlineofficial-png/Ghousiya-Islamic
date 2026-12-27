@@ -30,8 +30,10 @@ import {
   LocateFixed,
   LogIn,
   LogOut,
+  MapPin,
   Megaphone,
   MessageSquare,
+  Navigation,
   Pin,
   Plus,
   Search,
@@ -52,6 +54,7 @@ import { ToolsTab } from "./components/ToolsTab";
 import { auth, db, googleProvider, isFirebaseConfigured } from "./firebase";
 import type {
   AboutSectionRecord,
+  AppUpdateSettings,
   AreaItem,
   BrandingSettings,
   CommunityGroupRecord,
@@ -93,6 +96,25 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function getNextPrayerInfo(m: Masjid, ur: boolean): { key: string; label: string; time: string } {
+  const now = new Date();
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const list = [
+    { key: "fajr", label: ur ? "فجر" : "Fajr", time: m.fajr },
+    { key: "zuhr", label: ur ? "ظہر" : "Zuhr", time: m.zuhr },
+    { key: "asr", label: ur ? "عصر" : "Asr", time: m.asr },
+    { key: "maghrib", label: ur ? "مغرب" : "Maghrib", time: m.maghrib },
+    { key: "isha", label: ur ? "عشاء" : "Isha", time: m.isha },
+  ];
+  for (const p of list) {
+    const parts = (p.time || "").split(":").map(Number);
+    if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+      if (parts[0] * 60 + parts[1] >= nowMins) return p;
+    }
+  }
+  return list[0];
+}
+
 export default function App() {
   const [lang, setLang] = useState<Language>(() => (localStorage.getItem(LANG_KEY) === "ur" ? "ur" : "en"));
   const ur = lang === "ur";
@@ -105,6 +127,8 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const [branding, setBranding] = useState<BrandingSettings>({});
+  const [appUpdate, setAppUpdate] = useState<AppUpdateSettings>({});
+  const [homeSections, setHomeSections] = useState<AboutSectionRecord[]>([]);
   const [aboutSections, setAboutSections] = useState<AboutSectionRecord[]>([]);
   const [termsSections, setTermsSections] = useState<AboutSectionRecord[]>([]);
   const [globalHijriOffset, setGlobalHijriOffset] = useState<number>(0);
@@ -176,7 +200,8 @@ export default function App() {
   const brandLogo = safeImage(branding.logoUrl);
   const apkUrl = safeHttps(branding.androidApkUrl);
   const playStoreUrl = safeHttps(branding.playStoreUrl);
-  const primaryDownloadUrl = apkUrl || playStoreUrl;
+  const liveUpdateUrl = safeHttps(appUpdate.updateUrl) || playStoreUrl || apkUrl;
+  const primaryDownloadUrl = liveUpdateUrl;
   const websiteUrl = safeHttps(branding.websiteUrl);
   const superAdminUrl = safeHttps(branding.superAdminUrl) || "https://gen-lang-client-0636850362.web.app";
   const areaAdminUrl = safeHttps(branding.areaAdminUrl) || "https://ghousiya-area-admin-786.web.app";
@@ -196,6 +221,11 @@ export default function App() {
       onSnapshot(
         doc(db, "app_settings", "branding"),
         (snap) => setBranding(snap.exists() ? (snap.data() as BrandingSettings) : {}),
+        () => {}
+      ),
+      onSnapshot(
+        doc(db, "app_settings", "app_update"),
+        (snap) => setAppUpdate(snap.exists() ? (snap.data() as AppUpdateSettings) : {}),
         () => {}
       ),
       onSnapshot(
@@ -271,6 +301,16 @@ export default function App() {
           if (rows.length > 0) setSelectedGroupId((prev) => prev || rows[0].id);
         },
         () => setGroups([])
+      ),
+      onSnapshot(
+        query(collection(db, "home_sections"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<AboutSectionRecord, "id">) }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          setHomeSections(rows);
+        },
+        () => setHomeSections([])
       ),
       onSnapshot(
         query(collection(db, "about_sections"), where("active", "==", true)),
@@ -507,6 +547,39 @@ export default function App() {
         </div>
       )}
 
+      {appUpdate.updateEnabled && (appUpdate.latestVersionCode ?? 1) > 1 && liveUpdateUrl && (
+        <div
+          className="announcement-bar"
+          style={{
+            background: "linear-gradient(90deg, var(--primary-dark, #0b3b24), var(--primary, #0f5132))",
+            color: "#ffffff",
+            borderBottom: "1px solid rgba(255,255,255,0.16)",
+          }}
+        >
+          <div className="announcement-inner" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Smartphone size={16} />
+              <strong>
+                {ur
+                  ? `نیا اینڈرائیڈ اپ ڈیٹ v${appUpdate.latestVersionName || appUpdate.latestVersionCode}`
+                  : `New Android Update v${appUpdate.latestVersionName || appUpdate.latestVersionCode}`}
+              </strong>
+              {appUpdate.updateTitle ? <span>— {appUpdate.updateTitle}</span> : null}
+            </span>
+            <a
+              href={liveUpdateUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-gold btn-sm"
+              style={{ padding: "5px 12px" }}
+            >
+              <Download size={14} />
+              {ur ? "ابھی اپ ڈیٹ کریں" : "Get Update"}
+            </a>
+          </div>
+        </div>
+      )}
+
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand-group">
@@ -703,6 +776,29 @@ export default function App() {
               </div>
             </section>
 
+            {homeSections.length > 0 && (
+              <section style={{ marginTop: 18 }}>
+                <div className="home-sections-grid">
+                  {homeSections.map((sec) => {
+                    const secTitle = ur && sec.titleUr?.trim() ? sec.titleUr : sec.titleEn;
+                    const secContent = ur && sec.contentUr?.trim() ? sec.contentUr : sec.contentEn;
+                    const secImg = safeImage(sec.imageUrl);
+                    return (
+                      <article key={sec.id} className="card home-custom-card">
+                        {secImg && <img src={secImg} alt={secTitle} className="home-custom-img" />}
+                        <div className="home-custom-body">
+                          <h3 style={{ margin: "0 0 6px", fontSize: "1.12rem", color: "var(--emerald-900)" }}>{secTitle}</h3>
+                          <p style={{ margin: 0, color: "var(--muted)", whiteSpace: "pre-line", fontSize: "0.92rem" }}>
+                            {secContent}
+                          </p>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             <section className="card" style={{ marginTop: 18, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
               <div>
                 <h2 className="section-title" style={{ margin: "0 0 4px" }}>
@@ -799,31 +895,79 @@ export default function App() {
             {filteredMasjids.length === 0 ? (
               <div className="card empty-state">{ur ? "کوئی مسجد نہیں ملی۔" : "No masjids match your search."}</div>
             ) : (
-              <div className="grid-2">
+              <div className="masjid-arch-grid">
                 {filteredMasjids.map((m) => {
                   const photo = safeImage(m.photoUrl);
                   const dist = userCoords
                     ? haversineKm(userCoords[0], userCoords[1], m.latitude, m.longitude)
                     : null;
+                  const nextP = getNextPrayerInfo(m, ur);
+                  const prayers = [
+                    { key: "fajr", label: ur ? "فجر" : "Fajr", time: m.fajr },
+                    { key: "zuhr", label: ur ? "ظہر" : "Zuhr", time: m.zuhr },
+                    { key: "asr", label: ur ? "عصر" : "Asr", time: m.asr },
+                    { key: "maghrib", label: ur ? "مغرب" : "Maghrib", time: m.maghrib },
+                    { key: "isha", label: ur ? "عشاء" : "Isha", time: m.isha },
+                  ];
+                  const dirUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${m.latitude},${m.longitude}`)}`;
                   return (
-                    <article key={m.id} className="card">
-                      {photo && <img src={photo} alt={m.name} className="masjid-photo" />}
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                        <div>
-                          <h3 style={{ margin: "0 0 2px", fontSize: "1.05rem" }}>{m.name}</h3>
-                          <div style={{ fontSize: "0.84rem", color: "var(--muted)" }}>
-                            {m.areaName} • {m.address}
+                    <article key={m.id} className="masjid-arch-card">
+                      <div className="masjid-arch-hero">
+                        {photo ? (
+                          <img src={photo} alt={m.name} className="masjid-arch-img" />
+                        ) : (
+                          <div className="masjid-arch-placeholder" aria-hidden="true">
+                            <Landmark size={44} />
                           </div>
+                        )}
+                        <div className="masjid-arch-scrim" />
+                        <div className="masjid-float-row">
+                          <span className="masjid-float-pill masjid-float-next">
+                            {ur ? "اگلی نماز:" : "Next:"} {nextP.label} · {nextP.time}
+                          </span>
+                          {dist !== null && (
+                            <span className="masjid-float-pill masjid-float-dist">
+                              {dist.toFixed(1)} km
+                            </span>
+                          )}
                         </div>
-                        {dist !== null && <span className="pill pill-emerald">{dist.toFixed(1)} km</span>}
+                        <div className="masjid-arch-title-wrap">
+                          <span className="masjid-area-tag">{m.areaName}</span>
+                          <h3>{m.name}</h3>
+                        </div>
                       </div>
-                      <div className="timings-grid">
-                        <div className="timing-cell"><span>{ur ? "فجر" : "Fajr"}</span><strong>{m.fajr}</strong></div>
-                        <div className="timing-cell"><span>{ur ? "ظہر" : "Zuhr"}</span><strong>{m.zuhr}</strong></div>
-                        <div className="timing-cell"><span>{ur ? "عصر" : "Asr"}</span><strong>{m.asr}</strong></div>
-                        <div className="timing-cell"><span>{ur ? "مغرب" : "Maghrib"}</span><strong>{m.maghrib}</strong></div>
-                        <div className="timing-cell"><span>{ur ? "عشاء" : "Isha"}</span><strong>{m.isha}</strong></div>
-                        <div className="timing-cell"><span>{ur ? "جمعہ" : "Jummah"}</span><strong>{m.jummah || "—"}</strong></div>
+
+                      <div className="masjid-arch-body">
+                        <div className="masjid-addr-row">
+                          <MapPin size={14} style={{ flexShrink: 0, color: "var(--emerald-800)" }} />
+                          <span>{m.address}</span>
+                        </div>
+
+                        <div className="masjid-prayer-row">
+                          {prayers.map((p) => (
+                            <div
+                              key={p.key}
+                              className={`masjid-prayer-pill ${p.key === nextP.key ? "next" : ""}`}
+                            >
+                              <span>{p.label}</span>
+                              <strong>{p.time}</strong>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="masjid-arch-footer">
+                          <span className="masjid-jummah-chip">
+                            {ur ? "جمعہ:" : "Jummah:"} <strong>{m.jummah || "—"}</strong>
+                          </span>
+                          <a
+                            href={dirUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-emerald btn-sm"
+                          >
+                            <Navigation size={13} /> {ur ? "راستہ دیکھیں" : "Directions"}
+                          </a>
+                        </div>
                       </div>
                     </article>
                   );

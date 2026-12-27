@@ -76,12 +76,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
+import com.example.BuildConfig
+import com.example.data.AppUpdateSettings
 import com.example.data.AreaItem
 import com.example.data.BrandingSettings
 import com.example.data.LocalUserPrefs
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.performSignOut
+import com.example.ui.components.isUpdateAvailable
 import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.components.LanguageToggleChip
 import com.example.ui.i18n.LocalAppStrings
@@ -109,6 +112,7 @@ import com.example.ui.components.SmartImage
 import com.example.utils.ImageUploadHelper
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 
@@ -121,6 +125,8 @@ fun ProfileScreen(
     localPrefs: LocalUserPrefs,
     currentLanguage: String,
     branding: BrandingSettings = BrandingSettings(),
+    appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
+    onCheckForUpdates: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onSaveProfile: suspend (String, String?, String?, String?, String, String?, Boolean) -> Result<Unit>,
     onOpenMyRequests: () -> Unit,
@@ -761,6 +767,91 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // App Version & Check for Updates row
+            item {
+                val updateReady = isUpdateAvailable(appUpdateSettings)
+                val targetVersion = appUpdateSettings.latestVersionName?.takeIf { it.isNotBlank() }
+                    ?: "${appUpdateSettings.latestVersionCode}.0"
+                Surface(
+                    onClick = {
+                        if (updateReady) {
+                            onCheckForUpdates()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                if (strings.isUrdu) {
+                                    "آپ پہلے سے تازہ ترین ورژن v${BuildConfig.VERSION_NAME} استعمال کر رہے ہیں۔"
+                                } else {
+                                    "You are on the latest version (v${BuildConfig.VERSION_NAME})."
+                                },
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (updateReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (updateReady) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_check_update_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = if (strings.isUrdu) "اپ ڈیٹ چیک کریں" else "Check for Updates",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column {
+                                Text(
+                                    text = if (strings.isUrdu) "ایپ اپ ڈیٹ چیک کریں" else "Check for Updates",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = if (updateReady) {
+                                        if (strings.isUrdu) "نیا ورژن v$targetVersion دستیاب ہے"
+                                        else "New update v$targetVersion is available"
+                                    } else {
+                                        if (strings.isUrdu) "موجودہ ورژن v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                                        else "Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (updateReady) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = if (strings.isUrdu) "نیا" else "NEW",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
                             }
                         }
                     }

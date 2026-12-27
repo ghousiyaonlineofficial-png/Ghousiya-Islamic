@@ -293,6 +293,16 @@ service cloud.firestore {
         (!('areaAdminThemeId' in data) || data.areaAdminThemeId == null || (data.areaAdminThemeId is string && data.areaAdminThemeId.size() <= 40)) &&
         (!('webAppThemeId' in data) || data.webAppThemeId == null || (data.webAppThemeId is string && data.webAppThemeId.size() <= 40)) &&
         (!('androidThemeId' in data) || data.androidThemeId == null || (data.androidThemeId is string && data.androidThemeId.size() <= 40)) &&
+        (!('updateEnabled' in data) || data.updateEnabled is bool) &&
+        (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000)) &&
+        (!('latestVersionName' in data) || data.latestVersionName == null || (data.latestVersionName is string && data.latestVersionName.size() <= 40)) &&
+        (!('minSupportedVersionCode' in data) || (data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= 100000)) &&
+        (!('forceUpdate' in data) || data.forceUpdate is bool) &&
+        (!('updateTitle' in data) || data.updateTitle == null || (data.updateTitle is string && data.updateTitle.size() <= 120)) &&
+        (!('updateMessage' in data) || data.updateMessage == null || (data.updateMessage is string && data.updateMessage.size() <= 600)) &&
+        (!('updateNotesEn' in data) || data.updateNotesEn == null || (data.updateNotesEn is string && data.updateNotesEn.size() <= 1000)) &&
+        (!('updateNotesUr' in data) || data.updateNotesUr == null || (data.updateNotesUr is string && data.updateNotesUr.size() <= 1000)) &&
+        (!('updateUrl' in data) || data.updateUrl == null || data.updateUrl == '' || (data.updateUrl is string && data.updateUrl.size() <= 500 && data.updateUrl.matches('^https://.*'))) &&
         (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
     }
 
@@ -539,9 +549,9 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // --- Global App Settings (Super Admin write only; public read for global Hijri, notifications & branding) ---
+    // --- Global App Settings (Super Admin write only; public read for global Hijri, notifications, branding & app_update) ---
     match /app_settings/{settingId} {
-      allow get: if isValidId(settingId) && (settingId in ['hijri_global', 'notifications_global', 'branding'] || isSignedIn());
+      allow get: if isValidId(settingId) && (settingId in ['hijri_global', 'notifications_global', 'branding', 'app_update'] || isSignedIn());
       allow list: if isSuperAdmin();
       allow create, update: if isValidId(settingId) && isSuperAdmin() &&
         incoming().keys().hasOnly([
@@ -551,6 +561,8 @@ service cloud.firestore {
           'appName', 'tagline', 'logoUrl', 'supportEmail', 'supportPhone', 'websiteUrl',
           'androidApkUrl', 'playStoreUrl', 'webAppUrl', 'superAdminUrl', 'areaAdminUrl', 'termsUrl', 'privacyUrl', 'announcementBarText',
           'themeTemplateId', 'superAdminThemeId', 'areaAdminThemeId', 'webAppThemeId', 'androidThemeId',
+          'updateEnabled', 'latestVersionCode', 'latestVersionName', 'minSupportedVersionCode', 'forceUpdate',
+          'updateTitle', 'updateMessage', 'updateNotesEn', 'updateNotesUr', 'updateUrl',
           'updatedBy', 'updatedAt'
         ]) &&
         isValidAppSetting(incoming());
@@ -584,6 +596,18 @@ service cloud.firestore {
 
     // --- Public Terms & Conditions Sections (Super Admin CRUD; public read for active sections only) ---
     match /terms_sections/{sectionId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin();
+      allow create: if isValidId(sectionId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['titleEn', 'contentEn', 'order', 'active', 'createdAt', 'updatedAt']) &&
+        isValidAboutSection(incoming());
+      allow update: if isValidId(sectionId) && isSuperAdmin() &&
+        isValidAboutSection(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(sectionId) && isSuperAdmin();
+    }
+
+    // --- Public Home Page Sections (Super Admin CRUD; public read for active sections only) ---
+    match /home_sections/{sectionId} {
       allow get, list: if resource.data.active == true || isSuperAdmin();
       allow create: if isValidId(sectionId) && isSuperAdmin() &&
         incoming().keys().hasAll(['titleEn', 'contentEn', 'order', 'active', 'createdAt', 'updatedAt']) &&

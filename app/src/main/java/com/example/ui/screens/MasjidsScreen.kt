@@ -2,12 +2,18 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.pm.PackageManager
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,30 +23,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,12 +68,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.AreaItem
 import com.example.data.Masjid
 import com.example.data.UiState
@@ -65,12 +86,8 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.components.MasjidLeafletMapView
-import com.example.ui.components.StatusBadge
+import com.example.ui.components.SmartImage
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.Emerald100
-import com.example.ui.theme.Emerald800
-import com.example.ui.theme.Emerald950
-import com.example.ui.theme.Gold500
 import com.example.utils.LocationHelper
 import com.example.utils.TimeUtils
 import kotlinx.coroutines.launch
@@ -127,7 +144,6 @@ fun MasjidsScreen(
         }
     }
 
-    // Auto-detect geolocation immediately when viewing Nearby Masjids
     LaunchedEffect(Unit) {
         if (hasLocationPermission) {
             refreshUserLocation(recenterMap = true)
@@ -148,8 +164,8 @@ fun MasjidsScreen(
                 onClick = onSubmitNewMasjid,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text(strings.submitMasjid) },
-                containerColor = Gold500,
-                contentColor = Emerald950,
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.testTag("submit_masjid_fab")
             )
         }
@@ -172,7 +188,7 @@ fun MasjidsScreen(
                     placeholder = { Text(strings.searchMasjidHint) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("masjid_search_input")
@@ -347,93 +363,26 @@ fun MasjidsScreen(
                             contentPadding = PaddingValues(
                                 start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp
                             ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             items(filtered, key = { it.id }) { masjid ->
                                 val distKm = if (userLat != null && userLng != null) {
                                     TimeUtils.haversineDistanceKm(userLat!!, userLng!!, masjid.latitude, masjid.longitude)
                                 } else null
 
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 1.dp,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectMasjid(masjid) }
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            if (!masjid.photoUrl.isNullOrBlank()) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(54.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                ) {
-                                                    com.example.ui.components.SmartImage(
-                                                        model = masjid.photoUrl,
-                                                        contentDescription = masjid.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                }
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Text(
-                                                        text = masjid.name,
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    StatusBadge(status = masjid.status)
-                                                }
-                                                Spacer(Modifier.height(4.dp))
-                                                Text(
-                                                    text = "${masjid.areaName} • ${masjid.address}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        if (distKm != null) {
-                                            Spacer(Modifier.height(6.dp))
-                                            Surface(
-                                                color = Emerald100,
-                                                shape = RoundedCornerShape(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${TimeUtils.formatDistance(distKm)} ${strings.distanceAway}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Emerald800,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.height(10.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            MiniTimePill(strings.fajr, masjid.fajr)
-                                            MiniTimePill(strings.zuhr, masjid.zuhr)
-                                            MiniTimePill(strings.asr, masjid.asr)
-                                            MiniTimePill(strings.maghrib, masjid.maghrib)
-                                            MiniTimePill(strings.isha, masjid.isha)
+                                UniqueMasjidArchCard(
+                                    masjid = masjid,
+                                    distKm = distKm,
+                                    onClick = { onSelectMasjid(masjid) },
+                                    onDirections = {
+                                        runCatching {
+                                            val uri = Uri.parse(
+                                                "https://www.google.com/maps/search/?api=1&query=${masjid.latitude},${masjid.longitude}"
+                                            )
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                                         }
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -444,19 +393,342 @@ fun MasjidsScreen(
 }
 
 @Composable
-private fun MiniTimePill(label: String, time24h: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = TimeUtils.format12Hour(time24h).replace(" ", "\n"),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2
-        )
+private fun UniqueMasjidArchCard(
+    masjid: Masjid,
+    distKm: Double?,
+    onClick: () -> Unit,
+    onDirections: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val nextPrayer = remember(masjid.fajr, masjid.zuhr, masjid.asr, masjid.maghrib, masjid.isha) {
+        TimeUtils.nextPrayer(masjid.fajr, masjid.zuhr, masjid.asr, masjid.maghrib, masjid.isha)
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "masjid_card_scale"
+    )
+
+    val cardShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+
+    Surface(
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(cardShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onClick
+            )
+            .testTag("masjid_arch_card")
+    ) {
+        Column {
+            // Arch Hero Header with Photo or Theme Gradient + Floating Pills
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(152.dp)
+                    .background(primary)
+            ) {
+                val safePhoto = masjid.photoUrl?.trim()?.takeIf {
+                    it.startsWith("https://") || it.startsWith("data:image/")
+                }
+                if (safePhoto != null) {
+                    SmartImage(
+                        model = safePhoto,
+                        contentDescription = masjid.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(secondary.copy(alpha = 0.35f), primary)
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mosque,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.25f),
+                            modifier = Modifier.size(64.dp)
+                        )
+                    }
+                }
+
+                // Scrim for sharp readability
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.36f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.80f)
+                                )
+                            )
+                        )
+                )
+
+                // Top floating pills (Next Prayer + Distance)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (nextPrayer != null) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = secondary
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "${strings.prayerName(nextPrayer.key)} • ${TimeUtils.format12Hour(nextPrayer.time24h)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+
+                    if (distKm != null) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = TimeUtils.formatDistance(distKm),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom hero title + area tag + verified check
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = masjid.areaName.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = "Verified",
+                            tint = secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = masjid.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Card Body
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = masjid.address,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Active-highlighted 5-prayer timeline
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val itemsList = listOf(
+                        Triple("fajr", strings.fajr, masjid.fajr),
+                        Triple("zuhr", strings.zuhr, masjid.zuhr),
+                        Triple("asr", strings.asr, masjid.asr),
+                        Triple("maghrib", strings.maghrib, masjid.maghrib),
+                        Triple("isha", strings.isha, masjid.isha)
+                    )
+                    itemsList.forEach { (key, label, time24) ->
+                        ArchPrayerPill(
+                            label = label,
+                            time24h = time24,
+                            isNext = nextPrayer != null && key == nextPrayer.key,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+
+                // Footer strip: Jummah + Directions + Details Arrow
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (!masjid.jummah.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "${if (strings.isUrdu) "جمعہ" else "Jummah"}: ${TimeUtils.format12Hour(masjid.jummah)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(4.dp))
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDirections,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("masjid_directions_btn")
+                        ) {
+                            Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (strings.isUrdu) "راستہ" else "Directions",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = if (strings.isUrdu) "تفصیل دیکھیں" else "View details",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchPrayerPill(
+    label: String,
+    time24h: String,
+    isNext: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            width = if (isNext) 1.5.dp else 1.dp,
+            color = if (isNext) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        ),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = if (isNext) FontWeight.Bold else FontWeight.Medium,
+                color = if (isNext) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = TimeUtils.format12Hour(time24h).replace(" ", "\n"),
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                color = if (isNext) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 2
+            )
+        }
     }
 }

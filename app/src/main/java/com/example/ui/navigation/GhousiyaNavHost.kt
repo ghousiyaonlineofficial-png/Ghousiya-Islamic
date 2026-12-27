@@ -56,6 +56,9 @@ import com.example.data.UiState
 import com.example.data.UserPreferencesDataStore
 import com.example.data.isFirebaseConfigured
 import com.example.ui.GhousiyaViewModel
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.isForceUpdateRequired
+import com.example.ui.components.isUpdateAvailable
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityScreen
@@ -243,7 +246,14 @@ private fun GhousiyaMainContent(
     val globalNotif by vm.globalNotificationSettings.collectAsStateWithLifecycle()
     val systemNotificationsState by vm.systemNotifications.collectAsStateWithLifecycle()
     val liveBanners by vm.liveBanners.collectAsStateWithLifecycle()
+    val homeSections by vm.homeSections.collectAsStateWithLifecycle()
     val brandingSettings by vm.brandingSettings.collectAsStateWithLifecycle()
+    val appUpdateSettings by vm.appUpdateSettings.collectAsStateWithLifecycle()
+    val dismissedUpdateVersion by vm.dismissedUpdateVersionCode.collectAsStateWithLifecycle()
+    val updateAvailable = isUpdateAvailable(appUpdateSettings)
+    val forceUpdateRequired = isForceUpdateRequired(appUpdateSettings)
+    val showUpdateDialog = updateAvailable &&
+        (forceUpdateRequired || dismissedUpdateVersion < appUpdateSettings.latestVersionCode)
     val communitiesState by vm.communities.collectAsStateWithLifecycle()
     val communityGroupsState by vm.communityGroups.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadAnnouncementCount.collectAsStateWithLifecycle()
@@ -313,7 +323,10 @@ private fun GhousiyaMainContent(
                         globalHijriOffset = globalHijri.globalOffset.toInt(),
                         unreadAnnouncementCount = unreadCount,
                         banners = liveBanners,
+                        homeSections = homeSections,
                         branding = brandingSettings,
+                        appUpdateSettings = appUpdateSettings,
+                        onOpenUpdateDialog = { vm.reopenUpdatePrompt() },
                         onToggleLanguage = toggleLanguage,
                         onOpenMasjids = { navigateToTab(Routes.MASJIDS) },
                         onOpenPrayerTimings = {
@@ -433,6 +446,8 @@ private fun GhousiyaMainContent(
                             localPrefs = localPrefs,
                             currentLanguage = localPrefs.language,
                             branding = brandingSettings,
+                            appUpdateSettings = appUpdateSettings,
+                            onCheckForUpdates = { vm.reopenUpdatePrompt() },
                             onToggleLanguage = toggleLanguage,
                             onSaveProfile = { name, phone, areaId, areaName, lang, photoUrl, photoChanged ->
                                 vm.updateProfile(name, phone, areaId, areaName, lang, photoUrl, photoChanged)
@@ -598,6 +613,15 @@ private fun GhousiyaMainContent(
             ) { innerPadding ->
                 navHostContent(Modifier.padding(innerPadding))
             }
+        }
+
+        if (showUpdateDialog) {
+            AppUpdateDialog(
+                settings = appUpdateSettings,
+                branding = brandingSettings,
+                isUrdu = strings.isUrdu,
+                onDismiss = { vm.dismissUpdatePrompt(appUpdateSettings.latestVersionCode) }
+            )
         }
     }
     }

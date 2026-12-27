@@ -151,3 +151,17 @@ export interface CommunityMessageRecord {
   deleted: boolean;
   createdAt?: Timestamp | null;
 }
+
+export interface AppUpdateSettings {
+  updateEnabled?: boolean;
+  latestVersionCode?: number;
+  latestVersionName?: string | null;
+  minSupportedVersionCode?: number;
+  forceUpdate?: boolean;
+  updateTitle?: string | null;
+  updateMessage?: string | null;
+  updateNotesEn?: string | null;
+  updateNotesUr?: string | null;
+  updateUrl?: string | null;
+  updatedAt?: Timestamp | null;
+}

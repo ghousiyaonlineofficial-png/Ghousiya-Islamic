@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.data.AppUpdateSettings
 import com.example.data.AreaItem
 import com.example.data.BrandingSettings
 import com.example.data.Community
@@ -14,6 +15,7 @@ import com.example.data.CommunityMessage
 import com.example.data.GhousiyaRepository
 import com.example.data.GlobalHijriSettings
 import com.example.data.GlobalNotificationSettings
+import com.example.data.HomeSection
 import com.example.data.LiveBanner
 import com.example.data.LocalUserPrefs
 import com.example.data.Masjid
@@ -138,6 +140,30 @@ class GhousiyaViewModel(
                 initialValue = BrandingSettings()
             )
 
+    val appUpdateSettings: StateFlow<AppUpdateSettings> =
+        repository.observeAppUpdateSettings(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(AppUpdateSettings())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = AppUpdateSettings()
+            )
+
+    private val _dismissedUpdateVersionCode = MutableStateFlow(0)
+    val dismissedUpdateVersionCode: StateFlow<Int> = _dismissedUpdateVersionCode.asStateFlow()
+
+    fun dismissUpdatePrompt(versionCode: Int) {
+        _dismissedUpdateVersionCode.value = maxOf(_dismissedUpdateVersionCode.value, versionCode)
+    }
+
+    fun reopenUpdatePrompt() {
+        _dismissedUpdateVersionCode.value = 0
+    }
+
     val systemNotifications: StateFlow<UiState<List<SystemNotification>>> =
         repository.observeSystemNotifications(currentUserId)
             .toUiStateFlow("Failed to load announcements")
@@ -147,6 +173,19 @@ class GhousiyaViewModel(
             .map { list ->
                 list.filter { it.target == "all" || it.target == "users" }
             }
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val homeSections: StateFlow<List<HomeSection>> =
+        repository.observeHomeSections(currentUserId)
             .catch { error ->
                 val fsErr = findFirestoreException(error)
                 if (fsErr == null && error is CancellationException) throw error

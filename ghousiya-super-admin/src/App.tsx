@@ -10,6 +10,7 @@ import {
 import { collection, doc, getDocs, limit, onSnapshot, orderBy, query } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
+  ArrowUpCircle,
   Bell,
   BookOpenCheck,
   Building2,
@@ -18,6 +19,7 @@ import {
   CheckSquare,
   ClipboardList,
   Globe,
+  Home,
   KeyRound,
   LayoutDashboard,
   LayoutTemplate,
@@ -35,6 +37,8 @@ import {
 } from "lucide-react";
 import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError, SUPER_ADMIN_EMAIL } from "./firebase";
 import { SA_STRINGS } from "./i18n";
+import { AboutUsManager } from "./components/AboutUsManager";
+import { AppUpdateView } from "./components/AppUpdateView";
 import { AreaAdminsView } from "./components/AreaAdminsView";
 import { AreasView } from "./components/AreasView";
 import { BannersView } from "./components/BannersView";
@@ -47,6 +51,7 @@ import { ThemeTemplatesView } from "./components/ThemeTemplatesView";
 import { UsersView } from "./components/UsersView";
 import { applyThemeTemplate, resolvePanelThemeId } from "./utils/themeTemplates";
 import type {
+  AppUpdateSettings,
   AreaAdminRecord,
   AreaItem,
   AuditLogEntry,
@@ -106,6 +111,7 @@ export default function App() {
   const [communityGroups, setCommunityGroups] = useState<CommunityGroupRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [branding, setBranding] = useState<BrandingSettings>({});
+  const [appUpdateSettings, setAppUpdateSettings] = useState<AppUpdateSettings>({});
   const [hijriSettings, setHijriSettings] = useState<GlobalHijriSettings>({ globalOffset: 0, maxPersonalOffset: 2 });
   const [notifSettings, setNotifSettings] = useState<GlobalNotificationSettings>({
     notificationsEnabled: true,
@@ -293,6 +299,9 @@ export default function App() {
       onSnapshot(doc(db, "app_settings", "branding"), (snap) => {
         setBranding(snap.exists() ? (snap.data() as BrandingSettings) : {});
       }),
+      onSnapshot(doc(db, "app_settings", "app_update"), (snap) => {
+        setAppUpdateSettings(snap.exists() ? (snap.data() as AppUpdateSettings) : {});
+      }),
     ];
     return () => unsubs.forEach((u) => u());
   }, [user]);
@@ -440,6 +449,7 @@ export default function App() {
 
   const navItems: { id: SuperTab; label: string; icon: ReactNode; badge?: number }[] = [
     { id: "overview", label: t.navOverview, icon: <LayoutDashboard size={18} /> },
+    { id: "home_page", label: lang === "ur" ? "ہوم پیج" : "Home Page", icon: <Home size={18} /> },
     { id: "users", label: t.navUsers, icon: <UserCheck size={18} /> },
     { id: "area_admins", label: t.navAreaAdmins, icon: <Users size={18} />, badge: pendingAdminApps },
     { id: "areas", label: t.navAreas, icon: <MapPin size={18} /> },
@@ -453,6 +463,7 @@ export default function App() {
     { id: "quran", label: t.navQuran, icon: <BookOpenCheck size={18} /> },
     { id: "themes", label: lang === "ur" ? "تھیم ٹیمپلیٹس (12)" : "Themes (12)", icon: <LayoutTemplate size={18} /> },
     { id: "branding", label: t.navBranding, icon: <Palette size={18} /> },
+    { id: "app_update", label: lang === "ur" ? "ایپ اپ ڈیٹ" : "App Update", icon: <ArrowUpCircle size={18} /> },
     { id: "audit", label: t.navAudit, icon: <ClipboardList size={18} /> },
   ];
 
@@ -573,6 +584,28 @@ export default function App() {
             </>
           )}
 
+          {tab === "home_page" && (
+            <AboutUsManager
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+              collectionName="home_sections"
+              heading={lang === "ur" ? "ہوم پیج سیکشنز (شامل / ایڈٹ / اپ ڈیٹ / ڈیلیٹ)" : "Home Page Sections (Add / Edit / Update / Delete)"}
+              subtitle={
+                lang === "ur"
+                  ? "پبلک ویب پینل اور اینڈرائیڈ ایپ کے ہوم پیج پر لائیو کارڈز، اعلانات اور خصوصی معلومات شامل، تبدیل یا حذف کریں۔"
+                  : "Manage custom Home Page cards, welcome messages, notices, and images live on both Public Web Panel & Android App."
+              }
+              itemLabel="Home page section"
+              auditActionPrefix="HOME_SECTION"
+              titlePlaceholderEn="e.g. Friday Jummah Reminder"
+              titlePlaceholderUr="مثلاً: جمعہ مبارک کی خصوصی یاد دہانی"
+              contentPlaceholderEn="Write full details to display on the Home Page..."
+              contentPlaceholderUr="ہوم پیج پر دکھانے کے لیے مکمل تفصیل لکھیں..."
+              emptyText="Abhi koi Home Page section add nahi hua. Oopar form se pehla section add karein."
+            />
+          )}
+
           {tab === "users" && (
             <UsersView users={users} areas={areas} submissions={submissions} timingRequests={timingRequests} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
           )}
@@ -655,6 +688,17 @@ export default function App() {
 
           {tab === "branding" && (
             <BrandingView branding={branding} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+          )}
+
+          {tab === "app_update" && (
+            <AppUpdateView
+              settings={appUpdateSettings}
+              branding={branding}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              lang={lang}
+              onNotify={notify}
+            />
           )}
 
           {tab === "audit" && <AuditView logs={auditLogs} />}

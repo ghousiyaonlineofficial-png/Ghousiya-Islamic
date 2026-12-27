@@ -448,6 +448,40 @@ class GhousiyaRepository(
         )
     }
 
+    fun observeAppUpdateSettings(userId: String?): Flow<AppUpdateSettings> = flow {
+        val path = "app_settings/app_update"
+        emitAll(
+            db.collection("app_settings").document("app_update")
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        AppUpdateSettings(
+                            updateEnabled = snapshot.getBoolean("updateEnabled") ?: false,
+                            latestVersionCode = (snapshot.getLong("latestVersionCode") ?: 1L).toInt().coerceIn(1, 100000),
+                            latestVersionName = snapshot.getString("latestVersionName"),
+                            minSupportedVersionCode = (snapshot.getLong("minSupportedVersionCode") ?: 1L).toInt().coerceIn(1, 100000),
+                            forceUpdate = snapshot.getBoolean("forceUpdate") ?: false,
+                            updateTitle = snapshot.getString("updateTitle"),
+                            updateMessage = snapshot.getString("updateMessage"),
+                            updateNotesEn = snapshot.getString("updateNotesEn"),
+                            updateNotesUr = snapshot.getString("updateNotesUr"),
+                            updateUrl = snapshot.getString("updateUrl"),
+                            updatedAt = snapshot.getTimestamp(
+                                "updatedAt",
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        )
+                    } else {
+                        AppUpdateSettings()
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
     // --- System Notifications (Announcements / Community Alerts; public read-only) ---
     fun observeSystemNotifications(userId: String?): Flow<List<SystemNotification>> = flow {
         val path = "system_notifications"
@@ -482,6 +516,26 @@ class GhousiyaRepository(
                         compareByDescending<LiveBanner> { it.priority }
                             .thenByDescending { it.createdAt?.seconds ?: 0L }
                     )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- Home Page Custom Sections (Super Admin CRUD; public read when active == true) ---
+    fun observeHomeSections(userId: String?): Flow<List<HomeSection>> = flow {
+        val path = "home_sections"
+        emitAll(
+            db.collection("home_sections")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        HomeSection::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.order }
                 }
                 .catch { error ->
                     logStreamErrorIfActive(error, OperationType.LIST, path, userId)

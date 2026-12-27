@@ -330,3 +330,34 @@ data class BrandingSettings(
     val androidThemeId: String? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class HomeSection(
+    @DocumentId val id: String = "",
+    val titleEn: String = "",
+    val titleUr: String? = null,
+    val contentEn: String = "",
+    val contentUr: String? = null,
+    val imageUrl: String? = null,
+    val order: Int = 0,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppUpdateSettings(
+    val updateEnabled: Boolean = false,
+    val latestVersionCode: Int = 1,
+    val latestVersionName: String? = null,
+    val minSupportedVersionCode: Int = 1,
+    val forceUpdate: Boolean = false,
+    val updateTitle: String? = null,
+    val updateMessage: String? = null,
+    val updateNotesEn: String? = null,
+    val updateNotesUr: String? = null,
+    val updateUrl: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

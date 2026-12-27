@@ -750,3 +750,219 @@ body,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* === Custom Home Sections === */
+.home-sections-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.home-custom-card {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.home-custom-img {
+  width: 100%;
+  height: 170px;
+  object-fit: cover;
+  display: block;
+}
+
+.home-custom-body {
+  padding: 18px;
+}
+
+/* === Unique Crescent Arch Nearby Masjid Layout === */
+.masjid-arch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 18px;
+  margin-top: 14px;
+}
+
+.masjid-arch-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 26px 26px var(--radius) var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  animation: ghFadeUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.masjid-arch-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--gold-500);
+  box-shadow: 0 14px 32px rgba(4, 40, 29, 0.14);
+}
+
+.masjid-arch-hero {
+  position: relative;
+  height: 168px;
+  background: linear-gradient(135deg, var(--emerald-950), var(--emerald-800));
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 14px;
+  overflow: hidden;
+}
+
+.masjid-arch-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.masjid-arch-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.26);
+  background:
+    radial-gradient(circle at 50% 10%, rgba(212, 166, 58, 0.28), transparent 55%),
+    linear-gradient(145deg, var(--emerald-950), var(--emerald-800));
+}
+
+.masjid-arch-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(4, 24, 18, 0.42) 0%, rgba(4, 24, 18, 0.12) 45%, rgba(4, 24, 18, 0.88) 100%);
+}
+
+.masjid-float-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.masjid-float-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+}
+
+.masjid-float-next {
+  background: var(--gold-500);
+  color: var(--emerald-950);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+
+.masjid-float-dist {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.masjid-arch-title-wrap {
+  position: relative;
+  z-index: 2;
+  color: #ffffff;
+}
+
+.masjid-area-tag {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gold-400);
+  margin-bottom: 2px;
+}
+
+.masjid-arch-title-wrap h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.masjid-arch-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.masjid-addr-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+.masjid-prayer-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.masjid-prayer-pill {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 7px 4px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.masjid-prayer-pill span {
+  font-size: 0.68rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.masjid-prayer-pill strong {
+  font-size: 0.78rem;
+  color: var(--emerald-900);
+  font-weight: 700;
+}
+
+.masjid-prayer-pill.next {
+  background: linear-gradient(145deg, var(--emerald-950), var(--emerald-800));
+  border-color: var(--gold-500);
+  transform: translateY(-2px);
+  box-shadow: 0 5px 14px rgba(4, 40, 29, 0.18);
+}
+
+.masjid-prayer-pill.next span {
+  color: var(--gold-400);
+}
+
+.masjid-prayer-pill.next strong {
+  color: #ffffff;
+}
+
+.masjid-arch-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.masjid-jummah-chip {
+  font-size: 0.8rem;
+  color: var(--emerald-900);
+  background: var(--gold-100);
+  border: 1px solid rgba(212, 166, 58, 0.45);
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+
