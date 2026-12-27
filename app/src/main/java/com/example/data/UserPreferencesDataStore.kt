@@ -41,7 +41,14 @@ data class LocalUserPrefs(
     val globalZuhrAllowed: Boolean = true,
     val globalAsrAllowed: Boolean = true,
     val globalMaghribAllowed: Boolean = true,
-    val globalIshaAllowed: Boolean = true
+    val globalIshaAllowed: Boolean = true,
+    val ringtoneEnabled: Boolean = true,
+    val communityMsgNotifEnabled: Boolean = true,
+    val prayerRingtoneUri: String = "",
+    val notifRingtoneUri: String = "",
+    val communityRingtoneUri: String = "",
+    val lastSeenCommunityMsgSec: Long = 0L,
+    val lastPushedCommunityMsgKey: String = ""
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -73,6 +80,13 @@ class UserPreferencesDataStore(private val context: Context) {
         val GLOBAL_ASR_ALLOWED = booleanPreferencesKey("global_asr_allowed")
         val GLOBAL_MAGHRIB_ALLOWED = booleanPreferencesKey("global_maghrib_allowed")
         val GLOBAL_ISHA_ALLOWED = booleanPreferencesKey("global_isha_allowed")
+        val RINGTONE_ENABLED = booleanPreferencesKey("ringtone_enabled")
+        val COMMUNITY_MSG_NOTIF_ENABLED = booleanPreferencesKey("community_msg_notif_enabled")
+        val PRAYER_RINGTONE_URI = stringPreferencesKey("prayer_ringtone_uri")
+        val NOTIF_RINGTONE_URI = stringPreferencesKey("notif_ringtone_uri")
+        val COMMUNITY_RINGTONE_URI = stringPreferencesKey("community_ringtone_uri")
+        val LAST_SEEN_COMMUNITY_MSG_SEC = androidx.datastore.preferences.core.longPreferencesKey("last_seen_community_msg_sec")
+        val LAST_PUSHED_COMMUNITY_MSG_KEY = stringPreferencesKey("last_pushed_community_msg_key")
     }
 
     val prefsFlow: Flow<LocalUserPrefs> = context.ghousiyaDataStore.data.map { p ->
@@ -103,7 +117,14 @@ class UserPreferencesDataStore(private val context: Context) {
             globalZuhrAllowed = p[Keys.GLOBAL_ZUHR_ALLOWED] ?: true,
             globalAsrAllowed = p[Keys.GLOBAL_ASR_ALLOWED] ?: true,
             globalMaghribAllowed = p[Keys.GLOBAL_MAGHRIB_ALLOWED] ?: true,
-            globalIshaAllowed = p[Keys.GLOBAL_ISHA_ALLOWED] ?: true
+            globalIshaAllowed = p[Keys.GLOBAL_ISHA_ALLOWED] ?: true,
+            ringtoneEnabled = p[Keys.RINGTONE_ENABLED] ?: true,
+            communityMsgNotifEnabled = p[Keys.COMMUNITY_MSG_NOTIF_ENABLED] ?: true,
+            prayerRingtoneUri = p[Keys.PRAYER_RINGTONE_URI] ?: "",
+            notifRingtoneUri = p[Keys.NOTIF_RINGTONE_URI] ?: "",
+            communityRingtoneUri = p[Keys.COMMUNITY_RINGTONE_URI] ?: "",
+            lastSeenCommunityMsgSec = p[Keys.LAST_SEEN_COMMUNITY_MSG_SEC] ?: 0L,
+            lastPushedCommunityMsgKey = p[Keys.LAST_PUSHED_COMMUNITY_MSG_KEY] ?: ""
         )
     }
 
@@ -186,6 +207,34 @@ class UserPreferencesDataStore(private val context: Context) {
             val current = it[Keys.LAST_SEEN_NOTIFICATION_SEC] ?: 0L
             if (epochSec > current) {
                 it[Keys.LAST_SEEN_NOTIFICATION_SEC] = epochSec
+            }
+        }
+    }
+
+    suspend fun setRingtoneEnabled(enabled: Boolean) {
+        context.ghousiyaDataStore.edit { it[Keys.RINGTONE_ENABLED] = enabled }
+    }
+
+    suspend fun setCommunityMsgNotifEnabled(enabled: Boolean) {
+        context.ghousiyaDataStore.edit { it[Keys.COMMUNITY_MSG_NOTIF_ENABLED] = enabled }
+    }
+
+    suspend fun setRingtoneUri(kind: String, uri: String) {
+        context.ghousiyaDataStore.edit {
+            when (kind) {
+                "prayer" -> it[Keys.PRAYER_RINGTONE_URI] = uri
+                "announcement" -> it[Keys.NOTIF_RINGTONE_URI] = uri
+                "community" -> it[Keys.COMMUNITY_RINGTONE_URI] = uri
+            }
+        }
+    }
+
+    suspend fun setLastPushedCommunityMessage(key: String, epochSec: Long) {
+        context.ghousiyaDataStore.edit {
+            it[Keys.LAST_PUSHED_COMMUNITY_MSG_KEY] = key
+            val current = it[Keys.LAST_SEEN_COMMUNITY_MSG_SEC] ?: 0L
+            if (epochSec > current) {
+                it[Keys.LAST_SEEN_COMMUNITY_MSG_SEC] = epochSec
             }
         }
     }

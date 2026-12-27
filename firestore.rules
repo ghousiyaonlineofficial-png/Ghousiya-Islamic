@@ -129,6 +129,7 @@ service cloud.firestore {
         data.canManageArea is bool &&
         data.canViewReports is bool &&
         data.canViewActivityHistory is bool &&
+        (!('canSharePoster' in data) || data.canSharePoster is bool) &&
         (!('activationDate' in data) || data.activationDate == null || (data.activationDate is string && data.activationDate.size() <= 40)) &&
         (!('invitedBy' in data) || data.invitedBy == null || (data.invitedBy is string && data.invitedBy.size() <= 128)) &&
         (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 160)) &&
@@ -157,12 +158,25 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidAreaBounds(bounds) {
+      return bounds is map &&
+        bounds.keys().hasAll(['south', 'north', 'west', 'east']) &&
+        bounds.keys().hasOnly(['south', 'north', 'west', 'east']) &&
+        bounds.south is number && bounds.south >= -90 && bounds.south <= 90 &&
+        bounds.north is number && bounds.north >= -90 && bounds.north <= 90 &&
+        bounds.west is number && bounds.west >= -180 && bounds.west <= 180 &&
+        bounds.east is number && bounds.east >= -180 && bounds.east <= 180 &&
+        bounds.south <= bounds.north;
+    }
+
     function isValidArea(data) {
       return data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120 &&
         data.nameUr is string && data.nameUr.size() >= 1 && data.nameUr.size() <= 120 &&
         data.city is string && data.city.size() >= 1 && data.city.size() <= 100 &&
         data.country is string && data.country.size() >= 1 && data.country.size() <= 100 &&
         isValidCoord(data.latitude, data.longitude) &&
+        (!('bounds' in data) || data.bounds == null || isValidAreaBounds(data.bounds)) &&
+        (!('boundaryGeoJson' in data) || data.boundaryGeoJson == null || (data.boundaryGeoJson is string && data.boundaryGeoJson.size() <= 60000)) &&
         data.active is bool &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -260,6 +274,25 @@ service cloud.firestore {
         (!('arabicOnlyVerified' in data) || data.arabicOnlyVerified is bool) &&
         (!('checksumSha256' in data) || (data.checksumSha256 is string && data.checksumSha256.size() <= 128)) &&
         (!('published' in data) || data.published is bool) &&
+        (!('appName' in data) || data.appName == null || (data.appName is string && data.appName.size() <= 80)) &&
+        (!('tagline' in data) || data.tagline == null || (data.tagline is string && data.tagline.size() <= 160)) &&
+        isValidPhotoUrl(data, 'logoUrl') &&
+        (!('supportEmail' in data) || data.supportEmail == null || (data.supportEmail is string && data.supportEmail.size() <= 160)) &&
+        (!('supportPhone' in data) || data.supportPhone == null || (data.supportPhone is string && data.supportPhone.size() <= 40)) &&
+        (!('websiteUrl' in data) || data.websiteUrl == null || data.websiteUrl == '' || (data.websiteUrl is string && data.websiteUrl.size() <= 300 && data.websiteUrl.matches('^https://.*'))) &&
+        (!('androidApkUrl' in data) || data.androidApkUrl == null || data.androidApkUrl == '' || (data.androidApkUrl is string && data.androidApkUrl.size() <= 500 && data.androidApkUrl.matches('^https://.*'))) &&
+        (!('playStoreUrl' in data) || data.playStoreUrl == null || data.playStoreUrl == '' || (data.playStoreUrl is string && data.playStoreUrl.size() <= 500 && data.playStoreUrl.matches('^https://.*'))) &&
+        (!('webAppUrl' in data) || data.webAppUrl == null || data.webAppUrl == '' || (data.webAppUrl is string && data.webAppUrl.size() <= 500 && data.webAppUrl.matches('^https://.*'))) &&
+        (!('superAdminUrl' in data) || data.superAdminUrl == null || data.superAdminUrl == '' || (data.superAdminUrl is string && data.superAdminUrl.size() <= 500 && data.superAdminUrl.matches('^https://.*'))) &&
+        (!('areaAdminUrl' in data) || data.areaAdminUrl == null || data.areaAdminUrl == '' || (data.areaAdminUrl is string && data.areaAdminUrl.size() <= 500 && data.areaAdminUrl.matches('^https://.*'))) &&
+        (!('termsUrl' in data) || data.termsUrl == null || data.termsUrl == '' || (data.termsUrl is string && data.termsUrl.size() <= 500 && data.termsUrl.matches('^https://.*'))) &&
+        (!('privacyUrl' in data) || data.privacyUrl == null || data.privacyUrl == '' || (data.privacyUrl is string && data.privacyUrl.size() <= 500 && data.privacyUrl.matches('^https://.*'))) &&
+        (!('announcementBarText' in data) || data.announcementBarText == null || (data.announcementBarText is string && data.announcementBarText.size() <= 200)) &&
+        (!('themeTemplateId' in data) || data.themeTemplateId == null || (data.themeTemplateId is string && data.themeTemplateId.size() <= 40)) &&
+        (!('superAdminThemeId' in data) || data.superAdminThemeId == null || (data.superAdminThemeId is string && data.superAdminThemeId.size() <= 40)) &&
+        (!('areaAdminThemeId' in data) || data.areaAdminThemeId == null || (data.areaAdminThemeId is string && data.areaAdminThemeId.size() <= 40)) &&
+        (!('webAppThemeId' in data) || data.webAppThemeId == null || (data.webAppThemeId is string && data.webAppThemeId.size() <= 40)) &&
+        (!('androidThemeId' in data) || data.androidThemeId == null || (data.androidThemeId is string && data.androidThemeId.size() <= 40)) &&
         (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
     }
 
@@ -350,11 +383,11 @@ service cloud.firestore {
 
     // --- Areas (Super Admin creates/deletes; Area Admin with canManageArea can update name/coords only) ---
     match /areas/{areaId} {
-      allow get: if isSignedIn() && isValidId(areaId);
-      allow list: if isSignedIn() && (resource.data.active == true || isSuperAdmin());
+      allow get: if isValidId(areaId) && (resource.data.active == true || isSuperAdmin());
+      allow list: if resource.data.active == true || isSuperAdmin();
       allow create: if isValidId(areaId) && isSuperAdmin() &&
         incoming().keys().hasAll(['nameEn', 'nameUr', 'city', 'country', 'latitude', 'longitude', 'active', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['nameEn', 'nameUr', 'city', 'country', 'latitude', 'longitude', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['nameEn', 'nameUr', 'city', 'country', 'latitude', 'longitude', 'bounds', 'boundaryGeoJson', 'active', 'createdAt', 'updatedAt']) &&
         isValidArea(incoming());
       allow update: if isValidId(areaId) && isValidArea(incoming()) &&
         incoming().createdAt == existing().createdAt &&
@@ -369,8 +402,8 @@ service cloud.firestore {
 
     // --- Approved Public Masjids (Granular per-permission enforcement) ---
     match /masjids/{masjidId} {
-      allow get: if isSignedIn() && isValidId(masjidId) && (resource.data.status == 'approved' || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.status == 'approved' || isSuperAdmin());
+      allow get: if isValidId(masjidId) && (resource.data.status == 'approved' || isSuperAdmin());
+      allow list: if resource.data.status == 'approved' || isSuperAdmin();
 
       allow create: if isValidId(masjidId) &&
         isSignedIn() &&
@@ -471,10 +504,9 @@ service cloud.firestore {
 
     // --- Ramadan Calendars (Permission-gated for Area Admins; public Android app sees approved ONLY) ---
     match /ramadan_calendars/{calendarId} {
-      allow get: if isValidId(calendarId) && isSignedIn() &&
+      allow get: if isValidId(calendarId) &&
         (resource.data.status == 'approved' || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canManageRamadan') || hasAreaPermission(resource.data.areaId, 'canViewReports'));
-      allow list: if isSignedIn() &&
-        (resource.data.status == 'approved' || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canManageRamadan') || hasAreaPermission(resource.data.areaId, 'canViewReports'));
+      allow list: if resource.data.status == 'approved' || isSuperAdmin() || hasAreaPermission(resource.data.areaId, 'canManageRamadan') || hasAreaPermission(resource.data.areaId, 'canViewReports');
 
       allow create: if isValidId(calendarId) &&
         isSignedIn() &&
@@ -507,24 +539,64 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // --- Global App Settings (Super Admin write only) ---
+    // --- Global App Settings (Super Admin write only; public read for global Hijri, notifications & branding) ---
     match /app_settings/{settingId} {
-      allow get: if isValidId(settingId) && isSignedIn();
+      allow get: if isValidId(settingId) && (settingId in ['hijri_global', 'notifications_global', 'branding'] || isSignedIn());
       allow list: if isSuperAdmin();
       allow create, update: if isValidId(settingId) && isSuperAdmin() &&
         incoming().keys().hasOnly([
           'globalOffset', 'maxPersonalOffset',
           'notificationsEnabled', 'fajrAllowed', 'zuhrAllowed', 'asrAllowed', 'maghribAllowed', 'ishaAllowed', 'ramadanNotificationsAllowed',
           'sourceId', 'sourceUrl', 'surahCount', 'paraCount', 'ayahCount', 'arabicOnlyVerified', 'checksumSha256', 'published',
+          'appName', 'tagline', 'logoUrl', 'supportEmail', 'supportPhone', 'websiteUrl',
+          'androidApkUrl', 'playStoreUrl', 'webAppUrl', 'superAdminUrl', 'areaAdminUrl', 'termsUrl', 'privacyUrl', 'announcementBarText',
+          'themeTemplateId', 'superAdminThemeId', 'areaAdminThemeId', 'webAppThemeId', 'androidThemeId',
           'updatedBy', 'updatedAt'
         ]) &&
         isValidAppSetting(incoming());
       allow delete: if isValidId(settingId) && isSuperAdmin();
     }
 
-    // --- System & Area Notifications (Super Admin write only; signed-in read) ---
+    // --- Public About Us Sections (Super Admin CRUD; public read for active sections only) ---
+    function isValidAboutSection(data) {
+      return data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 120 &&
+        (!('titleUr' in data) || data.titleUr == null || (data.titleUr is string && data.titleUr.size() <= 120)) &&
+        data.contentEn is string && data.contentEn.size() >= 2 && data.contentEn.size() <= 4000 &&
+        (!('contentUr' in data) || data.contentUr == null || (data.contentUr is string && data.contentUr.size() <= 4000)) &&
+        isValidPhotoUrl(data, 'imageUrl') &&
+        data.order is int && data.order >= 0 && data.order <= 999 &&
+        data.active is bool &&
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /about_sections/{sectionId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin();
+      allow create: if isValidId(sectionId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['titleEn', 'contentEn', 'order', 'active', 'createdAt', 'updatedAt']) &&
+        isValidAboutSection(incoming());
+      allow update: if isValidId(sectionId) && isSuperAdmin() &&
+        isValidAboutSection(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(sectionId) && isSuperAdmin();
+    }
+
+    // --- Public Terms & Conditions Sections (Super Admin CRUD; public read for active sections only) ---
+    match /terms_sections/{sectionId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin();
+      allow create: if isValidId(sectionId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['titleEn', 'contentEn', 'order', 'active', 'createdAt', 'updatedAt']) &&
+        isValidAboutSection(incoming());
+      allow update: if isValidId(sectionId) && isSuperAdmin() &&
+        isValidAboutSection(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(sectionId) && isSuperAdmin();
+    }
+
+    // --- System & Area Notifications (Super Admin write only; public read for official announcements) ---
     match /system_notifications/{notificationId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if true;
       allow create, update: if isValidId(notificationId) && isSuperAdmin() &&
         incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
         incoming().body is string && incoming().body.size() >= 2 && incoming().body.size() <= 600 &&
@@ -536,6 +608,180 @@ service cloud.firestore {
         incoming().deliveryStatus in ['queued', 'published', 'sent', 'failed'] &&
         isValidTimestamp(incoming().createdAt);
       allow delete: if isValidId(notificationId) && isSuperAdmin();
+    }
+
+    // --- Live Advertising Banners (Super Admin write only; active banners readable by users & area admins) ---
+    function isValidBanner(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        (!('subtitle' in data) || data.subtitle == null || (data.subtitle is string && data.subtitle.size() <= 240)) &&
+        isValidPhotoUrl(data, 'imageUrl') &&
+        (!('ctaText' in data) || data.ctaText == null || (data.ctaText is string && data.ctaText.size() <= 40)) &&
+        (!('linkUrl' in data) || data.linkUrl == null || data.linkUrl == '' ||
+          (data.linkUrl is string && data.linkUrl.size() <= 500 && data.linkUrl.matches('^https://.*'))) &&
+        data.target in ['all', 'users', 'area_admins'] &&
+        data.active is bool &&
+        data.priority is int && data.priority >= 0 && data.priority <= 100 &&
+        (!('createdBy' in data) || data.createdBy == null || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /banners/{bannerId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin();
+      allow create: if isValidId(bannerId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['title', 'target', 'active', 'priority', 'createdAt', 'updatedAt']) &&
+        isValidBanner(incoming());
+      allow update: if isValidId(bannerId) && isSuperAdmin() &&
+        isValidBanner(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(bannerId) && isSuperAdmin();
+    }
+
+    // --- WhatsApp-Style Communities (Super Admin creates/runs & promotes any user to Admin) ---
+    function isCommunityAdmin(communityId) {
+      return isSignedIn() &&
+        communityId is string &&
+        exists(/databases/$(database)/documents/communities/$(communityId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/communities/$(communityId)).data.adminUids;
+    }
+
+    function isGroupAdmin(groupData) {
+      return isSignedIn() &&
+        (
+          ('adminUids' in groupData && groupData.adminUids is list && request.auth.uid in groupData.adminUids) ||
+          isCommunityAdmin(groupData.communityId)
+        );
+    }
+
+    function isValidStringList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function isValidCommunity(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 300)) &&
+        isValidPhotoUrl(data, 'iconUrl') &&
+        isValidStringList(data.adminUids, 50) &&
+        (!('adminEmails' in data) || isValidStringList(data.adminEmails, 50)) &&
+        data.active is bool &&
+        (!('createdBy' in data) || data.createdBy == null || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCommunityGroup(data) {
+      return data.communityId is string && data.communityId.size() >= 1 && data.communityId.size() <= 128 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 240)) &&
+        isValidPhotoUrl(data, 'iconUrl') &&
+        data.groupType in ['announcement', 'chat'] &&
+        isValidStringList(data.adminUids, 50) &&
+        data.adminsOnly is bool &&
+        (!('lastMessageText' in data) || data.lastMessageText == null || (data.lastMessageText is string && data.lastMessageText.size() <= 200)) &&
+        (!('lastMessageSender' in data) || data.lastMessageSender == null || (data.lastMessageSender is string && data.lastMessageSender.size() <= 80)) &&
+        (!('lastMessageAt' in data) || data.lastMessageAt == null || isValidTimestamp(data.lastMessageAt)) &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCommunityMessage(data) {
+      return data.communityId is string && data.communityId.size() >= 1 && data.communityId.size() <= 128 &&
+        data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 128 &&
+        data.senderUid is string && data.senderUid == request.auth.uid &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+        isValidPhotoUrl(data, 'senderPhotoUrl') &&
+        data.senderRole in ['super_admin', 'community_admin', 'member'] &&
+        data.text is string && data.text.size() <= 2000 &&
+        isValidPhotoUrl(data, 'imageUrl') &&
+        (data.text.size() > 0 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() > 0)) &&
+        data.pinned is bool &&
+        data.deleted is bool &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    match /communities/{communityId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin() ||
+        (isSignedIn() && request.auth.uid in resource.data.adminUids);
+      allow create: if isValidId(communityId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['name', 'adminUids', 'active', 'createdAt', 'updatedAt']) &&
+        isValidCommunity(incoming());
+      allow update: if isValidId(communityId) &&
+        isValidCommunity(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isSuperAdmin() ||
+          (isSignedIn() && request.auth.uid in existing().adminUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(communityId) && isSuperAdmin();
+    }
+
+    match /community_groups/{groupId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin() ||
+        (isSignedIn() && request.auth.uid in resource.data.adminUids);
+      allow create: if isValidId(groupId) &&
+        incoming().keys().hasAll(['communityId', 'name', 'groupType', 'adminUids', 'adminsOnly', 'active', 'createdAt', 'updatedAt']) &&
+        isValidCommunityGroup(incoming()) &&
+        (isSuperAdmin() || isCommunityAdmin(incoming().communityId));
+      allow update: if isValidId(groupId) &&
+        isValidCommunityGroup(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().communityId == existing().communityId &&
+        (
+          isSuperAdmin() ||
+          (isGroupAdmin(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'iconUrl', 'adminsOnly', 'lastMessageText', 'lastMessageSender', 'lastMessageAt', 'updatedAt'
+            ])) ||
+          (isSignedIn() && existing().active == true && existing().adminsOnly == false && existing().groupType == 'chat' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSender', 'lastMessageAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(groupId) && (isSuperAdmin() || isCommunityAdmin(existing().communityId));
+    }
+
+    match /community_messages/{messageId} {
+      allow get, list: if resource.data.deleted == false || isSuperAdmin();
+      allow create: if isValidId(messageId) &&
+        isSignedIn() &&
+        incoming().keys().hasAll(['communityId', 'groupId', 'senderUid', 'senderName', 'senderRole', 'text', 'pinned', 'deleted', 'createdAt']) &&
+        isValidCommunityMessage(incoming()) &&
+        exists(/databases/$(database)/documents/community_groups/$(incoming().groupId)) &&
+        get(/databases/$(database)/documents/community_groups/$(incoming().groupId)).data.communityId == incoming().communityId &&
+        (
+          (isSuperAdmin() && incoming().senderRole == 'super_admin') ||
+          (isGroupAdmin(get(/databases/$(database)/documents/community_groups/$(incoming().groupId)).data) &&
+            incoming().senderRole == 'community_admin') ||
+          (get(/databases/$(database)/documents/community_groups/$(incoming().groupId)).data.active == true &&
+            get(/databases/$(database)/documents/community_groups/$(incoming().groupId)).data.adminsOnly == false &&
+            get(/databases/$(database)/documents/community_groups/$(incoming().groupId)).data.groupType == 'chat' &&
+            incoming().senderRole == 'member' &&
+            incoming().pinned == false &&
+            incoming().deleted == false)
+        );
+      allow update: if isValidId(messageId) &&
+        isSignedIn() &&
+        incoming().communityId == existing().communityId &&
+        incoming().groupId == existing().groupId &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'deleted'])) ||
+          (exists(/databases/$(database)/documents/community_groups/$(existing().groupId)) &&
+            isGroupAdmin(get(/databases/$(database)/documents/community_groups/$(existing().groupId)).data) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'deleted'])) ||
+          (existing().senderUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['deleted']) &&
+            incoming().deleted == true)
+        );
+      allow delete: if isValidId(messageId) &&
+        isSignedIn() &&
+        (
+          isSuperAdmin() ||
+          existing().senderUid == request.auth.uid ||
+          (exists(/databases/$(database)/documents/community_groups/$(existing().groupId)) &&
+            isGroupAdmin(get(/databases/$(database)/documents/community_groups/$(existing().groupId)).data))
+        );
     }
   }
 }

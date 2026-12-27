@@ -20,10 +20,14 @@ import {
   Globe,
   KeyRound,
   LayoutDashboard,
+  LayoutTemplate,
   Lock,
   LogOut,
   MapPin,
+  Megaphone,
   Menu,
+  MessageSquare,
+  Palette,
   Shield,
   UserCheck,
   Users,
@@ -33,17 +37,26 @@ import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError, 
 import { SA_STRINGS } from "./i18n";
 import { AreaAdminsView } from "./components/AreaAdminsView";
 import { AreasView } from "./components/AreasView";
+import { BannersView } from "./components/BannersView";
+import { BrandingView } from "./components/BrandingView";
+import { CommunityView } from "./components/CommunityView";
 import { ApprovalsView, MasjidsView } from "./components/MasjidsAndApprovalsView";
 import { HijriCalendarView, NotificationsView, QuranManagementView } from "./components/NotificationsAndQuranView";
 import { AuditView, RamadanView } from "./components/RamadanSettingsAuditView";
+import { ThemeTemplatesView } from "./components/ThemeTemplatesView";
 import { UsersView } from "./components/UsersView";
+import { applyThemeTemplate, resolvePanelThemeId } from "./utils/themeTemplates";
 import type {
   AreaAdminRecord,
   AreaItem,
   AuditLogEntry,
+  BrandingSettings,
+  CommunityGroupRecord,
+  CommunityRecord,
   GlobalHijriSettings,
   GlobalNotificationSettings,
   Language,
+  LiveBannerRecord,
   Masjid,
   MasjidSubmission,
   QuranSourceSettings,
@@ -74,6 +87,7 @@ export default function App() {
   const [authMessage, setAuthMessage] = useState<string | null>(null);
 
   const [tab, setTab] = useState<SuperTab>("overview");
+  const [preselectedAreaId, setPreselectedAreaId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
@@ -87,7 +101,11 @@ export default function App() {
   const [ramadanCalendars, setRamadanCalendars] = useState<RamadanCalendar[]>([]);
   const [ramadanVersions, setRamadanVersions] = useState<RamadanCalendarVersion[]>([]);
   const [sentNotifications, setSentNotifications] = useState<SystemNotificationRecord[]>([]);
+  const [banners, setBanners] = useState<LiveBannerRecord[]>([]);
+  const [communities, setCommunities] = useState<CommunityRecord[]>([]);
+  const [communityGroups, setCommunityGroups] = useState<CommunityGroupRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [branding, setBranding] = useState<BrandingSettings>({});
   const [hijriSettings, setHijriSettings] = useState<GlobalHijriSettings>({ globalOffset: 0, maxPersonalOffset: 2 });
   const [notifSettings, setNotifSettings] = useState<GlobalNotificationSettings>({
     notificationsEnabled: true,
@@ -114,6 +132,10 @@ export default function App() {
     document.documentElement.dir = lang === "ur" ? "rtl" : "ltr";
     localStorage.setItem(LANG_KEY, lang);
   }, [lang]);
+
+  useEffect(() => {
+    applyThemeTemplate(resolvePanelThemeId(branding, "super_admin"));
+  }, [branding.themeTemplateId, branding.superAdminThemeId]);
 
   const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
 
@@ -242,6 +264,20 @@ export default function App() {
       onSnapshot(query(collection(db, "system_notifications"), orderBy("createdAt", "desc"), limit(50)), (s) =>
         setSentNotifications(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SystemNotificationRecord, "id">) })))
       ),
+      onSnapshot(collection(db, "banners"), (s) => {
+        const list = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LiveBannerRecord, "id">) }));
+        list.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+        setBanners(list);
+      }),
+      onSnapshot(collection(db, "communities"), (s) => {
+        const list = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityRecord, "id">) }));
+        list.sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+        setCommunities(list);
+      }),
+      onSnapshot(collection(db, "community_groups"), (s) => {
+        const list = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityGroupRecord, "id">) }));
+        setCommunityGroups(list);
+      }),
       onSnapshot(query(collection(db, "audit_logs"), orderBy("createdAt", "desc"), limit(200)), (s) =>
         setAuditLogs(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLogEntry, "id">) })))
       ),
@@ -253,6 +289,9 @@ export default function App() {
       }),
       onSnapshot(doc(db, "app_settings", "quran_source"), (snap) => {
         if (snap.exists()) setQuranSettings(snap.data() as QuranSourceSettings);
+      }),
+      onSnapshot(doc(db, "app_settings", "branding"), (snap) => {
+        setBranding(snap.exists() ? (snap.data() as BrandingSettings) : {});
       }),
     ];
     return () => unsubs.forEach((u) => u());
@@ -409,14 +448,27 @@ export default function App() {
     { id: "ramadan", label: t.navRamadan, icon: <Calendar size={18} /> },
     { id: "hijri", label: t.navHijri, icon: <CalendarDays size={18} /> },
     { id: "notifications", label: t.navNotifications, icon: <Bell size={18} /> },
+    { id: "banners", label: t.navBanners, icon: <Megaphone size={18} /> },
+    { id: "community", label: t.navCommunity, icon: <MessageSquare size={18} /> },
     { id: "quran", label: t.navQuran, icon: <BookOpenCheck size={18} /> },
+    { id: "themes", label: lang === "ur" ? "تھیم ٹیمپلیٹس (12)" : "Themes (12)", icon: <LayoutTemplate size={18} /> },
+    { id: "branding", label: t.navBranding, icon: <Palette size={18} /> },
     { id: "audit", label: t.navAudit, icon: <ClipboardList size={18} /> },
   ];
+
+  const brandName = branding.appName?.trim() || t.brandTitle;
+  const brandTagline = branding.tagline?.trim() || t.panelTitle;
+  const brandLogo = branding.logoUrl?.trim() && (branding.logoUrl.startsWith("https://") || branding.logoUrl.startsWith("data:image/")) ? branding.logoUrl.trim() : null;
 
   return (
     <>
       <div className="mobile-topbar">
-        <strong className="brand-title">{t.brandTitle}</strong>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {brandLogo ? (
+            <img src={brandLogo} alt={brandName} style={{ width: 28, height: 28, borderRadius: 8, objectFit: "cover", border: "1px solid rgba(255,255,255,0.35)" }} />
+          ) : null}
+          <strong className="brand-title">{brandName}</strong>
+        </div>
         <div className="actions-row">
           <button className="btn btn-outline btn-sm" style={{ color: "#fff", borderColor: "rgba(255,255,255,0.3)" }} onClick={toggleLanguage}>
             <Globe size={14} /> {t.langSwitch}
@@ -429,9 +481,14 @@ export default function App() {
 
       <div className="shell">
         <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
-          <div className="brand">
-            <div className="brand-title">{t.brandTitle}</div>
-            <div className="brand-sub">{t.panelTitle}</div>
+          <div className="brand" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {brandLogo ? (
+              <img src={brandLogo} alt={brandName} style={{ width: 38, height: 38, borderRadius: 10, objectFit: "cover", flexShrink: 0, border: "1px solid rgba(255,255,255,0.35)" }} />
+            ) : null}
+            <div style={{ minWidth: 0 }}>
+              <div className="brand-title">{brandName}</div>
+              <div className="brand-sub">{brandTagline}</div>
+            </div>
           </div>
 
           <nav className="nav-list">
@@ -461,7 +518,7 @@ export default function App() {
 
         <main className="main">
           {toast && <div className={`alert ${toast.isError ? "alert-error" : "alert-ok"}`}>{toast.msg}</div>}
-
+          <div key={tab} className="page-enter">
           {tab === "overview" && (
             <>
               <div className="page-header">
@@ -521,11 +578,29 @@ export default function App() {
           )}
 
           {tab === "area_admins" && (
-            <AreaAdminsView areaAdmins={areaAdmins} auditLogs={auditLogs} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+            <AreaAdminsView
+              areaAdmins={areaAdmins}
+              auditLogs={auditLogs}
+              areas={areas}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+              preselectedAreaId={preselectedAreaId}
+              onClearPreselect={() => setPreselectedAreaId(null)}
+            />
           )}
 
           {tab === "areas" && (
-            <AreasView areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+            <AreasView
+              areas={areas}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+              onAssignAdmin={(areaId) => {
+                setPreselectedAreaId(areaId);
+                setTab("area_admins");
+              }}
+            />
           )}
 
           {tab === "masjids" && (
@@ -548,11 +623,42 @@ export default function App() {
             <NotificationsView notifications={notifSettings} sentList={sentNotifications} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
           )}
 
+          {tab === "banners" && (
+            <BannersView banners={banners} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+          )}
+
+          {tab === "community" && (
+            <CommunityView
+              communities={communities}
+              groups={communityGroups}
+              users={users}
+              areaAdmins={areaAdmins}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+            />
+          )}
+
           {tab === "quran" && (
             <QuranManagementView quran={quranSettings} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
           )}
 
+          {tab === "themes" && (
+            <ThemeTemplatesView
+              branding={branding}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              lang={lang}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === "branding" && (
+            <BrandingView branding={branding} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+          )}
+
           {tab === "audit" && <AuditView logs={auditLogs} />}
+          </div>
         </main>
       </div>
     </>

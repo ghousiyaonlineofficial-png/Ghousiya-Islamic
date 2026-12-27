@@ -1,5 +1,95 @@
+const CLOUDINARY_CLOUD_NAME =
+  import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || "ahhs5h8y";
+const CLOUDINARY_UPLOAD_PRESET =
+  import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || "ml_default";
+const CLOUDINARY_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
+
 /**
- * Client-side JPEG image compression for Spark-tier Firestore storage.
+ * Resizes an image file in-browser and returns a JPEG Blob for fast HD uploads.
+ */
+async function resizeImageToBlob(
+  file: File,
+  maxDimension = 1280,
+  quality = 0.85
+): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read image file"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Failed to load image in browser"));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          return reject(new Error("Canvas context not available"));
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error("Failed to encode image blob"));
+          },
+          "image/jpeg",
+          quality
+        );
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Uploads an image to Cloudinary using the unsigned upload preset and returns its
+ * HTTPS `secure_url`. Falls back to a compact Firestore-safe JPEG Data URL if offline
+ * or if Cloudinary returns an error.
+ */
+export async function uploadImage(
+  file: File,
+  maxDimension = 1280
+): Promise<string> {
+  try {
+    const blob = await resizeImageToBlob(file, maxDimension, 0.85);
+    const formData = new FormData();
+    formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+    formData.append("file", blob, `ghousiya_${Date.now()}.jpg`);
+
+    const response = await fetch(CLOUDINARY_UPLOAD_URL, {
+      method: "POST",
+      body: formData,
+    });
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      throw new Error(`Cloudinary HTTP ${response.status}: ${errText}`);
+    }
+    const data = (await response.json()) as { secure_url?: string };
+    if (!data.secure_url || !data.secure_url.startsWith("https://")) {
+      throw new Error("Cloudinary response missing secure_url");
+    }
+    return data.secure_url;
+  } catch (err) {
+    console.warn("Cloudinary upload failed, falling back to data URL:", err);
+    return compressImageFileToDataUrl(file);
+  }
+}
+
+/**
+ * Client-side JPEG image compression fallback for Spark-tier Firestore storage.
  * Encodes image into data:image/jpeg;base64,... <= 240,000 chars.
  */
 export async function compressImageFileToDataUrl(

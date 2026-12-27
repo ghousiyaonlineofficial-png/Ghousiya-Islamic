@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
@@ -22,9 +22,20 @@ interface Props {
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
+  preselectedAreaId?: string | null;
+  onClearPreselect?: () => void;
 }
 
-export function AreaAdminsView({ areaAdmins, auditLogs, areas, actorUid, actorEmail, onNotify }: Props) {
+export function AreaAdminsView({
+  areaAdmins,
+  auditLogs,
+  areas,
+  actorUid,
+  actorEmail,
+  onNotify,
+  preselectedAreaId,
+  onClearPreselect,
+}: Props) {
   const [editing, setEditing] = useState<AreaAdminRecord | null>(null);
   const [historyAdmin, setHistoryAdmin] = useState<AreaAdminRecord | null>(null);
 
@@ -75,6 +86,21 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, actorUid, actorEm
     }
   };
 
+  useEffect(() => {
+    if (!preselectedAreaId) return;
+    const match = areas.find((a) => a.id === preselectedAreaId);
+    if (match) {
+      setEditing(null);
+      setAreaId(match.id);
+      setAreaName(match.nameEn);
+      setCity(match.city);
+      setCountry(match.country);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      onNotify(`Area "${match.nameEn}" selected — complete details below to add Area Admin.`);
+    }
+    onClearPreselect?.();
+  }, [preselectedAreaId, areas]);
+
   const startEdit = (admin: AreaAdminRecord) => {
     setEditing(admin);
     setEmail(admin.email);
@@ -93,6 +119,7 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, actorUid, actorEm
       canManageArea: admin.canManageArea === true,
       canViewReports: admin.canViewReports === true,
       canViewActivityHistory: admin.canViewActivityHistory === true,
+      canSharePoster: admin.canSharePoster === true,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -282,6 +309,7 @@ export function AreaAdminsView({ areaAdmins, auditLogs, areas, actorUid, actorEm
         canManageArea: patch.canManageArea ?? admin.canManageArea,
         canViewReports: patch.canViewReports ?? admin.canViewReports,
         canViewActivityHistory: patch.canViewActivityHistory ?? admin.canViewActivityHistory,
+        canSharePoster: patch.canSharePoster ?? (admin.canSharePoster === true),
       };
       let handled = false;
       if (functions) {

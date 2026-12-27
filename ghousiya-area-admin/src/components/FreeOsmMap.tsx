@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import type { AreaBounds } from "../types";
 
 // Declare Leaflet global type since it is loaded via CDN
 declare const L: any;
@@ -13,6 +14,18 @@ export interface MapMarkerItem {
   badge?: string;
 }
 
+export interface AreaBoundaryOverlay {
+  id: string;
+  label: string;
+  subtitle?: string;
+  lat?: number;
+  lng?: number;
+  bounds?: AreaBounds | null;
+  boundaryGeoJson?: string | null;
+  active?: boolean;
+  selected?: boolean;
+}
+
 interface FreeOsmMapProps {
   mode: "pick" | "overview";
   centerLat?: number;
@@ -24,6 +37,20 @@ interface FreeOsmMapProps {
   onLocationPicked?: (lat: number, lng: number) => void;
   markers?: MapMarkerItem[];
   onMarkerClick?: (id: string) => void;
+  areaBoundaries?: AreaBoundaryOverlay[];
+  fitBoundariesKey?: string;
+}
+
+function escapeHtml(text: string): string {
+  return String(text || "").replace(/[&<>"']/g, (ch) => {
+    const map: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return map[ch] || ch;
+  });
+}
+
+function safeImageUrl(val?: string | null): string | null {
+  const t = val?.trim();
+  return t && (t.startsWith("https://") || t.startsWith("data:image/")) ? t : null;
 }
 
 export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
@@ -37,11 +64,15 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   onLocationPicked,
   markers = [],
   onMarkerClick,
+  areaBoundaries = [],
+  fitBoundariesKey,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerGroupRef = useRef<any>(null);
+  const boundaryGroupRef = useRef<any>(null);
   const pickMarkerRef = useRef<any>(null);
+  const lastFitKeyRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!containerRef.current || typeof L === "undefined") return;
@@ -69,16 +100,18 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         }
       );
 
-      cartoVoyager.addTo(map);
+      osmLayer.addTo(map);
 
       L.control
         .layers({
-          "Carto Voyager": cartoVoyager,
           "OpenStreetMap Standard": osmLayer,
+          "Carto Voyager": cartoVoyager,
         })
         .addTo(map);
 
+      const boundaryGroup = L.layerGroup().addTo(map);
       const markerGroup = L.layerGroup().addTo(map);
+      boundaryGroupRef.current = boundaryGroup;
       markerGroupRef.current = markerGroup;
       mapInstanceRef.current = map;
 
@@ -112,9 +145,105 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   useEffect(() => {
     if (mode === "pick" && pickMarkerRef.current && pickedLat && pickedLng) {
       pickMarkerRef.current.setLatLng([pickedLat, pickedLng]);
-      mapInstanceRef.current?.panTo([pickedLat, pickedLng]);
+      if (areaBoundaries.length === 0) {
+        mapInstanceRef.current?.panTo([pickedLat, pickedLng]);
+      }
     }
-  }, [mode, pickedLat, pickedLng]);
+  }, [mode, pickedLat, pickedLng, areaBoundaries.length]);
+
+  // Highlight assigned area boundary only
+  useEffect(() => {
+    if (!boundaryGroupRef.current || !mapInstanceRef.current || typeof L === "undefined") return;
+    boundaryGroupRef.current.clearLayers();
+    let combinedBounds: any = null;
+
+    const extendBounds = (layerBounds: any) => {
+      if (!layerBounds || typeof layerBounds.isValid !== "function" || !layerBounds.isValid()) return;
+      combinedBounds = combinedBounds
+        ? combinedBounds.extend(layerBounds)
+        : L.latLngBounds(layerBounds.getSouthWest(), layerBounds.getNorthEast());
+    };
+
+    areaBoundaries.forEach((b) => {
+      const style = {
+        color: "#065f46",
+        weight: 3,
+        opacity: 0.95,
+        fillColor: "#10b981",
+        fillOpacity: 0.2,
+        dashArray: b.boundaryGeoJson ? undefined : "6, 4",
+      };
+
+      const popupHtml = `
+        <div style="font-family: inherit; font-size: 13px; line-height: 1.4; max-width: 240px;">
+          <div style="font-weight: 700; color: #064e3b; margin-bottom: 2px;">${escapeHtml(b.label)}</div>
+          ${b.subtitle ? `<div style="color: #64748b; font-size: 11px;">${escapeHtml(b.subtitle)}</div>` : ""}
+          <div style="margin-top: 4px; font-size: 10px; font-weight: 700; color: #065f46;">
+            Assigned Area Boundary
+          </div>
+        </div>
+      `;
+
+      let renderedLayer: any = null;
+
+      if (b.boundaryGeoJson) {
+        try {
+          const parsed = JSON.parse(b.boundaryGeoJson);
+          if (parsed && (parsed.type === "Polygon" || parsed.type === "MultiPolygon")) {
+            renderedLayer = L.geoJSON(parsed, { style: () => style });
+          }
+        } catch {
+          renderedLayer = null;
+        }
+      }
+
+      if (!renderedLayer && b.bounds) {
+        const { south, west, north, east } = b.bounds;
+        renderedLayer = L.rectangle(
+          [
+            [south, west],
+            [north, east],
+          ],
+          style
+        );
+      }
+
+      if (!renderedLayer && typeof b.lat === "number" && typeof b.lng === "number" && !Number.isNaN(b.lat) && !Number.isNaN(b.lng)) {
+        renderedLayer = L.circle([b.lat, b.lng], {
+          ...style,
+          radius: 1500,
+        });
+      }
+
+      if (renderedLayer) {
+        renderedLayer.bindPopup(popupHtml);
+        if (b.label) {
+          renderedLayer.bindTooltip(escapeHtml(b.label), {
+            direction: "center",
+            sticky: false,
+            opacity: 0.9,
+          });
+        }
+        boundaryGroupRef.current.addLayer(renderedLayer);
+        if (typeof renderedLayer.getBounds === "function") {
+          extendBounds(renderedLayer.getBounds());
+        }
+      }
+    });
+
+    const shouldFit =
+      combinedBounds &&
+      (fitBoundariesKey !== undefined
+        ? fitBoundariesKey !== lastFitKeyRef.current
+        : mode === "overview" || areaBoundaries.length === 1);
+
+    if (shouldFit) {
+      lastFitKeyRef.current = fitBoundariesKey;
+      try {
+        mapInstanceRef.current.fitBounds(combinedBounds, { padding: [28, 28], maxZoom: 15 });
+      } catch {}
+    }
+  }, [areaBoundaries, fitBoundariesKey, mode]);
 
   useEffect(() => {
     if (mode === "overview" && markerGroupRef.current && typeof L !== "undefined") {
@@ -123,21 +252,22 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
       markers.forEach((m) => {
         if (!m.lat || !m.lng) return;
+        const safeImg = safeImageUrl(m.photoUrl);
 
         const popupContent = `
           <div style="font-family: inherit; font-size: 13px; line-height: 1.4; max-width: 220px;">
             ${
-              m.photoUrl
+              safeImg
                 ? `<div style="width: 100%; height: 90px; margin-bottom: 8px; border-radius: 6px; overflow: hidden; background: #064e3b;">
-                     <img src="${m.photoUrl}" alt="${m.title}" style="width: 100%; height: 100%; object-fit: cover;" />
+                     <img src="${escapeHtml(safeImg)}" alt="${escapeHtml(m.title)}" style="width: 100%; height: 100%; object-fit: cover;" />
                    </div>`
                 : ""
             }
-            <div style="font-weight: 700; color: #064e3b; margin-bottom: 3px;">${m.title}</div>
-            ${m.subtitle ? `<div style="color: #64748b; font-size: 11px;">${m.subtitle}</div>` : ""}
+            <div style="font-weight: 700; color: #064e3b; margin-bottom: 3px;">${escapeHtml(m.title)}</div>
+            ${m.subtitle ? `<div style="color: #64748b; font-size: 11px;">${escapeHtml(m.subtitle)}</div>` : ""}
             ${
               m.badge
-                ? `<span style="display: inline-block; margin-top: 4px; padding: 2px 6px; font-size: 10px; font-weight: 600; border-radius: 99px; background: #ecfdf5; color: #047857;">${m.badge}</span>`
+                ? `<span style="display: inline-block; margin-top: 4px; padding: 2px 6px; font-size: 10px; font-weight: 600; border-radius: 99px; background: #ecfdf5; color: #047857;">${escapeHtml(m.badge)}</span>`
                 : ""
             }
           </div>
@@ -151,14 +281,14 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         validMarkers.push([m.lat, m.lng]);
       });
 
-      if (validMarkers.length > 0 && mapInstanceRef.current) {
+      if (areaBoundaries.length === 0 && validMarkers.length > 0 && mapInstanceRef.current) {
         try {
           const bounds = L.latLngBounds(validMarkers);
           mapInstanceRef.current.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
-        } catch (_) {}
+        } catch {}
       }
     }
-  }, [mode, markers]);
+  }, [mode, markers, areaBoundaries.length]);
 
   const handleUseGps = () => {
     if (!navigator.geolocation) {
@@ -183,11 +313,26 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   };
 
   const handleFitAll = () => {
-    if (markers.length > 0 && mapInstanceRef.current && typeof L !== "undefined") {
-      const valid = markers.filter((m) => m.lat && m.lng).map((m) => [m.lat, m.lng]);
-      if (valid.length > 0) {
-        mapInstanceRef.current.fitBounds(L.latLngBounds(valid), { padding: [30, 30] });
+    if (!mapInstanceRef.current || typeof L === "undefined") return;
+    let combined: any = null;
+    if (boundaryGroupRef.current && typeof boundaryGroupRef.current.eachLayer === "function") {
+      boundaryGroupRef.current.eachLayer((layer: any) => {
+        if (typeof layer.getBounds === "function") {
+          const lb = layer.getBounds();
+          if (lb && lb.isValid()) {
+            combined = combined ? combined.extend(lb) : L.latLngBounds(lb.getSouthWest(), lb.getNorthEast());
+          }
+        }
+      });
+    }
+    markers.forEach((m) => {
+      if (m.lat && m.lng) {
+        const pt = L.latLng(m.lat, m.lng);
+        combined = combined ? combined.extend(pt) : L.latLngBounds(pt, pt);
       }
+    });
+    if (combined) {
+      mapInstanceRef.current.fitBounds(combined, { padding: [30, 30], maxZoom: 15 });
     }
   };
 
@@ -215,7 +360,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
             📍 My Location (GPS)
           </button>
         )}
-        {mode === "overview" && markers.length > 1 && (
+        {(markers.length > 0 || areaBoundaries.length > 0) && (
           <button
             type="button"
             onClick={handleFitAll}
@@ -231,7 +376,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
               cursor: "pointer",
             }}
           >
-            🔍 Fit All ({markers.length})
+            🔍 Fit My Area
           </button>
         )}
       </div>

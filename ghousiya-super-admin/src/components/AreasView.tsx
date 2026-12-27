@@ -1,18 +1,20 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
-import { Edit3, MapPin, Plus, Save, Trash2, X } from "lucide-react";
+import { Edit3, MapPin, Plus, Save, Search, Trash2, UserPlus, X } from "lucide-react";
 import { db } from "../firebase";
-import type { AreaItem } from "../types";
-import { FreeOsmMap } from "./FreeOsmMap";
+import type { AreaBounds, AreaItem } from "../types";
+import { searchOsmAreas, type OsmAreaSearchResult } from "../utils/osmAreaSearch";
+import { type AreaBoundaryOverlay, FreeOsmMap } from "./FreeOsmMap";
 
 interface Props {
   areas: AreaItem[];
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
+  onAssignAdmin?: (areaId: string) => void;
 }
 
-export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
+export function AreasView({ areas, actorUid, actorEmail, onNotify, onAssignAdmin }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [slug, setSlug] = useState("");
   const [nameEn, setNameEn] = useState("");
@@ -21,8 +23,17 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
   const [country, setCountry] = useState("Pakistan");
   const [lat, setLat] = useState("31.5204");
   const [lng, setLng] = useState("74.3587");
+  const [bounds, setBounds] = useState<AreaBounds | null>(null);
+  const [boundaryGeoJson, setBoundaryGeoJson] = useState<string | null>(null);
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  // Live area / city search on OpenStreetMap
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<OsmAreaSearchResult[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [fitKey, setFitKey] = useState("init");
 
   const resetForm = () => {
     setEditingId(null);
@@ -33,7 +44,12 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
     setCountry("Pakistan");
     setLat("31.5204");
     setLng("74.3587");
+    setBounds(null);
+    setBoundaryGeoJson(null);
     setActive(true);
+    setSearchResults([]);
+    setSearchError(null);
+    setFitKey(`reset_${Date.now()}`);
   };
 
   const startEdit = (area: AreaItem) => {
@@ -45,9 +61,94 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
     setCountry(area.country);
     setLat(String(area.latitude));
     setLng(String(area.longitude));
+    setBounds(area.bounds || null);
+    setBoundaryGeoJson(area.boundaryGeoJson || null);
     setActive(area.active);
+    setFitKey(`edit_${area.id}_${Date.now()}`);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  const runAreaSearch = async () => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSearchError("Type at least 2 characters (e.g. Garden Karachi, Garden Town Lahore, Multan).");
+      return;
+    }
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const results = await searchOsmAreas(q);
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchError("No matching area or city found. Try adding the city name (e.g. 'Garden Karachi').");
+      } else {
+        // Automatically preview & highlight the top match immediately!
+        applySearchResult(results[0], false);
+      }
+    } catch (err: unknown) {
+      setSearchError(err instanceof Error ? err.message : "Failed to search OpenStreetMap.");
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const applySearchResult = (item: OsmAreaSearchResult, notifyUser = true) => {
+    setLat(String(item.latitude));
+    setLng(String(item.longitude));
+    setBounds(item.bounds);
+    setBoundaryGeoJson(item.boundaryGeoJson);
+    if (!editingId) {
+      setSlug(item.suggestedSlug);
+    }
+    setNameEn(item.nameEn);
+    const hasRealUrdu = /[\u0600-\u06FF]/.test(item.nameUr);
+    if (hasRealUrdu || !nameUr.trim()) {
+      setNameUr(item.nameUr);
+    }
+    setCity(item.city);
+    setCountry(item.country);
+    setFitKey(`search_${item.placeId}_${Date.now()}`);
+    if (notifyUser) {
+      onNotify(
+        item.hasPolygon
+          ? `Highlighted full OSM boundary for "${item.nameEn}".`
+          : `Highlighted area box for "${item.nameEn}".`
+      );
+    }
+  };
+
+  const pickBoundaryOverlays: AreaBoundaryOverlay[] = useMemo(() => {
+    if (!bounds && !boundaryGeoJson) return [];
+    return [
+      {
+        id: editingId || slug || "preview",
+        label: nameEn.trim() || "Selected Area",
+        subtitle: `${city.trim()}${country.trim() ? `, ${country.trim()}` : ""}`,
+        lat: Number(lat) || 31.5204,
+        lng: Number(lng) || 74.3587,
+        bounds,
+        boundaryGeoJson,
+        active,
+        selected: true,
+      },
+    ];
+  }, [editingId, slug, nameEn, city, country, lat, lng, bounds, boundaryGeoJson, active]);
+
+  const overviewBoundaries: AreaBoundaryOverlay[] = useMemo(
+    () =>
+      areas.map((a) => ({
+        id: a.id,
+        label: `${a.nameEn} (${a.nameUr})`,
+        subtitle: `${a.city}, ${a.country}`,
+        lat: a.latitude,
+        lng: a.longitude,
+        bounds: a.bounds || null,
+        boundaryGeoJson: a.boundaryGeoJson || null,
+        active: a.active,
+        selected: editingId === a.id,
+      })),
+    [areas, editingId]
+  );
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -66,18 +167,22 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
 
     setBusy(true);
     try {
+      const payload = {
+        nameEn: nameEn.trim(),
+        nameUr: nameUr.trim(),
+        city: city.trim(),
+        country: country.trim(),
+        latitude,
+        longitude,
+        bounds: bounds || null,
+        boundaryGeoJson: boundaryGeoJson || null,
+        active,
+        updatedAt: serverTimestamp(),
+      };
+
       if (editingId) {
         const prev = areas.find((a) => a.id === editingId);
-        await updateDoc(doc(db, "areas", editingId), {
-          nameEn: nameEn.trim(),
-          nameUr: nameUr.trim(),
-          city: city.trim(),
-          country: country.trim(),
-          latitude,
-          longitude,
-          active,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(doc(db, "areas", editingId), payload);
         await addDoc(collection(db, "audit_logs"), {
           actorUid,
           actorRole: "super_admin",
@@ -91,18 +196,11 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
           newValues: { nameEn: nameEn.trim(), nameUr: nameUr.trim(), city: city.trim(), country: country.trim(), active },
           createdAt: serverTimestamp(),
         });
-        onNotify("Area updated.");
+        onNotify("Area & highlighted boundary updated.");
       } else {
         await setDoc(doc(db, "areas", cleanId), {
-          nameEn: nameEn.trim(),
-          nameUr: nameUr.trim(),
-          city: city.trim(),
-          country: country.trim(),
-          latitude,
-          longitude,
-          active,
+          ...payload,
           createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
         await addDoc(collection(db, "audit_logs"), {
           actorUid,
@@ -115,7 +213,7 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
           summary: `Created area ${nameEn.trim()} (${city.trim()}, ${country.trim()})`,
           createdAt: serverTimestamp(),
         });
-        onNotify("Area created.");
+        onNotify("Area created with highlighted map boundary.");
       }
       resetForm();
     } catch (err: unknown) {
@@ -136,6 +234,8 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
         country: area.country,
         latitude: area.latitude,
         longitude: area.longitude,
+        bounds: area.bounds || null,
+        boundaryGeoJson: area.boundaryGeoJson || null,
         active: !area.active,
         updatedAt: serverTimestamp(),
       });
@@ -191,32 +291,144 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
       <div className="page-header">
         <div>
           <h2>Countries, Cities &amp; Areas</h2>
-          <p>Define, edit, activate, or remove geographic areas used to scope Area Admins, masjids, and Ramadan calendars.</p>
+          <p>Type any area or city (e.g. &ldquo;Garden&rdquo;, &ldquo;Model Town&rdquo;, &ldquo;Karachi&rdquo;) to highlight its complete boundary on the map, save it, and assign an Area Admin in one click.</p>
         </div>
       </div>
 
       <div className="card">
         <h3>
           <MapPin size={18} style={{ verticalAlign: "middle", marginRight: 8 }} />
-          {editingId ? `Edit Area — ${editingId}` : "Add Area"}
+          {editingId ? `Edit Area — ${editingId}` : "Add Area with Live Map Highlight"}
         </h3>
+
+        {/* Area / City Search Bar */}
+        <div
+          style={{
+            background: "rgba(6, 78, 59, 0.05)",
+            border: "1px solid rgba(6, 78, 59, 0.18)",
+            borderRadius: 12,
+            padding: 14,
+            marginBottom: 16,
+          }}
+        >
+          <label style={{ display: "block", fontWeight: 700, fontSize: "0.86rem", color: "#064e3b", marginBottom: 8 }}>
+            Search Area or City on Map (auto-highlights complete area boundary)
+          </label>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void runAreaSearch();
+                }
+              }}
+              placeholder="e.g. Garden Karachi, Garden Town Lahore, Gulshan-e-Iqbal, Multan..."
+              style={{ flex: "1 1 260px" }}
+            />
+            <button type="button" className="btn btn-primary" onClick={() => void runAreaSearch()} disabled={searching}>
+              <Search size={15} /> {searching ? "Searching..." : "Find & Highlight"}
+            </button>
+          </div>
+          {searchError && (
+            <div style={{ color: "#b91c1c", fontSize: "0.82rem", marginTop: 8 }}>{searchError}</div>
+          )}
+          {searchResults.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+              {searchResults.map((item) => (
+                <button
+                  key={item.placeId}
+                  type="button"
+                  onClick={() => applySearchResult(item)}
+                  style={{
+                    textAlign: "left",
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    border: "1px solid #cbd5e1",
+                    background: nameEn === item.nameEn && city === item.city ? "#fef3c7" : "#ffffff",
+                    cursor: "pointer",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <strong style={{ color: "#064e3b", fontSize: "0.88rem" }}>{item.nameEn}</strong>
+                    <div style={{ fontSize: "0.76rem", color: "#64748b" }}>{item.displayName}</div>
+                  </div>
+                  <span
+                    className={item.hasPolygon ? "pill pill-ok" : "pill pill-neutral"}
+                    style={{ whiteSpace: "nowrap", fontSize: "0.7rem" }}
+                  >
+                    {item.hasPolygon ? "Full Boundary" : "Bounding Box"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         <form onSubmit={handleSave}>
           <div className="form-grid">
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 8 }}>
+                <label style={{ margin: 0 }}>
+                  Live Area Highlight Map{" "}
+                  {boundaryGeoJson ? (
+                    <span className="pill pill-ok" style={{ marginLeft: 6 }}>Full Boundary Highlighted</span>
+                  ) : bounds ? (
+                    <span className="pill pill-neutral" style={{ marginLeft: 6 }}>Bounding Box Highlighted</span>
+                  ) : (
+                    <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "0.8rem" }}>
+                      — Search an area above to highlight its full boundary
+                    </span>
+                  )}
+                </label>
+                {(bounds || boundaryGeoJson) && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setBounds(null);
+                      setBoundaryGeoJson(null);
+                    }}
+                  >
+                    <X size={13} /> Clear Highlight
+                  </button>
+                )}
+              </div>
+              <FreeOsmMap
+                mode="pick"
+                pickedLat={Number(lat) || 31.5204}
+                pickedLng={Number(lng) || 74.3587}
+                height="300px"
+                areaBoundaries={pickBoundaryOverlays}
+                fitBoundariesKey={fitKey}
+                onLocationPicked={(newLat, newLng) => {
+                  setLat(String(newLat));
+                  setLng(String(newLng));
+                }}
+              />
+            </div>
+
             <div className="field">
               <label>Area ID (slug)</label>
-              <input value={slug} onChange={(e) => setSlug(e.target.value)} disabled={Boolean(editingId)} placeholder="lahore_model_town" required />
+              <input value={slug} onChange={(e) => setSlug(e.target.value)} disabled={Boolean(editingId)} placeholder="karachi_garden" required />
             </div>
             <div className="field">
               <label>Area Name (English)</label>
-              <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} required />
+              <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} placeholder="Garden" required />
             </div>
             <div className="field">
               <label>Area Name (Urdu)</label>
-              <input value={nameUr} onChange={(e) => setNameUr(e.target.value)} dir="rtl" required />
+              <input value={nameUr} onChange={(e) => setNameUr(e.target.value)} dir="rtl" placeholder="گارڈن" required />
             </div>
             <div className="field">
               <label>City</label>
-              <input value={city} onChange={(e) => setCity(e.target.value)} required />
+              <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Karachi" required />
             </div>
             <div className="field">
               <label>Country</label>
@@ -229,20 +441,6 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
             <div className="field">
               <label>Longitude</label>
               <input type="number" step="any" value={lng} onChange={(e) => setLng(e.target.value)} required />
-            </div>
-
-            <div className="field" style={{ gridColumn: "span 2" }}>
-              <label>Pick Area Center on Free OpenStreetMap</label>
-              <FreeOsmMap
-                mode="pick"
-                pickedLat={Number(lat) || 31.5204}
-                pickedLng={Number(lng) || 74.3587}
-                height="220px"
-                onLocationPicked={(newLat, newLng) => {
-                  setLat(String(newLat));
-                  setLng(String(newLng));
-                }}
-              />
             </div>
 
             <div className="field" style={{ justifyContent: "flex-end" }}>
@@ -272,14 +470,19 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
           <div style={{ marginBottom: 16 }}>
             <FreeOsmMap
               mode="overview"
-              height="260px"
+              height="320px"
+              areaBoundaries={overviewBoundaries}
+              onBoundaryClick={(id) => {
+                const found = areas.find((a) => a.id === id);
+                if (found) startEdit(found);
+              }}
               markers={areas.map((a) => ({
                 id: a.id,
                 lat: a.latitude,
                 lng: a.longitude,
                 title: `${a.nameEn} (${a.nameUr})`,
                 subtitle: `${a.city}, ${a.country}`,
-                badge: a.active ? "Active" : "Inactive",
+                badge: a.boundaryGeoJson ? "Boundary Saved" : a.active ? "Active" : "Inactive",
               }))}
               onMarkerClick={(id) => {
                 const found = areas.find((a) => a.id === id);
@@ -299,6 +502,7 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
                   <th>ID</th>
                   <th>English / Urdu</th>
                   <th>Location</th>
+                  <th>Boundary</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -322,12 +526,26 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify }: Props) {
                       </div>
                     </td>
                     <td>
+                      {a.boundaryGeoJson ? (
+                        <span className="pill pill-ok">Full Polygon</span>
+                      ) : a.bounds ? (
+                        <span className="pill pill-neutral">Bounding Box</span>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: "0.8rem" }}>Center Pin</span>
+                      )}
+                    </td>
+                    <td>
                       <span className={a.active ? "pill pill-ok" : "pill pill-danger"}>
                         {a.active ? "Active" : "Hidden"}
                       </span>
                     </td>
                     <td>
                       <div className="actions-row">
+                        {onAssignAdmin && (
+                          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => onAssignAdmin(a.id)}>
+                            <UserPlus size={13} /> Assign Admin
+                          </button>
+                        )}
                         <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => startEdit(a)}>
                           <Edit3 size={13} /> Edit
                         </button>

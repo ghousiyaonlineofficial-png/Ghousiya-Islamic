@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,10 +31,12 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Mosque
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +80,7 @@ import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Emerald950
 import com.example.ui.theme.Gold100
 import com.example.ui.theme.Gold500
+import com.example.notifications.AlertSoundHelper
 import com.example.ui.theme.Gold700
 import com.example.ui.theme.StatusApprovedBg
 import com.example.ui.theme.StatusApprovedFg
@@ -93,6 +100,10 @@ fun NotificationsSettingsScreen(
     systemNotificationsState: UiState<List<SystemNotification>>,
     onTogglePrayer: (String, Boolean) -> Unit,
     onToggleAnnouncements: (Boolean) -> Unit,
+    onToggleRingtone: (Boolean) -> Unit = {},
+    onToggleCommunityMessages: (Boolean) -> Unit = {},
+    onPickRingtoneUri: (String, String) -> Unit = { _, _ -> },
+    onTestRingtone: (String) -> Unit = {},
     onMarkAllRead: () -> Unit,
     onSendTestAlert: () -> Unit,
     onOpenMasjids: () -> Unit,
@@ -101,6 +112,7 @@ fun NotificationsSettingsScreen(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     var activeTab by remember { mutableIntStateOf(0) }
+    var pendingPickerKind by remember { mutableStateOf(AlertSoundHelper.KIND_PRAYER) }
 
     var hasNotifPermission by remember {
         mutableStateOf(
@@ -114,6 +126,45 @@ fun NotificationsSettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotifPermission = granted
+    }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+            onPickRingtoneUri(pendingPickerKind, uri?.toString().orEmpty())
+        }
+    }
+
+    fun launchRingtonePicker(kind: String) {
+        pendingPickerKind = kind
+        val type = when (kind) {
+            AlertSoundHelper.KIND_PRAYER -> RingtoneManager.TYPE_ALARM
+            AlertSoundHelper.KIND_ANNOUNCEMENT -> RingtoneManager.TYPE_RINGTONE
+            else -> RingtoneManager.TYPE_NOTIFICATION
+        }
+        val currentUri = AlertSoundHelper.resolveSoundUri(kind, prefs)
+        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, type)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, currentUri)
+            putExtra(
+                RingtoneManager.EXTRA_RINGTONE_TITLE,
+                when (kind) {
+                    AlertSoundHelper.KIND_PRAYER -> if (strings.isUrdu) "نماز کی رنگ ٹون منتخب کریں" else "Select Namaz Ringtone"
+                    AlertSoundHelper.KIND_ANNOUNCEMENT -> if (strings.isUrdu) "اعلانات کی رنگ ٹون منتخب کریں" else "Select Push Alert Ringtone"
+                    else -> if (strings.isUrdu) "کمیونٹی میسج ٹون منتخب کریں" else "Select Community Message Tone"
+                }
+            )
+        }
+        runCatching { ringtonePickerLauncher.launch(intent) }
     }
 
     val prayerItems = listOf(
@@ -386,8 +437,145 @@ fun NotificationsSettingsScreen(
                             }
                         }
                     }
+
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = Emerald800)
+                                    Text(
+                                        text = if (strings.isUrdu) "رنگ ٹون اور آواز کی سیٹنگز" else "Ringtone & Alert Sound Settings",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (strings.isUrdu) "رنگ ٹون آن رکھیں" else "Play Ringtone on Alerts",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (strings.isUrdu) "نماز، پش نوٹیفکیشن اور کمیونٹی پیغام پر آواز بجے" else "Sound for Namaz, Push & Community alerts",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = prefs.ringtoneEnabled,
+                                        onCheckedChange = onToggleRingtone,
+                                        modifier = Modifier.testTag("switch_ringtone_enabled")
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (strings.isUrdu) "کمیونٹی میسج الرٹس" else "Community Message Alerts",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (strings.isUrdu) "نئے گروپ پیغام پر رنگ ٹون اور نوٹیفکیشن" else "Alert sound & notification for new group chats",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = prefs.communityMsgNotifEnabled,
+                                        onCheckedChange = onToggleCommunityMessages,
+                                        modifier = Modifier.testTag("switch_community_msg_alerts")
+                                    )
+                                }
+
+                                HorizontalDivider()
+
+                                RingtoneControlRow(
+                                    title = if (strings.isUrdu) "نماز ٹائم رنگ ٹون" else "Namaz Time Ringtone",
+                                    isUrdu = strings.isUrdu,
+                                    enabled = prefs.ringtoneEnabled,
+                                    onChoose = { launchRingtonePicker(AlertSoundHelper.KIND_PRAYER) },
+                                    onTest = { onTestRingtone(AlertSoundHelper.KIND_PRAYER) }
+                                )
+                                RingtoneControlRow(
+                                    title = if (strings.isUrdu) "پش نوٹیفکیشن رنگ ٹون" else "Push Notification Ringtone",
+                                    isUrdu = strings.isUrdu,
+                                    enabled = prefs.ringtoneEnabled,
+                                    onChoose = { launchRingtonePicker(AlertSoundHelper.KIND_ANNOUNCEMENT) },
+                                    onTest = { onTestRingtone(AlertSoundHelper.KIND_ANNOUNCEMENT) }
+                                )
+                                RingtoneControlRow(
+                                    title = if (strings.isUrdu) "کمیونٹی میسج ٹون" else "Community Message Tone",
+                                    isUrdu = strings.isUrdu,
+                                    enabled = prefs.ringtoneEnabled && prefs.communityMsgNotifEnabled,
+                                    onChoose = { launchRingtonePicker(AlertSoundHelper.KIND_COMMUNITY) },
+                                    onTest = { onTestRingtone(AlertSoundHelper.KIND_COMMUNITY) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RingtoneControlRow(
+    title: String,
+    isUrdu: Boolean,
+    enabled: Boolean,
+    onChoose: () -> Unit,
+    onTest: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Emerald800, modifier = Modifier.size(18.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        OutlinedButton(
+            onClick = onChoose,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(if (isUrdu) "منتخب" else "Pick", style = MaterialTheme.typography.labelMedium)
+        }
+        Button(
+            onClick = onTest,
+            enabled = enabled,
+            colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(if (isUrdu) "ٹیسٹ" else "Test", style = MaterialTheme.typography.labelMedium)
         }
     }
 }

@@ -164,4 +164,60 @@ object HijriCalendarUtil {
         val hijriYear = (30.0 * n + j - 30.0).toInt()
         return HijriDate(day = hijriDay, month = hijriMonth, year = hijriYear)
     }
+
+    /**
+     * Returns whether a Hijri year is a leap year in the tabular Islamic calendar (Dhul Hijjah = 30 days).
+     */
+    fun isHijriLeapYear(hijriYear: Int): Boolean {
+        return ((11 * hijriYear + 14) % 30) < 11
+    }
+
+    /**
+     * Returns the number of days (29 or 30) in the given Hijri month (1..12).
+     */
+    fun hijriMonthLength(hijriYear: Int, hijriMonth: Int): Int {
+        val m = hijriMonth.coerceIn(1, 12)
+        return when {
+            m % 2 == 1 -> 30
+            m == 12 && isHijriLeapYear(hijriYear) -> 30
+            else -> 29
+        }
+    }
+
+    /**
+     * Converts a Hijri date (month 1..12) to a Gregorian Calendar instance,
+     * applying the inverse of totalOffsetDays so round-trip conversion matches fromGregorian.
+     */
+    fun hijriToGregorian(
+        hijriYear: Int,
+        hijriMonth: Int,
+        hijriDay: Int,
+        totalOffsetDays: Int = 0
+    ): Calendar {
+        val y = hijriYear.toLong()
+        val m = hijriMonth.coerceIn(1, 12).toLong()
+        val d = hijriDay.coerceIn(1, hijriMonthLength(hijriYear, hijriMonth)).toLong()
+
+        // Julian Day Number for tabular Islamic date
+        val jd = ((11 * y + 3) / 30) + 354 * y + 30 * m - ((m - 1) / 2) + d + 1948440 - 385
+
+        // Convert Julian Day Number to Gregorian date (Fliegel & Van Flandern algorithm)
+        var l = jd + 68569
+        val n = (4 * l) / 146097
+        l -= (146097 * n + 3) / 4
+        val i = (4000 * (l + 1)) / 1461001
+        l = l - (1461 * i) / 4 + 31
+        val j = (80 * l) / 2447
+        val gDay = (l - (2447 * j) / 80).toInt()
+        l = j / 11
+        val gMonth = (j + 2 - 12 * l).toInt()
+        val gYear = (100 * (n - 49) + i + l).toInt()
+
+        return Calendar.getInstance().apply {
+            clear()
+            set(gYear, gMonth - 1, gDay, 12, 0, 0)
+            add(Calendar.DAY_OF_MONTH, -totalOffsetDays)
+        }
+    }
 }
+

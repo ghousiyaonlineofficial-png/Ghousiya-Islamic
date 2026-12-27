@@ -27,18 +27,7 @@ object PrayerNotificationScheduler {
     )
 
     fun createNotificationChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Prayer Reminders",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Daily prayer notifications based on approved masjid timings."
-                enableVibration(true)
-            }
-            manager.createNotificationChannel(channel)
-        }
+        AlertSoundHelper.ensureChannel(context, AlertSoundHelper.KIND_PRAYER, null)
     }
 
     fun rescheduleAll(context: Context, prefs: LocalUserPrefs) {

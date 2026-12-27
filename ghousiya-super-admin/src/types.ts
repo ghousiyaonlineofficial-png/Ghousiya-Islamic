@@ -29,6 +29,7 @@ export interface AreaAdminPermissions {
   canManageArea: boolean;
   canViewReports: boolean;
   canViewActivityHistory: boolean;
+  canSharePoster?: boolean;
 }
 
 export const PERMISSION_DEFINITIONS: { key: keyof AreaAdminPermissions; label: string; hint: string }[] = [
@@ -39,6 +40,7 @@ export const PERMISSION_DEFINITIONS: { key: keyof AreaAdminPermissions; label: s
   { key: "canManageArea", label: "Manage Assigned Area", hint: "Update permitted metadata for assigned area" },
   { key: "canViewReports", label: "View Reports", hint: "Access assigned-area summary reports" },
   { key: "canViewActivityHistory", label: "View Activity History", hint: "View permitted area-scoped activity records" },
+  { key: "canSharePoster", label: "Share Namaz Timing Poster", hint: "Allow generating & sending masjid location/timing picture posts" },
 ];
 
 export const DEFAULT_PERMISSIONS: AreaAdminPermissions = {
@@ -49,6 +51,7 @@ export const DEFAULT_PERMISSIONS: AreaAdminPermissions = {
   canManageArea: false,
   canViewReports: false,
   canViewActivityHistory: false,
+  canSharePoster: false,
 };
 
 export interface UserProfileRecord {
@@ -92,6 +95,13 @@ export interface AreaAdminRecord extends AreaAdminPermissions {
   updatedAt?: Timestamp | null;
 }
 
+export interface AreaBounds {
+  south: number;
+  north: number;
+  west: number;
+  east: number;
+}
+
 export interface AreaItem {
   id: string;
   nameEn: string;
@@ -100,6 +110,8 @@ export interface AreaItem {
   country: string;
   latitude: number;
   longitude: number;
+  bounds?: AreaBounds | null;
+  boundaryGeoJson?: string | null;
   active: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
@@ -246,6 +258,23 @@ export interface SystemNotificationRecord {
   createdAt?: Timestamp | null;
 }
 
+export type BannerTarget = "all" | "users" | "area_admins";
+
+export interface LiveBannerRecord {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  imageUrl?: string | null;
+  ctaText?: string | null;
+  linkUrl?: string | null;
+  target: BannerTarget;
+  active: boolean;
+  priority: number;
+  createdBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export interface AuditLogEntry {
   id: string;
   actorUid: string;
@@ -261,6 +290,91 @@ export interface AuditLogEntry {
   createdAt?: Timestamp | null;
 }
 
+export type CommunitySenderRole = "super_admin" | "community_admin" | "member";
+
+export interface CommunityRecord {
+  id: string;
+  name: string;
+  description?: string | null;
+  iconUrl?: string | null;
+  adminUids: string[];
+  adminEmails?: string[];
+  active: boolean;
+  createdBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface CommunityGroupRecord {
+  id: string;
+  communityId: string;
+  name: string;
+  description?: string | null;
+  iconUrl?: string | null;
+  groupType: "announcement" | "chat";
+  adminUids: string[];
+  adminsOnly: boolean;
+  lastMessageText?: string | null;
+  lastMessageSender?: string | null;
+  lastMessageAt?: Timestamp | null;
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface CommunityMessageRecord {
+  id: string;
+  communityId: string;
+  groupId: string;
+  senderUid: string;
+  senderName: string;
+  senderPhotoUrl?: string | null;
+  senderRole: CommunitySenderRole;
+  text: string;
+  imageUrl?: string | null;
+  pinned: boolean;
+  deleted: boolean;
+  createdAt?: Timestamp | null;
+}
+
+export interface BrandingSettings {
+  appName?: string | null;
+  tagline?: string | null;
+  logoUrl?: string | null;
+  supportEmail?: string | null;
+  supportPhone?: string | null;
+  websiteUrl?: string | null;
+  androidApkUrl?: string | null;
+  playStoreUrl?: string | null;
+  webAppUrl?: string | null;
+  superAdminUrl?: string | null;
+  areaAdminUrl?: string | null;
+  termsUrl?: string | null;
+  privacyUrl?: string | null;
+  announcementBarText?: string | null;
+  themeTemplateId?: string | null;
+  superAdminThemeId?: string | null;
+  areaAdminThemeId?: string | null;
+  webAppThemeId?: string | null;
+  androidThemeId?: string | null;
+  updatedBy?: string | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AboutSectionRecord {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  contentEn: string;
+  contentUr?: string | null;
+  imageUrl?: string | null;
+  order: number;
+  active: boolean;
+  updatedBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export type SuperTab =
   | "overview"
   | "users"
@@ -271,5 +385,9 @@ export type SuperTab =
   | "ramadan"
   | "hijri"
   | "notifications"
+  | "banners"
+  | "community"
+  | "themes"
+  | "branding"
   | "quran"
   | "audit";

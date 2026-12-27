@@ -46,8 +46,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,18 +60,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.example.data.AreaItem
 import com.example.data.UiState
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.components.MasjidLeafletMapView
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Gold100
 import com.example.ui.theme.Gold700
+import com.example.utils.LocationHelper
 import com.example.utils.TimeUtils
-import com.google.android.gms.location.LocationServices
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -108,6 +110,12 @@ fun SubmitMasjidScreen(
     var address by remember { mutableStateOf("") }
     var pickedLat by remember { mutableDoubleStateOf(selectedArea?.latitude?.takeIf { it != 0.0 } ?: 24.8607) }
     var pickedLng by remember { mutableDoubleStateOf(selectedArea?.longitude?.takeIf { it != 0.0 } ?: 67.0011) }
+    var userLat by remember { mutableStateOf<Double?>(null) }
+    var userLng by remember { mutableStateOf<Double?>(null) }
+    var mapCenterVersion by remember { mutableIntStateOf(0) }
+    var isDetectingLocation by remember { mutableStateOf(false) }
+    var locationDetected by remember { mutableStateOf(false) }
+    var locationAttempted by remember { mutableStateOf(false) }
 
     var photoUrl by remember { mutableStateOf<String?>(null) }
     var isCompressingPhoto by remember { mutableStateOf(false) }
@@ -123,20 +131,59 @@ fun SubmitMasjidScreen(
     var isSubmitting by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    fun detectAndApplyLocation(forceAddressUpdate: Boolean = false) {
+        if (isDetectingLocation) return
+        scope.launch {
+            isDetectingLocation = true
+            val loc = LocationHelper.fetchCurrentLocation(context)
+            isDetectingLocation = false
+            locationAttempted = true
+            if (loc != null) {
+                pickedLat = loc.latitude
+                pickedLng = loc.longitude
+                userLat = loc.latitude
+                userLng = loc.longitude
+                mapCenterVersion++
+                locationDetected = true
+                if (forceAddressUpdate || address.isBlank()) {
+                    val detectedAddress = LocationHelper.reverseGeocodeAddress(
+                        context = context,
+                        lat = loc.latitude,
+                        lng = loc.longitude
+                    )
+                    if (!detectedAddress.isNullOrBlank() && (forceAddressUpdate || address.isBlank())) {
+                        address = detectedAddress
+                    }
+                }
+            } else {
+                Toast.makeText(
+                    context,
+                    if (strings.isUrdu) "GPS لوکیشن نہیں ملی، براہِ کرم نقشے پر پن لگائیں"
+                    else "Could not detect GPS location — tap the map to place the pin.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
                 isCompressingPhoto = true
-                val dataUrl = ImageUploadHelper.compressImageUriToDataUrl(context, uri).getOrNull()
+                val uploadedUrl = ImageUploadHelper.uploadImage(
+                    context = context,
+                    uri = uri,
+                    maxDimensionPx = 1280
+                ).getOrNull()
                 isCompressingPhoto = false
-                if (dataUrl != null) {
-                    photoUrl = dataUrl
+                if (uploadedUrl != null) {
+                    photoUrl = uploadedUrl
                 } else {
                     Toast.makeText(
                         context,
-                        if (strings.isUrdu) "تصویر پروسیس کرنے میں مسئلہ آیا" else "Failed to process photo",
+                        if (strings.isUrdu) "تصویر اپلوڈ کرنے میں مسئلہ آیا" else "Failed to upload photo",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -148,13 +195,23 @@ fun SubmitMasjidScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         if (grants.values.any { it }) {
-            LocationServices.getFusedLocationProviderClient(context).lastLocation
-                .addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        pickedLat = loc.latitude
-                        pickedLng = loc.longitude
-                    }
-                }
+            detectAndApplyLocation(forceAddressUpdate = false)
+        } else {
+            locationAttempted = true
+        }
+    }
+
+    // Auto-detect geolocation immediately when opening Add Masjid screen
+    LaunchedEffect(Unit) {
+        if (LocationHelper.hasLocationPermission(context)) {
+            detectAndApplyLocation(forceAddressUpdate = false)
+        } else {
+            locLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
         }
     }
 
@@ -226,6 +283,7 @@ fun SubmitMasjidScreen(
                                         if (area.latitude != 0.0 || area.longitude != 0.0) {
                                             pickedLat = area.latitude
                                             pickedLng = area.longitude
+                                            mapCenterVersion++
                                         }
                                         areaExpanded = false
                                     }
@@ -267,18 +325,33 @@ fun SubmitMasjidScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(strings.selectMapLocation, style = MaterialTheme.typography.titleSmall)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.selectMapLocation, style = MaterialTheme.typography.titleSmall)
+                        if (isDetectingLocation) {
+                            Text(
+                                text = if (strings.isUrdu) "آپ کی لوکیشن معلوم کی جا رہی ہے…" else "Auto-detecting your GPS location…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Emerald800
+                            )
+                        } else if (locationDetected) {
+                            Text(
+                                text = if (strings.isUrdu) "GPS لوکیشن خودکار طور پر لگ گئی" else "GPS location auto-detected",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Emerald800
+                            )
+                        } else if (locationAttempted) {
+                            Text(
+                                text = if (strings.isUrdu) "پن لگانے کے لیے نقشے پر ٹیپ کریں" else "Tap the map or drag pin to adjust",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = {
-                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                LocationServices.getFusedLocationProviderClient(context).lastLocation
-                                    .addOnSuccessListener { loc ->
-                                        if (loc != null) {
-                                            pickedLat = loc.latitude
-                                            pickedLng = loc.longitude
-                                        }
-                                    }
+                            if (LocationHelper.hasLocationPermission(context)) {
+                                detectAndApplyLocation(forceAddressUpdate = true)
                             } else {
                                 locLauncher.launch(
                                     arrayOf(
@@ -287,9 +360,14 @@ fun SubmitMasjidScreen(
                                     )
                                 )
                             }
-                        }
+                        },
+                        enabled = !isDetectingLocation
                     ) {
-                        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        if (isDetectingLocation) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
                         Spacer(Modifier.width(6.dp))
                         Text(strings.useGpsLocation)
                     }
@@ -298,20 +376,47 @@ fun SubmitMasjidScreen(
                 MasjidLeafletMapView(
                     centerLat = pickedLat,
                     centerLng = pickedLng,
+                    userLat = userLat,
+                    userLng = userLng,
                     pickMode = true,
-                    zoom = 14,
-                    modifier = Modifier.height(220.dp),
+                    zoom = 15,
+                    centerVersion = mapCenterVersion,
+                    modifier = Modifier.height(240.dp),
                     onLocationPicked = { lat, lng ->
                         pickedLat = lat
                         pickedLng = lng
+                        scope.launch {
+                            if (address.isBlank()) {
+                                val detected = LocationHelper.reverseGeocodeAddress(context, lat, lng)
+                                if (!detected.isNullOrBlank() && address.isBlank()) {
+                                    address = detected
+                                }
+                            }
+                        }
                     }
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = String.format(Locale.US, "Lat: %.5f, Lng: %.5f", pickedLat, pickedLng),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "OpenStreetMap • Lat: %.5f, Lng: %.5f", pickedLat, pickedLng),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (locationDetected) {
+                        Surface(color = Emerald100, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = if (strings.isUrdu) "لائیو GPS" else "Live GPS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Emerald800,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             // Masjid Photo (Optional)

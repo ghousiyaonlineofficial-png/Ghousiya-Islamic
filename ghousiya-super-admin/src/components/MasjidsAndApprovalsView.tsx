@@ -1,11 +1,12 @@
 import { FormEvent, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Camera, Check, Edit3, Image as ImageIcon, Plus, Save, Trash2, X } from "lucide-react";
+import { Camera, Check, Edit3, Image as ImageIcon, Plus, Save, Share2, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { AreaItem, Masjid, MasjidSubmission, TimingRequest } from "../types";
 import { FreeOsmMap } from "./FreeOsmMap";
-import { compressImageFileToDataUrl } from "../utils/imageUpload";
+import { MasjidPosterModal } from "./MasjidPosterModal";
+import { uploadImage } from "../utils/imageUpload";
 
 const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
@@ -36,6 +37,7 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [areaFilter, setAreaFilter] = useState("all");
+  const [posterMasjid, setPosterMasjid] = useState<Masjid | null>(null);
 
   const filteredMasjids = masjids.filter((m) => {
     const matchesArea = areaFilter === "all" || m.areaId === areaFilter;
@@ -57,10 +59,10 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
     if (!file) return;
     setPhotoUploading(true);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file);
-      setPhotoUrl(dataUrl);
+      const uploadedUrl = await uploadImage(file);
+      setPhotoUrl(uploadedUrl);
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : "Failed to process image", true);
+      onNotify(err instanceof Error ? err.message : "Failed to upload image", true);
     } finally {
       setPhotoUploading(false);
     }
@@ -418,6 +420,9 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
                     </td>
                     <td>
                       <div className="actions-row">
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => setPosterMasjid(m)}>
+                          <Share2 size={13} /> Poster
+                        </button>
                         <button type="button" className="btn btn-outline btn-sm" onClick={() => startEdit(m)}>
                           <Edit3 size={13} /> Edit
                         </button>
@@ -433,6 +438,14 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
           </div>
         )}
       </div>
+
+      {posterMasjid && (
+        <MasjidPosterModal
+          masjid={posterMasjid}
+          onClose={() => setPosterMasjid(null)}
+          onNotify={onNotify}
+        />
+      )}
     </>
   );
 }

@@ -1,12 +1,13 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { addDoc, collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { BarChart3, Edit3, ExternalLink, History, Image as ImageIcon, Save } from "lucide-react";
+import { BarChart3, Edit3, ExternalLink, History, Image as ImageIcon, Save, Share2 } from "lucide-react";
 import { auth, db, functions, isFunctionUnavailableError } from "./firebase";
 import type { Strings } from "./i18n";
 import type { AreaActivityLog, AreaItem, AreaReportData, Masjid } from "./types";
 import { FreeOsmMap } from "./components/FreeOsmMap";
-import { compressImageFileToDataUrl } from "./utils/imageUpload";
+import { MasjidPosterModal } from "./components/MasjidPosterModal";
+import { uploadImage } from "./utils/imageUpload";
 
 function tsToIso(val: unknown): string | null {
   if (val && typeof val === "object" && "toDate" in val && typeof (val as { toDate: () => Date }).toDate === "function") {
@@ -18,11 +19,17 @@ function tsToIso(val: unknown): string | null {
 export function MasjidDetailsModule({
   masjids,
   areaName,
+  assignedArea,
+  canEditDetails = true,
+  canSharePoster = false,
   onNotify,
   t,
 }: {
   masjids: Masjid[];
   areaName: string;
+  assignedArea?: AreaItem | null;
+  canEditDetails?: boolean;
+  canSharePoster?: boolean;
   onNotify: (msg: string, isError?: boolean) => void;
   t: Strings;
 }) {
@@ -35,6 +42,7 @@ export function MasjidDetailsModule({
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [posterMasjid, setPosterMasjid] = useState<Masjid | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -55,10 +63,10 @@ export function MasjidDetailsModule({
     if (!file) return;
     setPhotoUploading(true);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file);
-      setPhotoUrl(dataUrl);
+      const uploadedUrl = await uploadImage(file);
+      setPhotoUrl(uploadedUrl);
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : "Failed to compress image", true);
+      onNotify(err instanceof Error ? err.message : "Failed to upload image", true);
     } finally {
       setPhotoUploading(false);
     }
@@ -124,7 +132,7 @@ export function MasjidDetailsModule({
 
   return (
     <>
-      {editing && (
+      {editing && canEditDetails && (
         <div className="card">
           <h3>
             {t.editMasjidTitle} — {editing.name}
@@ -181,9 +189,26 @@ export function MasjidDetailsModule({
                 <label>Update Location on Free OpenStreetMap</label>
                 <FreeOsmMap
                   mode="pick"
-                  pickedLat={Number(lat) || 31.5204}
-                  pickedLng={Number(lng) || 74.3587}
+                  pickedLat={Number(lat) || assignedArea?.latitude || 31.5204}
+                  pickedLng={Number(lng) || assignedArea?.longitude || 74.3587}
                   height="220px"
+                  areaBoundaries={
+                    assignedArea
+                      ? [
+                          {
+                            id: assignedArea.id,
+                            label: `${assignedArea.nameEn} (${assignedArea.nameUr})`,
+                            subtitle: `${assignedArea.city}, ${assignedArea.country}`,
+                            lat: assignedArea.latitude,
+                            lng: assignedArea.longitude,
+                            bounds: assignedArea.bounds || null,
+                            boundaryGeoJson: assignedArea.boundaryGeoJson || null,
+                            active: assignedArea.active,
+                            selected: true,
+                          },
+                        ]
+                      : []
+                  }
                   onLocationPicked={(newLat, newLng) => {
                     setLat(String(newLat));
                     setLng(String(newLng));
@@ -216,11 +241,28 @@ export function MasjidDetailsModule({
           />
         </div>
 
-        {filtered.length > 0 && (
+        {(filtered.length > 0 || assignedArea) && (
           <div style={{ marginBottom: 16 }}>
             <FreeOsmMap
               mode="overview"
               height="260px"
+              areaBoundaries={
+                assignedArea
+                  ? [
+                      {
+                        id: assignedArea.id,
+                        label: `${assignedArea.nameEn} (${assignedArea.nameUr})`,
+                        subtitle: `${assignedArea.city}, ${assignedArea.country}`,
+                        lat: assignedArea.latitude,
+                        lng: assignedArea.longitude,
+                        bounds: assignedArea.bounds || null,
+                        boundaryGeoJson: assignedArea.boundaryGeoJson || null,
+                        active: assignedArea.active,
+                        selected: true,
+                      },
+                    ]
+                  : []
+              }
               markers={filtered.map((m) => ({
                 id: m.id,
                 lat: m.latitude,
@@ -232,7 +274,7 @@ export function MasjidDetailsModule({
               }))}
               onMarkerClick={(id) => {
                 const found = filtered.find((m) => m.id === id);
-                if (found) openEdit(found);
+                if (found && canEditDetails) openEdit(found);
               }}
             />
           </div>
@@ -296,9 +338,18 @@ export function MasjidDetailsModule({
                       </a>
                     </td>
                     <td>
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => openEdit(m)}>
-                        <Edit3 size={14} /> {t.edit}
-                      </button>
+                      <div className="actions-row">
+                        {canSharePoster && (
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => setPosterMasjid(m)}>
+                            <Share2 size={14} /> Poster
+                          </button>
+                        )}
+                        {canEditDetails && (
+                          <button type="button" className="btn btn-outline btn-sm" onClick={() => openEdit(m)}>
+                            <Edit3 size={14} /> {t.edit}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -307,6 +358,14 @@ export function MasjidDetailsModule({
           </div>
         )}
       </div>
+
+      {posterMasjid && canSharePoster && (
+        <MasjidPosterModal
+          masjid={posterMasjid}
+          onClose={() => setPosterMasjid(null)}
+          onNotify={onNotify}
+        />
+      )}
     </>
   );
 }
@@ -422,6 +481,32 @@ export function AreaInfoModule({
             <div className="field">
               <label>{t.longitude}</label>
               <input type="number" step="any" value={lng} onChange={(e) => setLng(e.target.value)} required />
+            </div>
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label>{t.assignedArea} Map Highlight (Read-only boundary set by Super Admin)</label>
+              <FreeOsmMap
+                mode="pick"
+                pickedLat={Number(lat) || area.latitude}
+                pickedLng={Number(lng) || area.longitude}
+                height="260px"
+                areaBoundaries={[
+                  {
+                    id: area.id,
+                    label: `${area.nameEn} (${area.nameUr})`,
+                    subtitle: `${area.city}, ${area.country}`,
+                    lat: area.latitude,
+                    lng: area.longitude,
+                    bounds: area.bounds || null,
+                    boundaryGeoJson: area.boundaryGeoJson || null,
+                    active: area.active,
+                    selected: true,
+                  },
+                ]}
+                onLocationPicked={(newLat, newLng) => {
+                  setLat(String(newLat));
+                  setLng(String(newLng));
+                }}
+              />
             </div>
           </div>
           <button type="submit" className="btn btn-primary" disabled={busy}>

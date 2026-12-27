@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Check, ExternalLink, History, ShieldCheck, X } from "lucide-react";
 import type { Strings } from "../i18n";
-import type { AreaActivityLog, AreaAdminProfile, Masjid, MasjidSubmission, RamadanCalendar, TimingRequest } from "../types";
+import type { AreaActivityLog, AreaAdminProfile, AreaItem, Masjid, MasjidSubmission, RamadanCalendar, TimingRequest } from "../types";
 import { FreeOsmMap } from "./FreeOsmMap";
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -21,6 +21,7 @@ function formatTs(ts: { toDate?: () => Date } | null | undefined): string {
 
 export function DashboardOverview({
   profile,
+  assignedArea,
   masjids,
   submissions,
   timingRequests,
@@ -29,6 +30,7 @@ export function DashboardOverview({
   t,
 }: {
   profile: AreaAdminProfile;
+  assignedArea?: AreaItem | null;
   masjids: Masjid[];
   submissions: MasjidSubmission[];
   timingRequests: TimingRequest[];
@@ -71,6 +73,47 @@ export function DashboardOverview({
           </div>
         ))}
       </div>
+
+      {assignedArea && (
+        <div className="card">
+          <div className="card-head">
+            <h3>
+              {t.assignedArea}: {assignedArea.nameEn} ({assignedArea.nameUr})
+            </h3>
+            <span className="pill pill-ok">
+              {assignedArea.boundaryGeoJson ? "Highlighted Boundary" : assignedArea.bounds ? "Area Zone" : "Assigned Area"}
+            </span>
+          </div>
+          <FreeOsmMap
+            mode="overview"
+            height="280px"
+            centerLat={assignedArea.latitude}
+            centerLng={assignedArea.longitude}
+            areaBoundaries={[
+              {
+                id: assignedArea.id,
+                label: `${assignedArea.nameEn} (${assignedArea.nameUr})`,
+                subtitle: `${assignedArea.city}, ${assignedArea.country}`,
+                lat: assignedArea.latitude,
+                lng: assignedArea.longitude,
+                bounds: assignedArea.bounds || null,
+                boundaryGeoJson: assignedArea.boundaryGeoJson || null,
+                active: assignedArea.active,
+                selected: true,
+              },
+            ]}
+            markers={masjids.map((m) => ({
+              id: m.id,
+              lat: m.latitude,
+              lng: m.longitude,
+              title: m.name,
+              subtitle: m.address,
+              photoUrl: m.photoUrl,
+              badge: "Approved",
+            }))}
+          />
+        </div>
+      )}
 
       <div className="card">
         <div className="card-head">
@@ -120,6 +163,7 @@ export function NewMasjidsModule({
   submissions,
   approvedMasjids,
   areaName,
+  assignedArea,
   busyId,
   noteById,
   onNoteChange,
@@ -129,6 +173,7 @@ export function NewMasjidsModule({
   submissions: MasjidSubmission[];
   approvedMasjids: Masjid[];
   areaName: string;
+  assignedArea?: AreaItem | null;
   busyId: string | null;
   noteById: Record<string, string>;
   onNoteChange: (id: string, value: string) => void;
@@ -180,11 +225,28 @@ export function NewMasjidsModule({
         </div>
       </div>
 
-      {filtered.length > 0 && (
+      {(filtered.length > 0 || assignedArea) && (
         <div style={{ marginBottom: 16 }}>
           <FreeOsmMap
             mode="overview"
             height="260px"
+            areaBoundaries={
+              assignedArea
+                ? [
+                    {
+                      id: assignedArea.id,
+                      label: `${assignedArea.nameEn} (${assignedArea.nameUr})`,
+                      subtitle: `${assignedArea.city}, ${assignedArea.country}`,
+                      lat: assignedArea.latitude,
+                      lng: assignedArea.longitude,
+                      bounds: assignedArea.bounds || null,
+                      boundaryGeoJson: assignedArea.boundaryGeoJson || null,
+                      active: assignedArea.active,
+                      selected: true,
+                    },
+                  ]
+                : []
+            }
             markers={filtered.map((s) => ({
               id: s.id,
               lat: s.latitude,

@@ -1,0 +1,153 @@
+import type { Timestamp } from "firebase/firestore";
+
+export type Language = "en" | "ur";
+export type WebTab = "home" | "masjids" | "quran" | "tools" | "ramadan" | "community" | "announcements" | "about" | "terms";
+
+export interface BrandingSettings {
+  appName?: string;
+  tagline?: string | null;
+  logoUrl?: string | null;
+  supportEmail?: string | null;
+  supportPhone?: string | null;
+  websiteUrl?: string | null;
+  androidApkUrl?: string | null;
+  playStoreUrl?: string | null;
+  webAppUrl?: string | null;
+  superAdminUrl?: string | null;
+  areaAdminUrl?: string | null;
+  termsUrl?: string | null;
+  privacyUrl?: string | null;
+  announcementBarText?: string | null;
+  themeTemplateId?: string | null;
+  superAdminThemeId?: string | null;
+  areaAdminThemeId?: string | null;
+  webAppThemeId?: string | null;
+  androidThemeId?: string | null;
+}
+
+export interface AboutSectionRecord {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  contentEn: string;
+  contentUr?: string | null;
+  imageUrl?: string | null;
+  order: number;
+  active: boolean;
+}
+
+export interface GlobalHijriSettings {
+  globalOffset?: number;
+  maxPersonalOffset?: number;
+}
+
+export interface LiveBannerRecord {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  imageUrl?: string | null;
+  ctaText?: string | null;
+  linkUrl?: string | null;
+  target: "all" | "users" | "area_admins";
+  active: boolean;
+  priority: number;
+  createdAt?: Timestamp | null;
+}
+
+export interface AreaBounds {
+  south: number;
+  north: number;
+  west: number;
+  east: number;
+}
+
+export interface AreaItem {
+  id: string;
+  nameEn: string;
+  nameUr: string;
+  city: string;
+  country: string;
+  latitude?: number;
+  longitude?: number;
+  bounds?: AreaBounds | null;
+  boundaryGeoJson?: string | null;
+  active: boolean;
+}
+
+export interface Masjid {
+  id: string;
+  name: string;
+  areaId: string;
+  areaName: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  fajr: string;
+  zuhr: string;
+  asr: string;
+  maghrib: string;
+  isha: string;
+  jummah?: string | null;
+  photoUrl?: string | null;
+  status: "approved";
+}
+
+export interface RamadanDayEntry {
+  day: number;
+  gregorianDate: string;
+  sehri: string;
+  iftar: string;
+}
+
+export interface RamadanCalendar {
+  id: string;
+  areaId: string;
+  areaName: string;
+  yearHijri: number;
+  yearGregorian: number;
+  entries: RamadanDayEntry[];
+  status: "approved" | "pending";
+}
+
+export interface SystemNotificationRecord {
+  id: string;
+  title: string;
+  body: string;
+  category: "general" | "prayer" | "ramadan";
+  areaName?: string | null;
+  imageUrl?: string | null;
+  createdAt?: Timestamp | null;
+}
+
+export interface CommunityRecord {
+  id: string;
+  name: string;
+  description?: string | null;
+  iconUrl?: string | null;
+  active: boolean;
+}
+
+export interface CommunityGroupRecord {
+  id: string;
+  communityId: string;
+  name: string;
+  description?: string | null;
+  groupType: "announcement" | "chat";
+  adminsOnly: boolean;
+  lastMessageText?: string | null;
+  active: boolean;
+}
+
+export interface CommunityMessageRecord {
+  id: string;
+  communityId?: string;
+  groupId: string;
+  senderUid?: string;
+  senderName: string;
+  senderRole: "super_admin" | "community_admin" | "member";
+  text: string;
+  imageUrl?: string | null;
+  pinned: boolean;
+  deleted: boolean;
+  createdAt?: Timestamp | null;
+}

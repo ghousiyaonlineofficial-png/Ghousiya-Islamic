@@ -29,6 +29,7 @@ export interface AreaAdminProfile {
   canManageArea: boolean;
   canViewReports: boolean;
   canViewActivityHistory: boolean;
+  canSharePoster?: boolean;
 }
 
 export interface Masjid {
@@ -94,6 +95,13 @@ export interface TimingRequest {
   updatedAt?: Timestamp | null;
 }
 
+export interface AreaBounds {
+  south: number;
+  north: number;
+  west: number;
+  east: number;
+}
+
 export interface AreaItem {
   id: string;
   nameEn: string;
@@ -102,6 +110,8 @@ export interface AreaItem {
   country: string;
   latitude: number;
   longitude: number;
+  bounds?: AreaBounds | null;
+  boundaryGeoJson?: string | null;
   active: boolean;
 }
 
@@ -224,4 +234,88 @@ export type AreaTab =
   | "ramadan"
   | "area_info"
   | "reports"
-  | "activity";
+  | "activity"
+  | "community";
+
+export type CommunitySenderRole = "super_admin" | "community_admin" | "member";
+
+export interface CommunityRecord {
+  id: string;
+  name: string;
+  description?: string | null;
+  iconUrl?: string | null;
+  adminUids: string[];
+  adminEmails?: string[];
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface CommunityGroupRecord {
+  id: string;
+  communityId: string;
+  name: string;
+  description?: string | null;
+  iconUrl?: string | null;
+  groupType: "announcement" | "chat";
+  adminUids: string[];
+  adminsOnly: boolean;
+  lastMessageText?: string | null;
+  lastMessageSender?: string | null;
+  lastMessageAt?: Timestamp | null;
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface CommunityMessageRecord {
+  id: string;
+  communityId: string;
+  groupId: string;
+  senderUid: string;
+  senderName: string;
+  senderPhotoUrl?: string | null;
+  senderRole: CommunitySenderRole;
+  text: string;
+  imageUrl?: string | null;
+  pinned: boolean;
+  deleted: boolean;
+  createdAt?: Timestamp | null;
+}
+
+export type BannerTarget = "all" | "users" | "area_admins";
+
+export interface LiveBannerRecord {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  imageUrl?: string | null;
+  ctaText?: string | null;
+  linkUrl?: string | null;
+  target: BannerTarget;
+  active: boolean;
+  priority: number;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface BrandingSettings {
+  appName?: string;
+  tagline?: string | null;
+  logoUrl?: string | null;
+  supportEmail?: string | null;
+  supportPhone?: string | null;
+  websiteUrl?: string | null;
+  androidApkUrl?: string | null;
+  playStoreUrl?: string | null;
+  webAppUrl?: string | null;
+  announcementBarText?: string | null;
+  themeTemplateId?: string | null;
+  superAdminThemeId?: string | null;
+  areaAdminThemeId?: string | null;
+  webAppThemeId?: string | null;
+  androidThemeId?: string | null;
+  updatedBy?: string | null;
+  updatedAt?: Timestamp | null;
+}
+

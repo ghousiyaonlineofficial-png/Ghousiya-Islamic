@@ -1,11 +1,14 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,17 +20,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -50,8 +65,10 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.BrandingSettings
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
+import com.example.ui.components.SmartImage
 import com.example.ui.components.BrandLogoImage
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LanguageToggleChip
@@ -65,12 +82,18 @@ import com.example.ui.theme.Gold500
 fun AuthScreen(
     isUrdu: Boolean,
     onToggleLanguage: () -> Unit,
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    promptMessage: String? = null,
+    onDismiss: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val strings = LocalAppStrings.current
+
+    if (onDismiss != null) {
+        BackHandler(onBack = onDismiss)
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -129,6 +152,20 @@ fun AuthScreen(
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
+                    if (onDismiss != null) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .testTag("auth_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = strings.back,
+                                tint = Color.White
+                            )
+                        }
+                    }
                     LanguageToggleChip(
                         onToggle = onToggleLanguage,
                         onDarkSurface = true,
@@ -173,7 +210,25 @@ fun AuthScreen(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(22.dp))
+
+                if (!promptMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Gold400.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = promptMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Gold400,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
 
                 if (errorMessage != null) {
                     ErrorBanner(message = errorMessage ?: "")
@@ -256,11 +311,229 @@ fun AuthScreen(
                             color = Color.White.copy(alpha = 0.8f),
                             textAlign = TextAlign.Center
                         )
+
+                        if (onDismiss != null) {
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.testTag("auth_continue_guest_button")
+                            ) {
+                                Text(
+                                    text = if (strings.isUrdu) "لاگ ان کے بغیر جاری رکھیں" else "Continue as Guest",
+                                    color = Gold400,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             }
 
                 Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun GuestProfileScreen(
+    isUrdu: Boolean,
+    branding: BrandingSettings = BrandingSettings(),
+    onSignInClick: () -> Unit,
+    onToggleLanguage: () -> Unit,
+    onOpenNotifications: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val dynamicLogo = branding.logoUrl?.trim()?.takeIf {
+        it.startsWith("https://") || it.startsWith("data:image/")
+    }
+    Scaffold(
+        topBar = {
+            com.example.ui.components.GhousiyaTopBar(title = strings.profileTitle)
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Emerald950,
+                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (dynamicLogo != null) {
+                        SmartImage(
+                            model = dynamicLogo,
+                            contentDescription = branding.appName ?: strings.appTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        BrandLogoImage(size = 76.dp)
+                    }
+                    Text(
+                        text = branding.appName?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: if (isUrdu) "مہمان صارف (بغیر لاگ ان)" else "Guest Mode",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold400
+                    )
+                    Text(
+                        text = if (isUrdu) {
+                            "آپ تمام مساجد، نماز کے اوقات، قرآن، قبلہ، تسبیح، ہجری اور رمضان کیلنڈر بغیر لاگ ان استعمال کر سکتے ہیں۔ نئی مسجد شامل کرنے اور آفیشل ممبر کارڈ کے لیے گوگل سے سائن ان کریں۔"
+                        } else {
+                            "Browse masjids, prayer timings, Quran, Qibla, Tasbeeh, Hijri & Ramadan calendars without signing in. Sign in with Google to add a new masjid, request timing updates, or view your Official Member ID."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.88f),
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = onSignInClick,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Gold500,
+                            contentColor = Emerald950
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("guest_sign_in_button")
+                    ) {
+                        Icon(Icons.Default.AccountCircle, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.signInWithGoogle, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (isUrdu) "سائن ان کے فوائد" else "Unlocked with Google Sign-In",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.AddLocationAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = if (isUrdu) "نئی مسجد شامل کرنا اور اوقات کی تبدیلی کی درخواست" else "Add new masjids & submit timing update requests",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = if (isUrdu) "آفیشل تصدیق شدہ ممبر پروفائل اور تصویر" else "Official verified member ID card & profile photo",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    androidx.compose.material3.Surface(
+                        onClick = onOpenNotifications,
+                        color = Color.Transparent,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Text(strings.notifications, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    androidx.compose.material3.Surface(
+                        onClick = onToggleLanguage,
+                        color = Color.Transparent,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Text(strings.languageLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            Text(strings.langToggleLabel, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    val downloadUrl = remember(branding.androidApkUrl, branding.playStoreUrl) {
+                        branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") }
+                            ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") }
+                    }
+                    val webUrl = remember(branding.webAppUrl) {
+                        branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") }
+                    }
+                    if (downloadUrl != null || webUrl != null) {
+                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        androidx.compose.material3.Surface(
+                            onClick = {
+                                val lines = buildList {
+                                    add(branding.appName?.trim()?.takeIf { it.isNotEmpty() } ?: strings.appTitle)
+                                    if (downloadUrl != null) add("Android App: $downloadUrl")
+                                    if (webUrl != null) add("Web App: $webUrl")
+                                }
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, lines.joinToString("\n"))
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(sendIntent, if (isUrdu) "ایپ لنک شیئر کریں" else "Share App Link"))
+                                }
+                            },
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("guest_share_app_row")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = if (isUrdu) "ایپ ڈاؤنلوڈ / شیئر لنک" else "Share / Download App",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

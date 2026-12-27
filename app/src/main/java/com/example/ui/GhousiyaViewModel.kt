@@ -7,9 +7,14 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.data.AreaItem
+import com.example.data.BrandingSettings
+import com.example.data.Community
+import com.example.data.CommunityGroup
+import com.example.data.CommunityMessage
 import com.example.data.GhousiyaRepository
 import com.example.data.GlobalHijriSettings
 import com.example.data.GlobalNotificationSettings
+import com.example.data.LiveBanner
 import com.example.data.LocalUserPrefs
 import com.example.data.Masjid
 import com.example.data.MasjidSubmission
@@ -22,6 +27,7 @@ import com.example.data.TimingRequest
 import com.example.data.UiState
 import com.example.data.UserPreferencesDataStore
 import com.example.data.UserProfile
+import com.example.notifications.AlertSoundHelper
 import com.example.notifications.CommunityNotificationWorker
 import com.example.notifications.PrayerNotificationScheduler
 import com.example.notifications.PushNotificationHelper
@@ -36,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -45,7 +52,7 @@ class GhousiyaViewModel(
     private val repository: GhousiyaRepository,
     private val prefsStore: UserPreferencesDataStore,
     private val quranRepository: QuranRepository,
-    private val currentUserId: String,
+    private val currentUserId: String?,
     private val appContext: Context
 ) : ViewModel() {
 
@@ -57,8 +64,12 @@ class GhousiyaViewModel(
         )
 
     val userProfile: StateFlow<UiState<UserProfile?>> =
-        repository.observeUserProfile(currentUserId)
-            .toUiStateFlow("Failed to load profile")
+        if (currentUserId.isNullOrBlank()) {
+            MutableStateFlow(UiState.Success(null))
+        } else {
+            repository.observeUserProfile(currentUserId)
+                .toUiStateFlow("Failed to load profile")
+        }
 
     val areas: StateFlow<UiState<List<AreaItem>>> =
         repository.observeAreas(currentUserId)
@@ -69,12 +80,20 @@ class GhousiyaViewModel(
             .toUiStateFlow("Failed to load approved masjids")
 
     val myMasjidSubmissions: StateFlow<UiState<List<MasjidSubmission>>> =
-        repository.observeMyMasjidSubmissions(currentUserId)
-            .toUiStateFlow("Failed to load masjid submissions")
+        if (currentUserId.isNullOrBlank()) {
+            flowOf(emptyList<MasjidSubmission>()).toUiStateFlow("Failed to load masjid submissions")
+        } else {
+            repository.observeMyMasjidSubmissions(currentUserId)
+                .toUiStateFlow("Failed to load masjid submissions")
+        }
 
     val myTimingRequests: StateFlow<UiState<List<TimingRequest>>> =
-        repository.observeMyTimingRequests(currentUserId)
-            .toUiStateFlow("Failed to load timing requests")
+        if (currentUserId.isNullOrBlank()) {
+            flowOf(emptyList<TimingRequest>()).toUiStateFlow("Failed to load timing requests")
+        } else {
+            repository.observeMyTimingRequests(currentUserId)
+                .toUiStateFlow("Failed to load timing requests")
+        }
 
     val ramadanCalendars: StateFlow<UiState<List<RamadanCalendar>>> =
         repository.observeRamadanCalendars(currentUserId)
@@ -106,9 +125,46 @@ class GhousiyaViewModel(
                 initialValue = GlobalNotificationSettings()
             )
 
+    val brandingSettings: StateFlow<BrandingSettings> =
+        repository.observeBrandingSettings(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(BrandingSettings())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = BrandingSettings()
+            )
+
     val systemNotifications: StateFlow<UiState<List<SystemNotification>>> =
         repository.observeSystemNotifications(currentUserId)
             .toUiStateFlow("Failed to load announcements")
+
+    val liveBanners: StateFlow<List<LiveBanner>> =
+        repository.observeActiveBanners(currentUserId)
+            .map { list ->
+                list.filter { it.target == "all" || it.target == "users" }
+            }
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val communities: StateFlow<UiState<List<Community>>> =
+        repository.observeCommunities(currentUserId)
+            .toUiStateFlow("Failed to load communities")
+
+    val communityGroups: StateFlow<UiState<List<CommunityGroup>>> =
+        repository.observeCommunityGroups(currentUserId)
+            .toUiStateFlow("Failed to load community groups")
 
     val unreadAnnouncementCount: StateFlow<Int> =
         combine(systemNotifications, userProfile, localPrefs) { notifsState, profileState, prefs ->
@@ -210,6 +266,51 @@ class GhousiyaViewModel(
             }
         }
 
+        // Auto-ring and notify when a newer community message arrives in any active group
+        viewModelScope.launch {
+            var baselineCaptured = false
+            combine(communityGroups, userProfile, localPrefs) { groupsState, profState, prefs ->
+                Triple(groupsState, profState, prefs)
+            }.collect { (groupsState, profileState, prefs) ->
+                if (groupsState is UiState.Success) {
+                    val latestGroup = groupsState.data
+                        .filter { it.lastMessageAt != null && !it.lastMessageText.isNullOrBlank() }
+                        .maxByOrNull { it.lastMessageAt?.seconds ?: 0L }
+
+                    val latestSec = latestGroup?.lastMessageAt?.seconds ?: 0L
+                    if (!baselineCaptured) {
+                        baselineCaptured = true
+                        if (latestGroup != null && latestSec > prefs.lastSeenCommunityMsgSec) {
+                            prefsStore.setLastPushedCommunityMessage("${latestGroup.id}_$latestSec", latestSec)
+                        }
+                        return@collect
+                    }
+
+                    if (latestGroup != null && prefs.communityMsgNotifEnabled && prefs.globalNotifAllowed) {
+                        val msgKey = "${latestGroup.id}_$latestSec"
+                        val myName = (profileState as? UiState.Success)?.data?.displayName
+                            ?: runCatching {
+                                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.displayName
+                            }.getOrNull()
+                            ?: ""
+                        val fromSelf = myName.isNotBlank() &&
+                            latestGroup.lastMessageSender.equals(myName, ignoreCase = true)
+
+                        if (!fromSelf && latestSec > prefs.lastSeenCommunityMsgSec && msgKey != prefs.lastPushedCommunityMsgKey) {
+                            PushNotificationHelper.showCommunityMessageNotification(
+                                context = appContext,
+                                id = msgKey,
+                                groupName = latestGroup.name,
+                                senderName = latestGroup.lastMessageSender?.takeIf { it.isNotBlank() } ?: "Member",
+                                text = latestGroup.lastMessageText.orEmpty()
+                            )
+                            prefsStore.setLastPushedCommunityMessage(msgKey, latestSec)
+                        }
+                    }
+                }
+            }
+        }
+
         // Subscribe to area FCM topic when user profile area changes
         viewModelScope.launch {
             userProfile.collect { state ->
@@ -254,7 +355,9 @@ class GhousiyaViewModel(
     fun setLanguage(lang: String) {
         viewModelScope.launch {
             prefsStore.setLanguage(lang)
-            repository.updatePreferredLanguage(lang)
+            if (!currentUserId.isNullOrBlank()) {
+                repository.updatePreferredLanguage(lang)
+            }
         }
     }
 
@@ -307,6 +410,35 @@ class GhousiyaViewModel(
     fun sendTestPushAlert(isUrdu: Boolean) {
         viewModelScope.launch {
             PushNotificationHelper.showTestPushNotification(appContext, isUrdu)
+        }
+    }
+
+    fun setRingtoneEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setRingtoneEnabled(enabled)
+            if (!enabled) AlertSoundHelper.stopRingtone()
+            PrayerNotificationScheduler.rescheduleAll(appContext, prefsStore.getSnapshot())
+        }
+    }
+
+    fun setCommunityMsgNotifEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setCommunityMsgNotifEnabled(enabled)
+        }
+    }
+
+    fun setRingtoneUri(kind: String, uri: String) {
+        viewModelScope.launch {
+            prefsStore.setRingtoneUri(kind, uri)
+            val snap = prefsStore.getSnapshot()
+            AlertSoundHelper.ensureChannel(appContext, kind, snap)
+        }
+    }
+
+    fun testRingtone(kind: String) {
+        viewModelScope.launch {
+            val snap = prefsStore.getSnapshot()
+            AlertSoundHelper.playRingtone(appContext, kind, snap)
         }
     }
 
@@ -382,6 +514,46 @@ class GhousiyaViewModel(
         prefsStore.setLanguage(language)
         return repository.updateUserProfile(displayName, phone, areaId, areaName, language, photoUrl, updatePhoto)
     }
+
+    fun observeGroupMessages(groupId: String): Flow<List<CommunityMessage>> =
+        repository.observeCommunityMessages(groupId, currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+
+    suspend fun sendCommunityMessage(
+        community: Community,
+        group: CommunityGroup,
+        senderName: String,
+        senderPhotoUrl: String?,
+        text: String,
+        imageUrl: String?
+    ): Result<Unit> = repository.sendCommunityMessage(
+        community = community,
+        group = group,
+        senderName = senderName,
+        senderPhotoUrl = senderPhotoUrl,
+        text = text,
+        imageUrl = imageUrl
+    )
+
+    suspend fun toggleCommunityMessagePinned(messageId: String, newPinned: Boolean): Result<Unit> =
+        repository.toggleCommunityMessagePinned(messageId, newPinned)
+
+    suspend fun deleteCommunityMessage(messageId: String): Result<Unit> =
+        repository.deleteCommunityMessage(messageId)
+
+    suspend fun setGroupAdminsOnly(groupId: String, adminsOnly: Boolean): Result<Unit> =
+        repository.setGroupAdminsOnly(groupId, adminsOnly)
+
+    suspend fun createCommunityGroup(
+        community: Community,
+        name: String,
+        description: String?,
+        groupType: String
+    ): Result<Unit> = repository.createCommunityGroup(community, name, description, groupType)
 
     private fun <T> Flow<T>.toUiStateFlow(fallbackMessage: String): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }

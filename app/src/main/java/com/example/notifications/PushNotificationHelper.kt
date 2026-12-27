@@ -1,8 +1,6 @@
 package com.example.notifications
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -15,28 +13,17 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.utils.ImageUploadHelper
+import com.example.data.UserPreferencesDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object PushNotificationHelper {
-    const val CHANNEL_ID = "ghousiya_community_alerts"
+    const val CHANNEL_ID = "ghousiya_community_alerts_v2"
     const val EXTRA_OPEN_NOTIFICATIONS = "extra_open_notifications"
 
     fun createNotificationChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Community Alerts & Announcements",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Official announcements, Eid alerts, and community notices from Super Admin & Area Admins."
-                enableVibration(true)
-                setShowBadge(true)
-            }
-            manager.createNotificationChannel(channel)
-        }
+        AlertSoundHelper.ensureChannel(context, AlertSoundHelper.KIND_ANNOUNCEMENT, null)
+        AlertSoundHelper.ensureChannel(context, AlertSoundHelper.KIND_COMMUNITY, null)
     }
 
     suspend fun showAnnouncementNotification(
@@ -49,7 +36,15 @@ object PushNotificationHelper {
         areaName: String? = null
     ) = withContext(Dispatchers.IO) {
         try {
-            createNotificationChannel(context)
+            val prefs = UserPreferencesDataStore(context.applicationContext).getSnapshot()
+            val channelId = AlertSoundHelper.ensureChannel(
+                context,
+                AlertSoundHelper.KIND_ANNOUNCEMENT,
+                prefs
+            )
+            val soundUri = if (prefs.ringtoneEnabled) {
+                AlertSoundHelper.resolveSoundUri(AlertSoundHelper.KIND_ANNOUNCEMENT, prefs)
+            } else null
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val granted = ContextCompat.checkSelfPermission(
@@ -57,7 +52,10 @@ object PushNotificationHelper {
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!granted) {
-                    Log.d("PushNotificationHelper", "POST_NOTIFICATIONS not granted; skipping notification")
+                    if (prefs.ringtoneEnabled) {
+                        AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_ANNOUNCEMENT, prefs)
+                    }
+                    Log.d("PushNotificationHelper", "POST_NOTIFICATIONS not granted; played foreground ringtone only")
                     return@withContext
                 }
             }
@@ -79,7 +77,6 @@ object PushNotificationHelper {
                 title
             }
 
-            // Decode picture if attached
             var decodedBitmap: Bitmap? = null
             if (!imageUrl.isNullOrBlank() && imageUrl.startsWith("data:image/")) {
                 try {
@@ -90,13 +87,19 @@ object PushNotificationHelper {
                 } catch (_: Exception) {}
             }
 
-            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(displayTitle)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVibrate(longArrayOf(0, 350, 200, 350))
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
+
+            if (soundUri != null) {
+                builder.setSound(soundUri)
+            }
 
             if (decodedBitmap != null) {
                 builder.setStyle(
@@ -114,17 +117,88 @@ object PushNotificationHelper {
             }
 
             NotificationManagerCompat.from(context).notify(id.hashCode(), builder.build())
+
+            if (prefs.ringtoneEnabled) {
+                AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_ANNOUNCEMENT, prefs)
+            }
         } catch (e: Exception) {
             Log.e("PushNotificationHelper", "Failed to show notification", e)
+        }
+    }
+
+    suspend fun showCommunityMessageNotification(
+        context: Context,
+        id: String,
+        groupName: String,
+        senderName: String,
+        text: String
+    ) = withContext(Dispatchers.IO) {
+        try {
+            val prefs = UserPreferencesDataStore(context.applicationContext).getSnapshot()
+            if (!prefs.communityMsgNotifEnabled || !prefs.globalNotifAllowed) return@withContext
+
+            val channelId = AlertSoundHelper.ensureChannel(
+                context,
+                AlertSoundHelper.KIND_COMMUNITY,
+                prefs
+            )
+            val soundUri = if (prefs.ringtoneEnabled) {
+                AlertSoundHelper.resolveSoundUri(AlertSoundHelper.KIND_COMMUNITY, prefs)
+            } else null
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    if (prefs.ringtoneEnabled) {
+                        AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_COMMUNITY, prefs)
+                    }
+                    return@withContext
+                }
+            }
+
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                ("cm_$id").hashCode(),
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(groupName)
+                .setContentText("$senderName: $text")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVibrate(longArrayOf(0, 220, 140, 220))
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+
+            if (soundUri != null) {
+                builder.setSound(soundUri)
+            }
+
+            NotificationManagerCompat.from(context).notify(("cm_$id").hashCode(), builder.build())
+
+            if (prefs.ringtoneEnabled) {
+                AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_COMMUNITY, prefs)
+            }
+        } catch (e: Exception) {
+            Log.e("PushNotificationHelper", "Failed to show community message notification", e)
         }
     }
 
     suspend fun showTestPushNotification(context: Context, isUrdu: Boolean) {
         val title = if (isUrdu) "غوثیہ کمیونٹی الرٹ — ٹیسٹ" else "Ghousiya Community Alert — Test"
         val body = if (isUrdu) {
-            "یہ پش نوٹیفکیشن سسٹم کا لائیو ٹیسٹ ہے۔ آپ کے علاقے اور عالمی اعلانات یہاں موصول ہوں گے۔"
+            "یہ پش نوٹیفکیشن اور رنگ ٹون کا لائیو ٹیسٹ ہے۔"
         } else {
-            "This is a live test of the community push notifications system. Official alerts and notices will appear here."
+            "This is a live test of push notifications with ringtone sound."
         }
         showAnnouncementNotification(
             context = context,

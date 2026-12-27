@@ -40,15 +40,78 @@ async function createEnv() {
   });
 }
 
-test("Unauthenticated users are blocked everywhere", async () => {
+test("Unauthenticated users can browse public catalog but are blocked from writes and private data", async () => {
   const env = await createEnv();
   try {
+    await env.clearFirestore();
+    const superDb = env
+      .authenticatedContext("super1", { email: SUPER_EMAIL, email_verified: true })
+      .firestore();
+    await assertSucceeds(
+      setDoc(doc(superDb, "areas", "area_pub"), {
+        nameEn: "Public Area",
+        nameUr: "پبلک ایریا",
+        city: "Karachi",
+        country: "Pakistan",
+        latitude: 24.86,
+        longitude: 67.0,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(superDb, "masjids", "m_pub"), {
+        name: "Public Jamia",
+        areaId: "area_pub",
+        areaName: "Public Area",
+        address: "Main Road Karachi",
+        latitude: 24.86,
+        longitude: 67.0,
+        fajr: "05:15",
+        zuhr: "13:15",
+        asr: "16:45",
+        maghrib: "18:05",
+        isha: "19:45",
+        status: "approved",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
     const db = env.unauthenticatedContext().firestore();
-    await assertFails(getDoc(doc(db, "masjids", "m1")));
+    // Public catalog read allowed
+    await assertSucceeds(getDoc(doc(db, "masjids", "m_pub")));
+    await assertSucceeds(getDoc(doc(db, "areas", "area_pub")));
+    await assertSucceeds(getDoc(doc(db, "app_settings", "hijri_global")));
+    await assertSucceeds(getDoc(doc(db, "app_settings", "notifications_global")));
+    await assertSucceeds(getDocs(collection(db, "system_notifications")));
+
+    // Private collections and admin internals stay strictly blocked
+    await assertFails(getDoc(doc(db, "users", "u1")));
+    await assertFails(getDoc(doc(db, "masjid_submissions", "sub1")));
+    await assertFails(getDoc(doc(db, "timing_requests", "tr1")));
     await assertFails(getDoc(doc(db, "area_admins", "aa1")));
     await assertFails(getDoc(doc(db, "admin_invitations", "inv1")));
     await assertFails(getDoc(doc(db, "rate_limits", "rl1")));
     await assertFails(getDoc(doc(db, "audit_logs", "log1")));
+    await assertFails(getDoc(doc(db, "app_settings", "quran_meta")));
+
+    // Adding a masjid without login MUST fail
+    await assertFails(
+      setDoc(doc(db, "masjid_submissions", "sub_guest"), {
+        userId: "guest",
+        name: "Guest Masjid",
+        areaId: "area_pub",
+        areaName: "Public Area",
+        address: "Street 1 Karachi",
+        latitude: 24.86,
+        longitude: 67.0,
+        status: "pending",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
   } finally {
     await env.cleanup();
   }

@@ -1,6 +1,11 @@
 package com.example.ui.navigation
 
 import android.app.Application
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -53,6 +58,7 @@ import com.example.data.isFirebaseConfigured
 import com.example.ui.GhousiyaViewModel
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.HijriCalendarScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MasjidDetailScreen
@@ -86,6 +92,7 @@ object Routes {
     const val NOTIFICATIONS = "notifications_settings"
     const val MY_REQUESTS = "my_requests"
     const val SUBMIT_MASJID = "submit_masjid"
+    const val COMMUNITY = "community"
     const val MASJID_DETAIL = "masjid_detail/{masjidId}"
     const val SUBMIT_TIMING = "submit_timing/{masjidId}"
 
@@ -111,6 +118,10 @@ fun GhousiyaAppRoot(startOnNotifications: Boolean = false) {
     var currentUser by remember {
         mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
     }
+    var authPromptVisible by remember { mutableStateOf(false) }
+    var authPromptMessage by remember { mutableStateOf<String?>(null) }
+    var pendingPostAuthRoute by remember { mutableStateOf<String?>(null) }
+
     DisposableEffect(firebaseReady) {
         if (!firebaseReady) {
             onDispose { }
@@ -127,22 +138,42 @@ fun GhousiyaAppRoot(startOnNotifications: Boolean = false) {
 
     GhousiyaIslamicTheme(isUrdu = isUrdu) {
         val user = currentUser
-        if (user == null) {
-            AuthScreen(
-                isUrdu = isUrdu,
-                onToggleLanguage = {
-                    scope.launch { prefsStore.setLanguage(if (isUrdu) "en" else "ur") }
-                },
-                onAuthSuccess = {
-                    currentUser = if (firebaseReady) Firebase.auth.currentUser else null
-                }
-            )
-        } else {
-            key(user.uid) {
-                AuthenticatedAppContent(
+        Box(modifier = Modifier.fillMaxSize()) {
+            key(user?.uid ?: "guest") {
+                GhousiyaMainContent(
                     firebaseUser = user,
                     startOnNotifications = startOnNotifications,
-                    onSignedOut = { currentUser = null }
+                    pendingPostAuthRoute = if (user != null) pendingPostAuthRoute else null,
+                    onConsumePendingRoute = { pendingPostAuthRoute = null },
+                    onRequireLogin = { targetRoute, reason ->
+                        pendingPostAuthRoute = targetRoute
+                        authPromptMessage = reason
+                        authPromptVisible = true
+                    },
+                    onSignedOut = {
+                        currentUser = null
+                        pendingPostAuthRoute = null
+                    }
+                )
+            }
+
+            if (authPromptVisible && user == null) {
+                AuthScreen(
+                    isUrdu = isUrdu,
+                    promptMessage = authPromptMessage,
+                    onToggleLanguage = {
+                        scope.launch { prefsStore.setLanguage(if (isUrdu) "en" else "ur") }
+                    },
+                    onAuthSuccess = {
+                        currentUser = if (firebaseReady) Firebase.auth.currentUser else null
+                        authPromptVisible = false
+                        authPromptMessage = null
+                    },
+                    onDismiss = {
+                        authPromptVisible = false
+                        authPromptMessage = null
+                        pendingPostAuthRoute = null
+                    }
                 )
             }
         }
@@ -150,14 +181,17 @@ fun GhousiyaAppRoot(startOnNotifications: Boolean = false) {
 }
 
 @Composable
-private fun AuthenticatedAppContent(
-    firebaseUser: FirebaseUser,
+private fun GhousiyaMainContent(
+    firebaseUser: FirebaseUser?,
     startOnNotifications: Boolean = false,
+    pendingPostAuthRoute: String? = null,
+    onConsumePendingRoute: () -> Unit = {},
+    onRequireLogin: (targetRoute: String?, reason: String) -> Unit,
     onSignedOut: () -> Unit
 ) {
-    val currentUserId = firebaseUser.uid
+    val currentUserId = firebaseUser?.uid
     val vm: GhousiyaViewModel = viewModel(
-        key = currentUserId,
+        key = currentUserId ?: "guest",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) as Application
@@ -174,8 +208,10 @@ private fun AuthenticatedAppContent(
         }
     )
 
-    LaunchedEffect(currentUserId) {
-        vm.ensureProfile(firebaseUser)
+    LaunchedEffect(firebaseUser?.uid) {
+        if (firebaseUser != null) {
+            vm.ensureProfile(firebaseUser)
+        }
     }
 
     val strings = LocalAppStrings.current
@@ -189,6 +225,13 @@ private fun AuthenticatedAppContent(
         }
     }
 
+    LaunchedEffect(firebaseUser?.uid, pendingPostAuthRoute) {
+        if (firebaseUser != null && !pendingPostAuthRoute.isNullOrBlank()) {
+            navController.navigate(pendingPostAuthRoute)
+            onConsumePendingRoute()
+        }
+    }
+
     val localPrefs by vm.localPrefs.collectAsStateWithLifecycle()
     val userProfileState by vm.userProfile.collectAsStateWithLifecycle()
     val areasState by vm.areas.collectAsStateWithLifecycle()
@@ -199,6 +242,10 @@ private fun AuthenticatedAppContent(
     val globalHijri by vm.globalHijriSettings.collectAsStateWithLifecycle()
     val globalNotif by vm.globalNotificationSettings.collectAsStateWithLifecycle()
     val systemNotificationsState by vm.systemNotifications.collectAsStateWithLifecycle()
+    val liveBanners by vm.liveBanners.collectAsStateWithLifecycle()
+    val brandingSettings by vm.brandingSettings.collectAsStateWithLifecycle()
+    val communitiesState by vm.communities.collectAsStateWithLifecycle()
+    val communityGroupsState by vm.communityGroups.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadAnnouncementCount.collectAsStateWithLifecycle()
     val surahs by vm.surahs.collectAsStateWithLifecycle()
     val paras by vm.paras.collectAsStateWithLifecycle()
@@ -228,6 +275,13 @@ private fun AuthenticatedAppContent(
         }
     }
 
+    val activeTemplateId = brandingSettings.androidThemeId?.takeIf { it.isNotBlank() }
+        ?: brandingSettings.themeTemplateId?.takeIf { it.isNotBlank() }
+
+    GhousiyaIslamicTheme(
+        isUrdu = localPrefs.language == "ur",
+        templateId = activeTemplateId
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -235,13 +289,31 @@ private fun AuthenticatedAppContent(
             NavHost(
                 navController = navController,
                 startDestination = Routes.HOME,
-                modifier = mod
+                modifier = mod,
+                enterTransition = {
+                    fadeIn(animationSpec = tween(220)) +
+                        slideInHorizontally(animationSpec = tween(260)) { fullWidth -> fullWidth / 10 }
+                },
+                exitTransition = {
+                    fadeOut(animationSpec = tween(180)) +
+                        slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 12 }
+                },
+                popEnterTransition = {
+                    fadeIn(animationSpec = tween(220)) +
+                        slideInHorizontally(animationSpec = tween(260)) { fullWidth -> -fullWidth / 12 }
+                },
+                popExitTransition = {
+                    fadeOut(animationSpec = tween(180)) +
+                        slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth / 10 }
+                }
             ) {
                 composable(Routes.HOME) {
                     HomeScreen(
                         prefs = localPrefs,
                         globalHijriOffset = globalHijri.globalOffset.toInt(),
                         unreadAnnouncementCount = unreadCount,
+                        banners = liveBanners,
+                        branding = brandingSettings,
                         onToggleLanguage = toggleLanguage,
                         onOpenMasjids = { navigateToTab(Routes.MASJIDS) },
                         onOpenPrayerTimings = {
@@ -256,16 +328,67 @@ private fun AuthenticatedAppContent(
                         onOpenHijriCalendar = { navController.navigate(Routes.HIJRI) },
                         onOpenQuran = { navigateToTab(Routes.QURAN) },
                         onOpenRamadan = { navController.navigate(Routes.RAMADAN) },
-                        onOpenMyRequests = { navController.navigate(Routes.MY_REQUESTS) },
-                        onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) }
+                        onOpenMyRequests = {
+                            if (firebaseUser != null) {
+                                navController.navigate(Routes.MY_REQUESTS)
+                            } else {
+                                onRequireLogin(
+                                    Routes.MY_REQUESTS,
+                                    if (strings.isUrdu) "اپنی درخواستیں دیکھنے کے لیے لاگ ان کریں"
+                                    else "Please sign in with Google to view your requests."
+                                )
+                            }
+                        },
+                        onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                        onOpenCommunity = { navController.navigate(Routes.COMMUNITY) }
+                    )
+                }
+
+                composable(Routes.COMMUNITY) {
+                    val userProfile = (userProfileState as? UiState.Success)?.data
+                    val senderName = userProfile?.displayName?.takeIf { it.isNotBlank() }
+                        ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() }
+                        ?: "Community Member"
+                    val senderPhoto = userProfile?.photoUrl ?: firebaseUser?.photoUrl?.toString()
+                    CommunityScreen(
+                        communitiesState = communitiesState,
+                        groupsState = communityGroupsState,
+                        currentUserId = currentUserId,
+                        currentUserName = senderName,
+                        currentUserPhotoUrl = senderPhoto,
+                        observeMessages = { groupId -> vm.observeGroupMessages(groupId) },
+                        onSendMessage = { comm, grp, name, photo, text, img ->
+                            vm.sendCommunityMessage(comm, grp, name, photo, text, img)
+                        },
+                        onTogglePin = { id, pinned -> vm.toggleCommunityMessagePinned(id, pinned) },
+                        onDeleteMessage = { id -> vm.deleteCommunityMessage(id) },
+                        onSetAdminsOnly = { gid, adminsOnly -> vm.setGroupAdminsOnly(gid, adminsOnly) },
+                        onCreateGroup = { comm, name, desc, type ->
+                            vm.createCommunityGroup(comm, name, desc, type)
+                        },
+                        onRequireLogin = { reason ->
+                            onRequireLogin(Routes.COMMUNITY, reason)
+                        },
+                        onBack = { navController.popBackStack() }
                     )
                 }
 
                 composable(Routes.MASJIDS) {
                     MasjidsScreen(
                         masjidsState = masjidsState,
+                        areasState = areasState,
                         onSelectMasjid = { navController.navigate(Routes.masjidDetail(it.id)) },
-                        onSubmitNewMasjid = { navController.navigate(Routes.SUBMIT_MASJID) }
+                        onSubmitNewMasjid = {
+                            if (firebaseUser != null) {
+                                navController.navigate(Routes.SUBMIT_MASJID)
+                            } else {
+                                onRequireLogin(
+                                    Routes.SUBMIT_MASJID,
+                                    if (strings.isUrdu) "نئی مسجد شامل کرنے کے لیے گوگل سے لاگ ان کریں"
+                                    else "Please sign in with Google to add a new masjid."
+                                )
+                            }
+                        }
                     )
                 }
 
@@ -288,20 +411,37 @@ private fun AuthenticatedAppContent(
                 }
 
                 composable(Routes.PROFILE) {
-                    ProfileScreen(
-                        firebaseUser = firebaseUser,
-                        profileState = userProfileState,
-                        areasState = areasState,
-                        localPrefs = localPrefs,
-                        currentLanguage = localPrefs.language,
-                        onToggleLanguage = toggleLanguage,
-                        onSaveProfile = { name, phone, areaId, areaName, lang, photoUrl, photoChanged ->
-                            vm.updateProfile(name, phone, areaId, areaName, lang, photoUrl, photoChanged)
-                        },
-                        onOpenMyRequests = { navController.navigate(Routes.MY_REQUESTS) },
-                        onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
-                        onSignedOut = onSignedOut
-                    )
+                    if (firebaseUser == null) {
+                        com.example.ui.screens.GuestProfileScreen(
+                            isUrdu = strings.isUrdu,
+                            branding = brandingSettings,
+                            onSignInClick = {
+                                onRequireLogin(
+                                    null,
+                                    if (strings.isUrdu) "آفیشل ممبر پروفائل اور نئی مسجد شامل کرنے کے لیے لاگ ان کریں"
+                                    else "Sign in with Google to add masjids and unlock your Official Member ID."
+                                )
+                            },
+                            onToggleLanguage = toggleLanguage,
+                            onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) }
+                        )
+                    } else {
+                        ProfileScreen(
+                            firebaseUser = firebaseUser,
+                            profileState = userProfileState,
+                            areasState = areasState,
+                            localPrefs = localPrefs,
+                            currentLanguage = localPrefs.language,
+                            branding = brandingSettings,
+                            onToggleLanguage = toggleLanguage,
+                            onSaveProfile = { name, phone, areaId, areaName, lang, photoUrl, photoChanged ->
+                                vm.updateProfile(name, phone, areaId, areaName, lang, photoUrl, photoChanged)
+                            },
+                            onOpenMyRequests = { navController.navigate(Routes.MY_REQUESTS) },
+                            onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                            onSignedOut = onSignedOut
+                        )
+                    }
                 }
 
                 composable(Routes.TASBEEH) {
@@ -337,6 +477,10 @@ private fun AuthenticatedAppContent(
                         systemNotificationsState = systemNotificationsState,
                         onTogglePrayer = { p, enabled -> vm.setPrayerNotification(p, enabled) },
                         onToggleAnnouncements = { enabled -> vm.setAnnouncementsEnabled(enabled) },
+                        onToggleRingtone = { enabled -> vm.setRingtoneEnabled(enabled) },
+                        onToggleCommunityMessages = { enabled -> vm.setCommunityMsgNotifEnabled(enabled) },
+                        onPickRingtoneUri = { kind, uri -> vm.setRingtoneUri(kind, uri) },
+                        onTestRingtone = { kind -> vm.testRingtone(kind) },
                         onMarkAllRead = { vm.markAllAnnouncementsRead() },
                         onSendTestAlert = { vm.sendTestPushAlert(strings.isUrdu) },
                         onOpenMasjids = { navigateToTab(Routes.MASJIDS) },
@@ -378,7 +522,17 @@ private fun AuthenticatedAppContent(
                             isSelectedForNotifications = localPrefs.selectedMasjidId == masjid.id,
                             pendingRequestForMasjid = pendingReq,
                             onEnableNotifications = { vm.selectMasjidForNotifications(masjid) },
-                            onRequestTimingChange = { navController.navigate(Routes.submitTiming(masjid.id)) },
+                            onRequestTimingChange = {
+                                if (firebaseUser != null) {
+                                    navController.navigate(Routes.submitTiming(masjid.id))
+                                } else {
+                                    onRequireLogin(
+                                        Routes.submitTiming(masjid.id),
+                                        if (strings.isUrdu) "نماز کے اوقات کی تبدیلی کی درخواست کے لیے لاگ ان کریں"
+                                        else "Please sign in with Google to request prayer timing changes."
+                                    )
+                                }
+                            },
                             onBack = { navController.popBackStack() }
                         )
                     } else {
@@ -445,5 +599,6 @@ private fun AuthenticatedAppContent(
                 navHostContent(Modifier.padding(innerPadding))
             }
         }
+    }
     }
 }

@@ -158,8 +158,8 @@ class GhousiyaRepository(
         }
     }
 
-    // --- Approved Areas ---
-    fun observeAreas(userId: String): Flow<List<AreaItem>> = flow {
+    // --- Approved Areas (public read-only) ---
+    fun observeAreas(userId: String?): Flow<List<AreaItem>> = flow {
         val path = "areas"
         emitAll(
             db.collection("areas")
@@ -178,8 +178,8 @@ class GhousiyaRepository(
         )
     }
 
-    // --- Approved Public Masjids ONLY ---
-    fun observeApprovedMasjids(userId: String): Flow<List<Masjid>> = flow {
+    // --- Approved Public Masjids ONLY (public read-only) ---
+    fun observeApprovedMasjids(userId: String?): Flow<List<Masjid>> = flow {
         val path = "masjids"
         emitAll(
             db.collection("masjids")
@@ -350,8 +350,8 @@ class GhousiyaRepository(
         }
     }
 
-    // --- Approved Ramadan Calendars (Read-only for users) ---
-    fun observeRamadanCalendars(userId: String): Flow<List<RamadanCalendar>> = flow {
+    // --- Approved Ramadan Calendars (Read-only for everyone) ---
+    fun observeRamadanCalendars(userId: String?): Flow<List<RamadanCalendar>> = flow {
         val path = "ramadan_calendars"
         emitAll(
             db.collection("ramadan_calendars")
@@ -370,8 +370,8 @@ class GhousiyaRepository(
         )
     }
 
-    // --- Global App Settings (Super Admin managed) ---
-    fun observeGlobalHijriSettings(userId: String): Flow<GlobalHijriSettings> = flow {
+    // --- Global App Settings (Super Admin managed; public read-only) ---
+    fun observeGlobalHijriSettings(userId: String?): Flow<GlobalHijriSettings> = flow {
         val path = "app_settings/hijri_global"
         emitAll(
             db.collection("app_settings").document("hijri_global")
@@ -396,7 +396,7 @@ class GhousiyaRepository(
         )
     }
 
-    fun observeGlobalNotificationSettings(userId: String): Flow<GlobalNotificationSettings> = flow {
+    fun observeGlobalNotificationSettings(userId: String?): Flow<GlobalNotificationSettings> = flow {
         val path = "app_settings/notifications_global"
         emitAll(
             db.collection("app_settings").document("notifications_global")
@@ -426,8 +426,30 @@ class GhousiyaRepository(
         )
     }
 
-    // --- System Notifications (Announcements / Community Alerts) ---
-    fun observeSystemNotifications(userId: String): Flow<List<SystemNotification>> = flow {
+    fun observeBrandingSettings(userId: String?): Flow<BrandingSettings> = flow {
+        val path = "app_settings/branding"
+        emitAll(
+            db.collection("app_settings").document("branding")
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            BrandingSettings::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: BrandingSettings()
+                    } else {
+                        BrandingSettings()
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- System Notifications (Announcements / Community Alerts; public read-only) ---
+    fun observeSystemNotifications(userId: String?): Flow<List<SystemNotification>> = flow {
         val path = "system_notifications"
         emitAll(
             db.collection("system_notifications")
@@ -445,18 +467,248 @@ class GhousiyaRepository(
         )
     }
 
+    // --- Live Advertising Banners (public read-only when active == true) ---
+    fun observeActiveBanners(userId: String?): Flow<List<LiveBanner>> = flow {
+        val path = "banners"
+        emitAll(
+            db.collection("banners")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        LiveBanner::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<LiveBanner> { it.priority }
+                            .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- WhatsApp-Style Communities (Public active read; role-enforced writes) ---
+    fun observeCommunities(userId: String?): Flow<List<Community>> = flow {
+        val path = "communities"
+        emitAll(
+            db.collection("communities")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        Community::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeCommunityGroups(userId: String?): Flow<List<CommunityGroup>> = flow {
+        val path = "community_groups"
+        emitAll(
+            db.collection("community_groups")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CommunityGroup::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<CommunityGroup> { if (it.groupType == "announcement") 0 else 1 }
+                            .thenByDescending { it.lastMessageAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeCommunityMessages(groupId: String, userId: String?): Flow<List<CommunityMessage>> = flow {
+        val path = "community_messages"
+        emitAll(
+            db.collection("community_messages")
+                .whereEqualTo("groupId", groupId)
+                .whereEqualTo("deleted", false)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CommunityMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun sendCommunityMessage(
+        community: Community,
+        group: CommunityGroup,
+        senderName: String,
+        senderPhotoUrl: String?,
+        text: String,
+        imageUrl: String?
+    ): Result<Unit> {
+        val path = "community_messages"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(2000)
+            val cleanImage = imageUrl?.trim()?.takeIf {
+                (it.startsWith("https://") && it.length <= 2000) ||
+                    (it.startsWith("data:image/") && it.length <= 280_000)
+            }
+            require(cleanText.isNotEmpty() || cleanImage != null) { "Message cannot be empty." }
+
+            val isAdmin = uid in community.adminUids || uid in group.adminUids
+            val senderRole = if (isAdmin) "community_admin" else "member"
+            val safeName = senderName.trim().ifBlank { "Community Member" }.take(80)
+            val safePhoto = senderPhotoUrl?.trim()?.takeIf {
+                (it.startsWith("https://") && it.length <= 2000) ||
+                    (it.startsWith("data:image/") && it.length <= 280_000)
+            }
+
+            val payload = mutableMapOf<String, Any?>(
+                "communityId" to community.id,
+                "groupId" to group.id,
+                "senderUid" to uid,
+                "senderName" to safeName,
+                "senderPhotoUrl" to safePhoto,
+                "senderRole" to senderRole,
+                "text" to cleanText,
+                "imageUrl" to cleanImage,
+                "pinned" to false,
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            db.collection("community_messages").add(payload).await()
+
+            val preview = cleanText.ifBlank { "Photo attachment" }.take(180)
+            db.collection("community_groups").document(group.id).update(
+                mapOf(
+                    "lastMessageText" to preview,
+                    "lastMessageSender" to safeName,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCommunityMessagePinned(messageId: String, newPinned: Boolean): Result<Unit> {
+        val path = "community_messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("community_messages").document(messageId)
+                .update("pinned", newPinned)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCommunityMessage(messageId: String): Result<Unit> {
+        val path = "community_messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("community_messages").document(messageId)
+                .update("deleted", true)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setGroupAdminsOnly(groupId: String, adminsOnly: Boolean): Result<Unit> {
+        val path = "community_groups/$groupId"
+        return try {
+            requireUserId()
+            db.collection("community_groups").document(groupId).update(
+                mapOf(
+                    "adminsOnly" to adminsOnly,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createCommunityGroup(
+        community: Community,
+        name: String,
+        description: String?,
+        groupType: String
+    ): Result<Unit> {
+        val path = "community_groups"
+        return try {
+            val uid = requireUserId()
+            require(uid in community.adminUids) { "Only Community Admins can create groups." }
+            val cleanName = name.trim().take(80)
+            require(cleanName.length >= 2) { "Group name must be at least 2 characters." }
+            val safeType = if (groupType == "announcement") "announcement" else "chat"
+            val payload = mutableMapOf<String, Any?>(
+                "communityId" to community.id,
+                "name" to cleanName,
+                "description" to description?.trim()?.takeIf { it.isNotBlank() }?.take(240),
+                "groupType" to safeType,
+                "adminUids" to community.adminUids,
+                "adminsOnly" to (safeType == "announcement"),
+                "active" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            db.collection("community_groups").add(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun logStreamErrorIfActive(
         error: Throwable,
         operationType: OperationType,
         path: String,
-        expectedUid: String
+        expectedUid: String?
     ) {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) return
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && expectedUid != null && auth.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
     }

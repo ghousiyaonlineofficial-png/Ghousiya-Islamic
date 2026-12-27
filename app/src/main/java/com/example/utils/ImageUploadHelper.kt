@@ -6,21 +6,102 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
 object ImageUploadHelper {
 
+    private const val TAG = "ImageUploadHelper"
+    private const val CLOUDINARY_CLOUD_NAME = "ahhs5h8y"
+    private const val CLOUDINARY_UPLOAD_PRESET = "ml_default"
+    private const val CLOUDINARY_UPLOAD_URL =
+        "https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/image/upload"
+
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Uploads an image selected via the Android Photo Picker to Cloudinary (unsigned preset)
+     * and returns its HTTPS `secure_url`. If the network or Cloudinary upload fails, falls back
+     * seamlessly to a compact Firestore-safe JPEG Data URL.
+     */
+    suspend fun uploadImage(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int = 1280
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cloudResult = runCatching {
+            val jpegBytes = decodeAndCompressToJpegBytes(
+                context = context,
+                uri = uri,
+                maxDimensionPx = maxDimensionPx,
+                quality = 85
+            )
+            uploadBytesToCloudinary(jpegBytes)
+        }
+        if (cloudResult.isSuccess) {
+            return@withContext cloudResult
+        }
+        Log.w(
+            TAG,
+            "Cloudinary upload failed, falling back to Firestore data URL: ${cloudResult.exceptionOrNull()?.message}"
+        )
+        compressImageUriToDataUrl(context, uri)
+    }
+
+    private fun uploadBytesToCloudinary(jpegBytes: ByteArray): String {
+        val requestBody = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("upload_preset", CLOUDINARY_UPLOAD_PRESET)
+            .addFormDataPart(
+                "file",
+                "ghousiya_${System.currentTimeMillis()}.jpg",
+                jpegBytes.toRequestBody("image/jpeg".toMediaType())
+            )
+            .build()
+
+        val request = Request.Builder()
+            .url(CLOUDINARY_UPLOAD_URL)
+            .post(requestBody)
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val bodyString = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Cloudinary HTTP ${response.code}: $bodyString")
+            }
+            val json = JSONObject(bodyString)
+            val secureUrl = json.optString("secure_url", "").trim()
+            if (!secureUrl.startsWith("https://")) {
+                throw IllegalStateException("Cloudinary response missing secure_url")
+            }
+            return secureUrl
+        }
+    }
+
     /**
      * Compresses an image picked from the system Photo Picker into a compact JPEG Data URL.
      * Guaranteed to be well under [maxChars] (default 240,000 characters) to store reliably
-     * inside Firestore documents on the free Firebase Spark plan without needing Cloud Storage.
+     * inside Firestore documents as a fallback when offline or if Cloudinary is unavailable.
      */
     suspend fun compressImageUriToDataUrl(
         context: Context,
@@ -29,77 +110,101 @@ object ImageUploadHelper {
         maxChars: Int = 240_000
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            // First decode bounds
-            val options = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, options)
-            } ?: throw IllegalArgumentException("Cannot open image stream from selected URI")
+            val scaledBitmap = decodeOrientedScaledBitmap(context, uri, maxDimensionPx)
+            try {
+                var quality = 82
+                var base64Result: String? = null
 
-            val origWidth = options.outWidth
-            val origHeight = options.outHeight
-            if (origWidth <= 0 || origHeight <= 0) {
-                throw IllegalArgumentException("Invalid image dimensions")
-            }
-
-            // Calculate sample size
-            var inSampleSize = 1
-            val maxEdge = max(origWidth, origHeight)
-            while ((maxEdge / (inSampleSize * 2)) >= maxDimensionPx) {
-                inSampleSize *= 2
-            }
-
-            // Decode sampled bitmap
-            val decodeOptions = BitmapFactory.Options().apply {
-                this.inSampleSize = inSampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565 // Memory-efficient
-            }
-            val sampledBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: throw IllegalStateException("Failed to decode sampled bitmap")
-
-            // Correct EXIF orientation if needed
-            val orientedBitmap = applyExifOrientation(context, uri, sampledBitmap)
-
-            // Scale precisely to maxDimensionPx
-            val currentMax = max(orientedBitmap.width, orientedBitmap.height)
-            val scaledBitmap = if (currentMax > maxDimensionPx) {
-                val scale = maxDimensionPx.toFloat() / currentMax.toFloat()
-                val targetW = (orientedBitmap.width * scale).toInt().coerceAtLeast(1)
-                val targetH = (orientedBitmap.height * scale).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(orientedBitmap, targetW, targetH, true).also {
-                    if (it != orientedBitmap && orientedBitmap != sampledBitmap) {
-                        orientedBitmap.recycle()
+                while (quality >= 38) {
+                    val stream = ByteArrayOutputStream()
+                    scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+                    val bytes = stream.toByteArray()
+                    val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val dataUrl = "data:image/jpeg;base64,$base64"
+                    if (dataUrl.length <= maxChars) {
+                        base64Result = dataUrl
+                        break
                     }
+                    quality -= 10
                 }
-            } else {
-                orientedBitmap
-            }
 
-            // Compress progressively down from quality 82 to 40 until within maxChars
-            var quality = 82
-            var base64Result: String? = null
-
-            while (quality >= 38) {
-                val stream = ByteArrayOutputStream()
-                scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
-                val bytes = stream.toByteArray()
-                val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                val dataUrl = "data:image/jpeg;base64,$base64"
-                if (dataUrl.length <= maxChars) {
-                    base64Result = dataUrl
-                    break
+                base64Result
+                    ?: throw IllegalStateException("Image is too large to compress under ${maxChars / 1000} KB")
+            } finally {
+                if (!scaledBitmap.isRecycled) {
+                    scaledBitmap.recycle()
                 }
-                quality -= 10
             }
+        }
+    }
 
-            if (scaledBitmap != sampledBitmap) {
+    private fun decodeAndCompressToJpegBytes(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int,
+        quality: Int
+    ): ByteArray {
+        val scaledBitmap = decodeOrientedScaledBitmap(context, uri, maxDimensionPx)
+        return try {
+            val stream = ByteArrayOutputStream()
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+            stream.toByteArray()
+        } finally {
+            if (!scaledBitmap.isRecycled) {
                 scaledBitmap.recycle()
             }
-            sampledBitmap.recycle()
+        }
+    }
 
-            base64Result ?: throw IllegalStateException("Image is too large to compress under ${maxChars / 1000} KB")
+    private fun decodeOrientedScaledBitmap(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int
+    ): Bitmap {
+        val options = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, options)
+        } ?: throw IllegalArgumentException("Cannot open image stream from selected URI")
+
+        val origWidth = options.outWidth
+        val origHeight = options.outHeight
+        if (origWidth <= 0 || origHeight <= 0) {
+            throw IllegalArgumentException("Invalid image dimensions")
+        }
+
+        var inSampleSize = 1
+        val maxEdge = max(origWidth, origHeight)
+        while ((maxEdge / (inSampleSize * 2)) >= maxDimensionPx) {
+            inSampleSize *= 2
+        }
+
+        val decodeOptions = BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val sampledBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOptions)
+        } ?: throw IllegalStateException("Failed to decode sampled bitmap")
+
+        val orientedBitmap = applyExifOrientation(context, uri, sampledBitmap)
+        if (orientedBitmap != sampledBitmap && !sampledBitmap.isRecycled) {
+            sampledBitmap.recycle()
+        }
+
+        val currentMax = max(orientedBitmap.width, orientedBitmap.height)
+        return if (currentMax > maxDimensionPx) {
+            val scale = maxDimensionPx.toFloat() / currentMax.toFloat()
+            val targetW = (orientedBitmap.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (orientedBitmap.height * scale).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(orientedBitmap, targetW, targetH, true).also {
+                if (it != orientedBitmap && !orientedBitmap.isRecycled) {
+                    orientedBitmap.recycle()
+                }
+            }
+        } else {
+            orientedBitmap
         }
     }
 

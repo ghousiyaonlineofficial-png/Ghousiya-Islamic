@@ -98,6 +98,8 @@ data class AreaItem(
     val country: String = "",
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
+    val bounds: Map<String, Double>? = null,
+    val boundaryGeoJson: String? = null,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -241,5 +243,90 @@ data class GlobalNotificationSettings(
     val asrAllowed: Boolean = true,
     val maghribAllowed: Boolean = true,
     val ishaAllowed: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveBanner(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val subtitle: String? = null,
+    val imageUrl: String? = null,
+    val ctaText: String? = null,
+    val linkUrl: String? = null,
+    val target: String = "all",
+    val active: Boolean = true,
+    val priority: Long = 50L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Community(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val description: String? = null,
+    val iconUrl: String? = null,
+    val adminUids: List<String> = emptyList(),
+    val adminEmails: List<String> = emptyList(),
+    val active: Boolean = true,
+    val createdBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CommunityGroup(
+    @DocumentId val id: String = "",
+    val communityId: String = "",
+    val name: String = "",
+    val description: String? = null,
+    val iconUrl: String? = null,
+    val groupType: String = "chat",
+    val adminUids: List<String> = emptyList(),
+    val adminsOnly: Boolean = false,
+    val lastMessageText: String? = null,
+    val lastMessageSender: String? = null,
+    val lastMessageAt: Timestamp? = null,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CommunityMessage(
+    @DocumentId val id: String = "",
+    val communityId: String = "",
+    val groupId: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val senderPhotoUrl: String? = null,
+    val senderRole: String = "member",
+    val text: String = "",
+    val imageUrl: String? = null,
+    val pinned: Boolean = false,
+    val deleted: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BrandingSettings(
+    val appName: String? = null,
+    val tagline: String? = null,
+    val logoUrl: String? = null,
+    val supportEmail: String? = null,
+    val supportPhone: String? = null,
+    val websiteUrl: String? = null,
+    val androidApkUrl: String? = null,
+    val playStoreUrl: String? = null,
+    val webAppUrl: String? = null,
+    val announcementBarText: String? = null,
+    val themeTemplateId: String? = null,
+    val androidThemeId: String? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

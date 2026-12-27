@@ -13,7 +13,9 @@ import {
   Building2,
   Calendar,
   Clock,
+  Download,
   Edit3,
+  ExternalLink,
   Globe,
   History,
   KeyRound,
@@ -21,13 +23,16 @@ import {
   Lock,
   LogOut,
   MapPin,
+  Megaphone,
   Menu,
+  MessageSquare,
   ShieldOff,
   X,
 } from "lucide-react";
 import { ActivationScreen } from "./ActivationScreen";
 import { ActivityHistoryModule, AreaInfoModule, MasjidDetailsModule, ReportsModule } from "./AreaModules";
 import { DashboardOverview, NewMasjidsModule, TimingApprovalsModule } from "./components/ApprovalsModules";
+import { CommunityPanel } from "./components/CommunityPanel";
 import { RamadanModule } from "./components/RamadanModule";
 import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError } from "./firebase";
 import { STRINGS } from "./i18n";
@@ -36,13 +41,18 @@ import type {
   AreaAdminProfile,
   AreaItem,
   AreaTab,
+  BrandingSettings,
+  CommunityGroupRecord,
+  CommunityRecord,
   Language,
+  LiveBannerRecord,
   Masjid,
   MasjidSubmission,
   RamadanCalendar,
   RamadanCalendarVersion,
   TimingRequest,
 } from "./types";
+import { applyThemeTemplate } from "./utils/themeTemplates";
 
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
@@ -94,12 +104,30 @@ export default function App() {
   const [ramadanVersions, setRamadanVersions] = useState<RamadanCalendarVersion[]>([]);
   const [assignedArea, setAssignedArea] = useState<AreaItem | null>(null);
   const [recentLogs, setRecentLogs] = useState<AreaActivityLog[]>([]);
+  const [liveBanners, setLiveBanners] = useState<LiveBannerRecord[]>([]);
+  const [communities, setCommunities] = useState<CommunityRecord[]>([]);
+  const [communityGroups, setCommunityGroups] = useState<CommunityGroupRecord[]>([]);
+  const [branding, setBranding] = useState<BrandingSettings>({});
 
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ur" ? "rtl" : "ltr";
     localStorage.setItem(LANG_KEY, lang);
   }, [lang]);
+
+  // Public live branding listener (works pre- and post-login)
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(
+      doc(db, "app_settings", "branding"),
+      (snap) => setBranding(snap.exists() ? (snap.data() as BrandingSettings) : {}),
+      () => setBranding({})
+    );
+  }, []);
+
+  useEffect(() => {
+    applyThemeTemplate(branding.areaAdminThemeId || branding.themeTemplateId);
+  }, [branding.themeTemplateId, branding.areaAdminThemeId]);
 
   const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
 
@@ -193,7 +221,7 @@ export default function App() {
     if (profile.canApproveNewMasjids) {
       list.push({ id: "new_masjids", label: t.navNewMasjids, icon: <Building2 size={17} />, badge: pendingSubs });
     }
-    if (profile.canApproveMasjidDetails) {
+    if (profile.canApproveMasjidDetails || profile.canSharePoster) {
       list.push({ id: "masjid_details", label: t.navMasjidDetails, icon: <Edit3 size={17} /> });
     }
     if (profile.canApprovePrayerTimings) {
@@ -211,8 +239,13 @@ export default function App() {
     if (profile.canViewActivityHistory) {
       list.push({ id: "activity", label: t.navActivity, icon: <History size={17} /> });
     }
+    list.push({
+      id: "community",
+      label: lang === "ur" ? "کمیونٹی" : "Community",
+      icon: <MessageSquare size={17} />,
+    });
     return list;
-  }, [isAuthorizedAdmin, profile, submissions, timingRequests, t]);
+  }, [isAuthorizedAdmin, profile, submissions, timingRequests, t, lang]);
 
   useEffect(() => {
     const allowedIds = navItems.map((n) => n.id);
@@ -231,9 +264,41 @@ export default function App() {
       setRamadanVersions([]);
       setAssignedArea(null);
       setRecentLogs([]);
+      setLiveBanners([]);
+      setCommunities([]);
+      setCommunityGroups([]);
       return;
     }
     const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, "communities"), where("active", "==", true)),
+        (s) => setCommunities(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityRecord, "id">) }))),
+        () => setCommunities([])
+      )
+    );
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, "community_groups"), where("active", "==", true)),
+        (s) => setCommunityGroups(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityGroupRecord, "id">) }))),
+        () => setCommunityGroups([])
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, "banners"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<LiveBannerRecord, "id">) }))
+            .filter((b) => b.target === "all" || b.target === "area_admins")
+            .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+          setLiveBanners(rows);
+        },
+        () => setLiveBanners([])
+      )
+    );
 
     if (profile.canApproveNewMasjids) {
       unsubs.push(
@@ -249,7 +314,8 @@ export default function App() {
       profile.canApproveNewMasjids ||
       profile.canApproveMasjidDetails ||
       profile.canApprovePrayerTimings ||
-      profile.canManageArea
+      profile.canManageArea ||
+      profile.canSharePoster
     ) {
       unsubs.push(
         onSnapshot(
@@ -289,15 +355,16 @@ export default function App() {
       setRamadanVersions([]);
     }
 
-    if (profile.canManageArea) {
-      unsubs.push(
-        onSnapshot(doc(db, "areas", profile.areaId), (snap) => {
+    // Always subscribe ONLY to the Area Admin's own assigned area so their boundary stays highlighted on maps
+    unsubs.push(
+      onSnapshot(
+        doc(db, "areas", profile.areaId),
+        (snap) => {
           setAssignedArea(snap.exists() ? ({ id: snap.id, ...(snap.data() as Omit<AreaItem, "id">) }) : null);
-        })
-      );
-    } else {
-      setAssignedArea(null);
-    }
+        },
+        () => setAssignedArea(null)
+      )
+    );
 
     let cancelled = false;
     if (profile.canViewActivityHistory) {
@@ -714,16 +781,35 @@ export default function App() {
   }
 
   const currentNavLabel = navItems.find((n) => n.id === activeTab)?.label || t.navDashboard;
+  const brandName = branding.appName?.trim() || t.brandTitle;
+  const brandTagline = branding.tagline?.trim() || t.panelTitle;
+  const brandLogo =
+    branding.logoUrl?.trim() &&
+    (branding.logoUrl.startsWith("https://") || branding.logoUrl.startsWith("data:image/"))
+      ? branding.logoUrl.trim()
+      : null;
+  const downloadAppUrl =
+    (branding.androidApkUrl?.trim().startsWith("https://") ? branding.androidApkUrl.trim() : null) ||
+    (branding.playStoreUrl?.trim().startsWith("https://") ? branding.playStoreUrl.trim() : null);
 
   return (
     <div className="app-shell">
       <div className={`sidebar-backdrop ${mobileMenuOpen ? "open" : ""}`} onClick={() => setMobileMenuOpen(false)} />
 
       <aside className={`sidebar ${mobileMenuOpen ? "open" : ""}`}>
-        <div className="sidebar-brand" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-          <div>
-            <div className="brand-title">{t.brandTitle}</div>
-            <div className="brand-sub">{t.panelTitle}</div>
+        <div className="sidebar-brand" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            {brandLogo ? (
+              <img
+                src={brandLogo}
+                alt={brandName}
+                style={{ width: 36, height: 36, borderRadius: 10, objectFit: "cover", flexShrink: 0, border: "1px solid rgba(255,255,255,0.35)" }}
+              />
+            ) : null}
+            <div style={{ minWidth: 0 }}>
+              <div className="brand-title">{brandName}</div>
+              <div className="brand-sub">{brandTagline}</div>
+            </div>
           </div>
           <button
             type="button"
@@ -759,6 +845,17 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
+          {downloadAppUrl && (
+            <a
+              href={downloadAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-sidebar-outline btn-sm"
+              style={{ textDecoration: "none", justifyContent: "center" }}
+            >
+              <Download size={14} /> {lang === "ur" ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download Android App"}
+            </a>
+          )}
           <button type="button" className="btn btn-sidebar-outline btn-sm" onClick={toggleLanguage}>
             <Globe size={14} /> {t.languageSwitch}
           </button>
@@ -786,9 +883,133 @@ export default function App() {
         <main className="container">
           {toast && <div className={`alert ${toast.isError ? "alert-error" : "alert-ok"}`}>{toast.msg}</div>}
 
+          {liveBanners.length > 0 && (
+            <section
+              aria-label={lang === "ur" ? "لائیو اشتہارات" : "Live Announcements & Banners"}
+              style={{
+                display: "flex",
+                gap: 14,
+                overflowX: "auto",
+                paddingBottom: 6,
+                marginBottom: 18,
+              }}
+            >
+              {liveBanners.map((b) => {
+                const safeLink = b.linkUrl && b.linkUrl.startsWith("https://") ? b.linkUrl : null;
+                return (
+                  <div
+                    key={b.id}
+                    style={{
+                      position: "relative",
+                      minWidth: liveBanners.length > 1 ? 320 : "100%",
+                      flex: liveBanners.length > 1 ? "0 0 min(440px, 90%)" : "1 1 100%",
+                      minHeight: 124,
+                      borderRadius: 16,
+                      overflow: "hidden",
+                      border: "1px solid rgba(202, 160, 61, 0.4)",
+                      background: "linear-gradient(125deg, #064E3B 0%, #0B3D2E 60%, #14532D 100%)",
+                      color: "#fff",
+                      display: "flex",
+                      alignItems: "center",
+                      boxShadow: "0 8px 24px rgba(6, 78, 59, 0.14)",
+                    }}
+                  >
+                    {b.imageUrl && (
+                      <img
+                        src={b.imageUrl}
+                        alt={b.title}
+                        style={{
+                          position: "absolute",
+                          inset: 0,
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover",
+                          opacity: 0.42,
+                        }}
+                      />
+                    )}
+                    <div
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        background:
+                          "linear-gradient(90deg, rgba(6, 46, 35, 0.92) 0%, rgba(6, 78, 59, 0.72) 60%, rgba(6, 78, 59, 0.35) 100%)",
+                      }}
+                    />
+                    <div
+                      style={{
+                        position: "relative",
+                        zIndex: 1,
+                        padding: "16px 20px",
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        width: "100%",
+                      }}
+                    >
+                      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            letterSpacing: 0.6,
+                            textTransform: "uppercase",
+                            color: "#FCD34D",
+                            background: "rgba(252, 211, 77, 0.16)",
+                            border: "1px solid rgba(252, 211, 77, 0.35)",
+                            borderRadius: 999,
+                            padding: "2px 9px",
+                            marginBottom: 6,
+                          }}
+                        >
+                          <Megaphone size={12} /> {lang === "ur" ? "لائیو بینر" : "Sponsored"}
+                        </div>
+                        <div style={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25 }}>{b.title}</div>
+                        {b.subtitle && (
+                          <div style={{ fontSize: 13, color: "rgba(255,255,255,0.88)", marginTop: 4, lineHeight: 1.4 }}>
+                            {b.subtitle}
+                          </div>
+                        )}
+                      </div>
+                      {safeLink && (
+                        <a
+                          href={safeLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn-sm"
+                          style={{
+                            background: "#F59E0B",
+                            color: "#0B3D2E",
+                            fontWeight: 700,
+                            border: "none",
+                            textDecoration: "none",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {b.ctaText?.trim() || (lang === "ur" ? "مزید دیکھیں" : "Learn More")}
+                          <ExternalLink size={14} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
+          <div key={activeTab} className="page-enter">
           {activeTab === "dashboard" && (
             <DashboardOverview
               profile={profile}
+              assignedArea={assignedArea}
               masjids={areaMasjids}
               submissions={submissions}
               timingRequests={timingRequests}
@@ -803,6 +1024,7 @@ export default function App() {
               submissions={submissions}
               approvedMasjids={areaMasjids}
               areaName={profile.areaName}
+              assignedArea={assignedArea}
               busyId={busyId}
               noteById={noteById}
               onNoteChange={updateNote}
@@ -811,8 +1033,16 @@ export default function App() {
             />
           )}
 
-          {activeTab === "masjid_details" && profile.canApproveMasjidDetails && (
-            <MasjidDetailsModule masjids={areaMasjids} areaName={profile.areaName} onNotify={notify} t={t} />
+          {activeTab === "masjid_details" && (profile.canApproveMasjidDetails || profile.canSharePoster) && (
+            <MasjidDetailsModule
+              masjids={areaMasjids}
+              areaName={profile.areaName}
+              assignedArea={assignedArea}
+              canEditDetails={Boolean(profile.canApproveMasjidDetails)}
+              canSharePoster={Boolean(profile.canSharePoster)}
+              onNotify={notify}
+              t={t}
+            />
           )}
 
           {activeTab === "timings" && profile.canApprovePrayerTimings && (
@@ -849,6 +1079,17 @@ export default function App() {
           {activeTab === "activity" && profile.canViewActivityHistory && (
             <ActivityHistoryModule areaId={profile.areaId} t={t} />
           )}
+
+          {activeTab === "community" && (
+            <CommunityPanel
+              profile={profile}
+              communities={communities}
+              groups={communityGroups}
+              lang={lang}
+              onNotify={notify}
+            />
+          )}
+          </div>
         </main>
       </div>
     </div>

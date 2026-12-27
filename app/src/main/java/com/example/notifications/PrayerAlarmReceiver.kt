@@ -68,20 +68,39 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                         )
 
-                        val notification = NotificationCompat.Builder(
+                        val channelId = AlertSoundHelper.ensureChannel(
                             context,
-                            PrayerNotificationScheduler.CHANNEL_ID
+                            AlertSoundHelper.KIND_PRAYER,
+                            prefs
                         )
+                        val soundUri = if (prefs.ringtoneEnabled) {
+                            AlertSoundHelper.resolveSoundUri(AlertSoundHelper.KIND_PRAYER, prefs)
+                        } else null
+
+                        val builder = NotificationCompat.Builder(context, channelId)
                             .setSmallIcon(R.drawable.ic_launcher_foreground)
                             .setContentTitle(title)
                             .setContentText(body)
-                            .setPriority(NotificationCompat.PRIORITY_HIGH)
+                            .setPriority(NotificationCompat.PRIORITY_MAX)
+                            .setCategory(NotificationCompat.CATEGORY_ALARM)
+                            .setVibrate(longArrayOf(0, 500, 250, 500, 250, 500))
                             .setAutoCancel(true)
                             .setContentIntent(contentPi)
-                            .build()
+
+                        if (soundUri != null) {
+                            builder.setSound(soundUri)
+                        }
 
                         NotificationManagerCompat.from(context)
-                            .notify(prayerKey.hashCode(), notification)
+                            .notify(prayerKey.hashCode(), builder.build())
+
+                        if (prefs.ringtoneEnabled) {
+                            AlertSoundHelper.playRingtone(
+                                context = context.applicationContext,
+                                kind = AlertSoundHelper.KIND_PRAYER,
+                                prefs = prefs
+                            )
+                        }
                     }
 
                     // Schedule next day's alarm

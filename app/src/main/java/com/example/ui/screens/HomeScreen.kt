@@ -1,10 +1,26 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,47 +28,65 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.BrandingSettings
+import com.example.data.LiveBanner
 import com.example.data.LocalUserPrefs
 import com.example.ui.components.BrandLogoImage
 import com.example.ui.components.LanguageToggleChip
+import com.example.ui.components.SmartImage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
@@ -79,6 +113,8 @@ fun HomeScreen(
     prefs: LocalUserPrefs,
     globalHijriOffset: Int,
     unreadAnnouncementCount: Int = 0,
+    banners: List<LiveBanner> = emptyList(),
+    branding: BrandingSettings = BrandingSettings(),
     onToggleLanguage: () -> Unit,
     onOpenMasjids: () -> Unit,
     onOpenPrayerTimings: () -> Unit,
@@ -88,7 +124,8 @@ fun HomeScreen(
     onOpenQuran: () -> Unit,
     onOpenRamadan: () -> Unit,
     onOpenMyRequests: () -> Unit,
-    onOpenNotifications: () -> Unit
+    onOpenNotifications: () -> Unit,
+    onOpenCommunity: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val todayCal = remember { Calendar.getInstance() }
@@ -118,6 +155,7 @@ fun HomeScreen(
 
     val shortcuts = remember(strings) {
         listOf(
+            HomeShortcut(if (strings.isUrdu) "کمیونٹی گروپس" else "Community", Icons.Default.Groups, "shortcut_community", true, onOpenCommunity),
             HomeShortcut(strings.nearbyMasjids, Icons.Default.Mosque, "shortcut_masjids", false, onOpenMasjids),
             HomeShortcut(strings.prayerTimings, Icons.Default.AccessTime, "shortcut_timings", true, onOpenPrayerTimings),
             HomeShortcut(strings.qiblaCompass, Icons.Default.Explore, "shortcut_qibla", false, onOpenQibla),
@@ -130,6 +168,30 @@ fun HomeScreen(
     }
 
     val heroPreview = if (LocalInspectionMode.current) painterResource(R.drawable.img_home_banner) else null
+    var contentVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { contentVisible = true }
+
+    val pulseTransition = rememberInfiniteTransition(label = "home_pulse")
+    val livePulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "live_pulse_scale"
+    )
+    val badgePulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "badge_pulse_scale"
+    )
+    val themePrimary = MaterialTheme.colorScheme.primary
+    val themeSecondary = MaterialTheme.colorScheme.secondary
 
     LazyColumn(
         modifier = Modifier
@@ -142,7 +204,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(276.dp)
-                    .background(Emerald950)
+                    .background(themePrimary)
             ) {
                 AsyncImage(
                     model = R.drawable.img_home_banner,
@@ -158,9 +220,9 @@ fun HomeScreen(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Emerald950.copy(alpha = 0.65f),
-                                    Emerald900.copy(alpha = 0.35f),
-                                    Emerald950.copy(alpha = 0.92f)
+                                    themePrimary.copy(alpha = 0.72f),
+                                    themePrimary.copy(alpha = 0.36f),
+                                    themePrimary.copy(alpha = 0.92f)
                                 )
                             )
                         )
@@ -178,20 +240,41 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            BrandLogoImage(size = 44.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val dynamicLogo = branding.logoUrl?.trim()?.takeIf {
+                                it.startsWith("https://") || it.startsWith("data:image/")
+                            }
+                            if (dynamicLogo != null) {
+                                SmartImage(
+                                    model = dynamicLogo,
+                                    contentDescription = branding.appName ?: strings.appTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                BrandLogoImage(size = 44.dp)
+                            }
                             Spacer(Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = strings.appTitle,
+                                    text = branding.appName?.trim()?.takeIf { it.isNotEmpty() } ?: strings.appTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = Gold400,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = strings.assalamuAlaikum,
+                                    text = branding.tagline?.trim()?.takeIf { it.isNotEmpty() } ?: strings.assalamuAlaikum,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.88f)
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -203,8 +286,12 @@ fun HomeScreen(
                                 badge = {
                                     if (unreadAnnouncementCount > 0) {
                                         androidx.compose.material3.Badge(
-                                            containerColor = Gold500,
-                                            contentColor = Emerald950
+                                            containerColor = themeSecondary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = badgePulseScale
+                                                scaleY = badgePulseScale
+                                            }
                                         ) {
                                             Text(
                                                 text = if (unreadAnnouncementCount > 9) "9+" else unreadAnnouncementCount.toString()
@@ -232,17 +319,63 @@ fun HomeScreen(
                         }
                     }
 
-                    Column {
-                        Text(
-                            text = hijriDate.format(strings.isUrdu),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White
+                    AnimatedVisibility(
+                        visible = contentVisible,
+                        enter = fadeIn(tween(380)) + slideInVertically(tween(420)) { it / 3 }
+                    ) {
+                        Column {
+                            Text(
+                                text = hijriDate.format(strings.isUrdu),
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = gregorianText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Gold200Safe
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live Super Admin announcement bar (optional)
+        val announcementText = branding.announcementBarText?.trim()?.takeIf { it.isNotEmpty() }
+        if (announcementText != null) {
+            item(key = "announcement_bar") {
+                Surface(
+                    color = Gold100,
+                    border = BorderStroke(1.dp, Gold500.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 12.dp)
+                        .testTag("home_announcement_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Campaign,
+                            contentDescription = if (strings.isUrdu) "اعلان" else "Announcement",
+                            tint = Gold700,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = gregorianText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Gold200Safe
+                            text = announcementText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Emerald950,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -251,6 +384,10 @@ fun HomeScreen(
 
         // Next prayer summary card overlapping bottom slightly
         item {
+            AnimatedVisibility(
+                visible = contentVisible,
+                enter = fadeIn(tween(320, delayMillis = 80)) + slideInVertically(tween(380, delayMillis = 80)) { it / 4 }
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -262,7 +399,7 @@ fun HomeScreen(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 2.dp,
-                    border = BorderStroke(1.dp, Gold500.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, themeSecondary.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("next_prayer_card")
@@ -274,13 +411,19 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .size(50.dp)
-                                .background(Emerald100, CircleShape),
+                                .graphicsLayer {
+                                    if (nextPrayer != null) {
+                                        scaleX = livePulseScale
+                                        scaleY = livePulseScale
+                                    }
+                                }
+                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.NotificationsActive,
                                 contentDescription = strings.notifications,
-                                tint = Emerald800,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -331,6 +474,17 @@ fun HomeScreen(
                     }
                 }
             }
+            }
+        }
+
+        if (banners.isNotEmpty()) {
+            item(key = "live_banners_section") {
+                Spacer(Modifier.height(16.dp))
+                LiveBannerSection(
+                    banners = banners,
+                    isUrdu = strings.isUrdu
+                )
+            }
         }
 
         item {
@@ -380,6 +534,16 @@ private fun HomeShortcutTile(
     shortcut: HomeShortcut,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "shortcut_press_scale"
+    )
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -387,8 +551,16 @@ private fun HomeShortcutTile(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
         modifier = modifier
             .height(112.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = shortcut.onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = shortcut.onClick
+            )
             .testTag(shortcut.tag)
     ) {
         Column(
@@ -401,7 +573,11 @@ private fun HomeShortcutTile(
                 modifier = Modifier
                     .size(44.dp)
                     .background(
-                        if (shortcut.isGoldAccent) Gold100 else Emerald100,
+                        if (shortcut.isGoldAccent) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
                         RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
@@ -409,7 +585,11 @@ private fun HomeShortcutTile(
                 Icon(
                     imageVector = shortcut.icon,
                     contentDescription = shortcut.title,
-                    tint = if (shortcut.isGoldAccent) Gold700 else Emerald800,
+                    tint = if (shortcut.isGoldAccent) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -420,6 +600,177 @@ private fun HomeShortcutTile(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun LiveBannerSection(
+    banners: List<LiveBanner>,
+    isUrdu: Boolean
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val containerWidth = maxWidth
+        if (banners.size == 1) {
+            LiveBannerCard(
+                banner = banners.first(),
+                isUrdu = isUrdu,
+                cardWidth = (containerWidth - 36.dp).coerceAtLeast(220.dp),
+                modifier = Modifier
+                    .padding(horizontal = 18.dp)
+                    .fillMaxWidth()
+            )
+        } else {
+            val itemWidth = (containerWidth * 0.86f).coerceIn(260.dp, 420.dp)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(items = banners, key = { it.id }) { banner ->
+                    LiveBannerCard(
+                        banner = banner,
+                        isUrdu = isUrdu,
+                        cardWidth = itemWidth
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveBannerCard(
+    banner: LiveBanner,
+    isUrdu: Boolean,
+    cardWidth: Dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val safeUrl = remember(banner.linkUrl) {
+        banner.linkUrl?.trim()?.takeIf { it.startsWith("https://") }
+    }
+    val openLink: () -> Unit = {
+        if (safeUrl != null) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+                context.startActivity(intent)
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .width(cardWidth)
+            .heightIn(min = 136.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .then(if (safeUrl != null) Modifier.clickable(onClick = openLink) else Modifier)
+            .testTag("live_banner_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = Emerald900,
+        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+        shadowElevation = 4.dp
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (!banner.imageUrl.isNullOrBlank()) {
+                SmartImage(
+                    model = banner.imageUrl,
+                    contentDescription = banner.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Emerald950.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.96f else 0.88f),
+                                Emerald900.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.90f else 0.72f),
+                                Emerald800.copy(alpha = if (banner.imageUrl.isNullOrBlank()) 0.82f else 0.40f)
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Gold500.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Campaign,
+                            contentDescription = if (isUrdu) "لائیو اشتہار" else "Sponsored",
+                            tint = Gold400,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isUrdu) "لائیو بینر" else "SPONSORED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold100,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Text(
+                    text = banner.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (!banner.subtitle.isNullOrBlank()) {
+                    Text(
+                        text = banner.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (safeUrl != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Button(
+                        onClick = openLink,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Gold500,
+                            contentColor = Emerald950
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("live_banner_cta")
+                    ) {
+                        Text(
+                            text = banner.ctaText?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: if (isUrdu) "مزید دیکھیں" else "Learn More",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

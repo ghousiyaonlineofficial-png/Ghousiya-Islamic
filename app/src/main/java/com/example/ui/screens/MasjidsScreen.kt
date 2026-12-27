@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -42,8 +44,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import com.example.data.AreaItem
 import com.example.data.Masjid
 import com.example.data.UiState
 import com.example.ui.components.EmptyStateCard
@@ -65,49 +69,75 @@ import com.example.ui.components.StatusBadge
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
-import com.example.ui.theme.Gold500
 import com.example.ui.theme.Emerald950
+import com.example.ui.theme.Gold500
+import com.example.utils.LocationHelper
 import com.example.utils.TimeUtils
-import com.google.android.gms.location.LocationServices
+import kotlinx.coroutines.launch
 
 @SuppressLint("MissingPermission")
 @Composable
 fun MasjidsScreen(
     masjidsState: UiState<List<Masjid>>,
+    areasState: UiState<List<AreaItem>> = UiState.Success(emptyList()),
     onSelectMasjid: (Masjid) -> Unit,
     onSubmitNewMasjid: () -> Unit,
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
 
+    val areas = (areasState as? UiState.Success)?.data.orEmpty()
+    var selectedAreaId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showMap by remember { mutableStateOf(false) }
     var userLat by remember { mutableStateOf<Double?>(null) }
     var userLng by remember { mutableStateOf<Double?>(null) }
+    var isLocating by remember { mutableStateOf(false) }
+    var mapCenterVersion by remember { mutableIntStateOf(0) }
 
     var hasLocationPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(LocationHelper.hasLocationPermission(context))
+    }
+
+    fun refreshUserLocation(recenterMap: Boolean = false) {
+        if (isLocating) return
+        scope.launch {
+            isLocating = true
+            val loc = LocationHelper.fetchCurrentLocation(context)
+            isLocating = false
+            if (loc != null) {
+                userLat = loc.latitude
+                userLng = loc.longitude
+                if (recenterMap) {
+                    mapCenterVersion++
+                }
+            }
+        }
     }
 
     val locLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        hasLocationPermission = grants.values.any { it }
+        val granted = grants.values.any { it }
+        hasLocationPermission = granted
+        if (granted) {
+            refreshUserLocation(recenterMap = true)
+        }
     }
 
-    LaunchedEffect(hasLocationPermission) {
+    // Auto-detect geolocation immediately when viewing Nearby Masjids
+    LaunchedEffect(Unit) {
         if (hasLocationPermission) {
-            LocationServices.getFusedLocationProviderClient(context).lastLocation
-                .addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        userLat = loc.latitude
-                        userLng = loc.longitude
-                    }
-                }
+            refreshUserLocation(recenterMap = true)
+        } else {
+            locLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
         }
     }
 
@@ -182,6 +212,57 @@ fun MasjidsScreen(
                             label = { Text(strings.useGpsLocation) },
                             leadingIcon = { Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
+                    } else {
+                        FilterChip(
+                            selected = userLat != null,
+                            onClick = { refreshUserLocation(recenterMap = true) },
+                            label = {
+                                Text(
+                                    when {
+                                        isLocating -> if (strings.isUrdu) "تلاش..." else "Locating..."
+                                        userLat != null -> if (strings.isUrdu) "قریب ترین" else "Near You"
+                                        else -> strings.useGpsLocation
+                                    },
+                                    maxLines = 1
+                                )
+                            },
+                            leadingIcon = {
+                                if (isLocating) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(
+                                        if (userLat != null) Icons.Default.Refresh else Icons.Default.MyLocation,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("masjids_refresh_gps_chip")
+                        )
+                    }
+                }
+                if (areas.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedAreaId == null,
+                                onClick = { selectedAreaId = null },
+                                label = { Text(if (strings.isUrdu) "تمام علاقے" else "All Areas") }
+                            )
+                        }
+                        items(areas, key = { it.id }) { area ->
+                            FilterChip(
+                                selected = selectedAreaId == area.id,
+                                onClick = {
+                                    selectedAreaId = if (selectedAreaId == area.id) null else area.id
+                                    mapCenterVersion++
+                                },
+                                label = { Text(area.localizedName(strings.isUrdu)) }
+                            )
+                        }
                     }
                 }
             }
@@ -194,13 +275,15 @@ fun MasjidsScreen(
                     ErrorBanner(message = masjidsState.message)
                 }
                 is UiState.Success -> {
-                    val filtered = remember(masjidsState.data, searchQuery, userLat, userLng) {
+                    val filtered = remember(masjidsState.data, searchQuery, selectedAreaId, userLat, userLng) {
                         val q = searchQuery.trim().lowercase()
-                        val matches = if (q.isEmpty()) masjidsState.data
-                        else masjidsState.data.filter {
-                            it.name.lowercase().contains(q) ||
+                        val matches = masjidsState.data.filter {
+                            val areaOk = selectedAreaId == null || it.areaId == selectedAreaId
+                            val queryOk = q.isEmpty() ||
+                                it.name.lowercase().contains(q) ||
                                 it.areaName.lowercase().contains(q) ||
                                 it.address.lowercase().contains(q)
+                            areaOk && queryOk
                         }
                         if (userLat != null && userLng != null) {
                             matches.sortedBy {
@@ -212,6 +295,9 @@ fun MasjidsScreen(
                     if (showMap) {
                         val centerLat = userLat ?: filtered.firstOrNull()?.latitude ?: 24.8607
                         val centerLng = userLng ?: filtered.firstOrNull()?.longitude ?: 67.0011
+                        val areasToHighlight = remember(areas, selectedAreaId) {
+                            if (selectedAreaId != null) areas.filter { it.id == selectedAreaId } else areas
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -222,12 +308,26 @@ fun MasjidsScreen(
                                 centerLat = centerLat,
                                 centerLng = centerLng,
                                 masjids = filtered,
+                                highlightedAreas = areasToHighlight,
                                 userLat = userLat,
                                 userLng = userLng,
-                                zoom = 12,
+                                zoom = if (userLat != null) 14 else 12,
+                                centerVersion = mapCenterVersion,
                                 modifier = Modifier.fillMaxSize(),
                                 onMasjidSelected = { id ->
                                     filtered.firstOrNull { it.id == id }?.let(onSelectMasjid)
+                                },
+                                onRequestLocation = {
+                                    if (hasLocationPermission) {
+                                        refreshUserLocation(recenterMap = true)
+                                    } else {
+                                        locLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    }
                                 }
                             )
                         }

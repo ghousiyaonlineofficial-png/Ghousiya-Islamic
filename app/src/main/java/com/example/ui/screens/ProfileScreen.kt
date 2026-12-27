@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocationOn
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
@@ -73,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.data.AreaItem
+import com.example.data.BrandingSettings
 import com.example.data.LocalUserPrefs
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -115,6 +120,7 @@ fun ProfileScreen(
     areasState: UiState<List<AreaItem>>,
     localPrefs: LocalUserPrefs,
     currentLanguage: String,
+    branding: BrandingSettings = BrandingSettings(),
     onToggleLanguage: () -> Unit,
     onSaveProfile: suspend (String, String?, String?, String?, String, String?, Boolean) -> Result<Unit>,
     onOpenMyRequests: () -> Unit,
@@ -159,15 +165,19 @@ fun ProfileScreen(
         if (uri != null) {
             scope.launch {
                 isCompressingPhoto = true
-                val dataUrl = ImageUploadHelper.compressImageUriToDataUrl(context, uri).getOrNull()
+                val uploadedUrl = ImageUploadHelper.uploadImage(
+                    context = context,
+                    uri = uri,
+                    maxDimensionPx = 768
+                ).getOrNull()
                 isCompressingPhoto = false
-                if (dataUrl != null) {
-                    currentPhotoUrl = dataUrl
+                if (uploadedUrl != null) {
+                    currentPhotoUrl = uploadedUrl
                     photoChanged = true
                 } else {
                     Toast.makeText(
                         context,
-                        if (strings.isUrdu) "تصویر پروسیس کرنے میں مسئلہ آیا" else "Failed to process photo",
+                        if (strings.isUrdu) "تصویر اپلوڈ کرنے میں مسئلہ آیا" else "Failed to upload photo",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -686,6 +696,72 @@ fun ProfileScreen(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        val downloadUrl = remember(branding.androidApkUrl, branding.playStoreUrl) {
+                            branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") }
+                                ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") }
+                        }
+                        val webUrl = remember(branding.webAppUrl) {
+                            branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") }
+                        }
+                        if (downloadUrl != null || webUrl != null) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable {
+                                        val lines = buildList {
+                                            add(branding.appName?.trim()?.takeIf { it.isNotEmpty() } ?: strings.appTitle)
+                                            if (downloadUrl != null) add("Android App: $downloadUrl")
+                                            if (webUrl != null) add("Web App: $webUrl")
+                                        }
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, lines.joinToString("\n"))
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(sendIntent, if (strings.isUrdu) "ایپ لنک شیئر کریں" else "Share App Link"))
+                                        }
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                                    .testTag("profile_share_app_row"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Share, contentDescription = null, tint = Emerald800)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = if (strings.isUrdu) "ایپ ڈاؤنلوڈ / شیئر لنک" else "Share / Download App",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = downloadUrl ?: webUrl.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (downloadUrl != null) {
+                                    IconButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Download,
+                                            contentDescription = if (strings.isUrdu) "ڈاؤنلوڈ" else "Download",
+                                            tint = Gold700
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

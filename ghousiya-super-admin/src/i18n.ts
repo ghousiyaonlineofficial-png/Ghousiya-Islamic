@@ -24,6 +24,9 @@ export interface SuperStrings {
   navRamadan: string;
   navHijri: string;
   navNotifications: string;
+  navBanners: string;
+  navCommunity: string;
+  navBranding: string;
   navQuran: string;
   navAudit: string;
   // Dashboard KPIs
@@ -114,6 +117,9 @@ export const SA_STRINGS: Record<Language, SuperStrings> = {
     navRamadan: "Ramadan Calendars",
     navHijri: "Hijri Calendar",
     navNotifications: "Notifications",
+    navBanners: "Ad Banners",
+    navCommunity: "Community",
+    navBranding: "Branding & Links",
     navQuran: "Arabic Quran",
     navAudit: "Audit Logs",
     overviewTitle: "Platform Overview",
@@ -196,6 +202,9 @@ export const SA_STRINGS: Record<Language, SuperStrings> = {
     navRamadan: "رمضان کیلنڈرز",
     navHijri: "ہجری کیلنڈر",
     navNotifications: "نوٹیفکیشنز",
+    navBanners: "لائیو بینرز",
+    navCommunity: "کمیونٹی گروپس",
+    navBranding: "برینڈنگ اور لنکس",
     navQuran: "عربی قرآن مجید",
     navAudit: "آڈٹ لاگز",
     overviewTitle: "پلیٹ فارم کا مجموعی جائزہ",
