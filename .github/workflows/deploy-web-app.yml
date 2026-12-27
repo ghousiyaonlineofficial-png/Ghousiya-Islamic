@@ -67,7 +67,17 @@ jobs:
           node -e '
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync("firebase.json", "utf8"));
-            cfg.hosting.site = process.env.HOSTING_SITE;
+            let site = (process.env.HOSTING_SITE || "ghousiyaislamic").trim();
+            site = site
+              .replace(/^https?:\/\//i, "")
+              .replace(/\/.*$/, "")
+              .replace(/\.(web\.app|firebaseapp\.com)$/i, "")
+              .trim();
+            if (!site || !/^[a-z0-9-]+$/i.test(site)) {
+              console.error("::error::Invalid WEB_APP_HOSTING_SITE format. Use only the site ID (e.g. ghousiyaislamic), not a full URL.");
+              process.exit(1);
+            }
+            cfg.hosting.site = site;
             fs.writeFileSync("firebase.json", JSON.stringify(cfg, null, 2));
           '
 
