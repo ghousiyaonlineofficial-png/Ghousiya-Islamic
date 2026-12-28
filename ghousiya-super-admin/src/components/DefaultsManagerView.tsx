@@ -333,7 +333,7 @@ export function DefaultsManagerView({
     try {
       const batch = writeBatch(db);
       STARTER_ZIKRS.forEach((z, idx) => {
-        const ref = doc(collection(db, "tasbeeh_zikrs"));
+        const ref = doc(collection(db as any, "tasbeeh_zikrs"));
         batch.set(ref, {
           ...z,
           order: idx + 1,
