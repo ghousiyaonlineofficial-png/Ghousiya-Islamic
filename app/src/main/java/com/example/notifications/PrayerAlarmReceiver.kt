@@ -93,14 +93,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
 
                         NotificationManagerCompat.from(context)
                             .notify(prayerKey.hashCode(), builder.build())
-
-                        if (prefs.ringtoneEnabled) {
-                            AlertSoundHelper.playRingtone(
-                                context = context.applicationContext,
-                                kind = AlertSoundHelper.KIND_PRAYER,
-                                prefs = prefs
-                            )
-                        }
                     }
 
                     // Schedule next day's alarm

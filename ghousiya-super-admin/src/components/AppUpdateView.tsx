@@ -87,7 +87,7 @@ export function AppUpdateView({
 
   const handleToggleUpdateEnabled = (checked: boolean) => {
     setUpdateEnabled(checked);
-    if (checked && parsedLatest <= 1) {
+    if (checked && parsedLatest < 2) {
       setLatestVersionCode("2");
       if (!latestVersionName.trim() || latestVersionName.trim() === "1.0") {
         setLatestVersionName("1.1");
@@ -114,11 +114,11 @@ export function AppUpdateView({
       return;
     }
 
-    if (updateEnabled && parsedLatest <= 1) {
+    if (updateEnabled && parsedLatest < 2) {
       onNotify(
         ur
-          ? "ایپ میں پاپ اپ دکھانے کے لیے Latest Build Number کم از کم 2 رکھیں (کیونکہ موجودہ ایپ Build 1 ہے)۔"
-          : "Set Latest Build Number to 2 or higher so installed Build 1 users see the update popup.",
+          ? "پرانے Build 1 یوزرز کو اپ ڈیٹ دکھانے کے لیے Latest Build Number کم از کم 2 رکھیں (یا Build 2 یوزرز کے لیے 3+)۔"
+          : "Set Latest Build Number to 2 or higher to prompt Build 1 users (or 3+ for Build 2 devices).",
         true
       );
       return;
@@ -247,11 +247,11 @@ export function AppUpdateView({
           </p>
         </div>
         <div
-          className={`pill ${updateEnabled ? (parsedLatest <= 1 || forceUpdate ? "pill-warn" : "pill-ok") : "pill-neutral"}`}
+          className={`pill ${updateEnabled ? (parsedLatest < 2 || forceUpdate ? "pill-warn" : "pill-ok") : "pill-neutral"}`}
           style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px" }}
         >
           {updateEnabled ? (
-            parsedLatest <= 1 || forceUpdate ? (
+            parsedLatest < 2 || forceUpdate ? (
               <ShieldAlert size={15} />
             ) : (
               <ArrowUpCircle size={15} />
@@ -261,9 +261,9 @@ export function AppUpdateView({
           )}
           <span>
             {updateEnabled
-              ? parsedLatest <= 1
+              ? parsedLatest < 2
                 ? ur
-                  ? "انتباہ: پاپ اپ کے لیے Build 2+ ضروری ہے"
+                  ? "انتباہ: نئے پاپ اپ کے لیے Build 2+ ضروری ہے"
                   : "Set Build >= 2 to trigger popup"
                 : forceUpdate
                   ? ur
@@ -317,25 +317,25 @@ export function AppUpdateView({
             />
           </label>
 
-          {updateEnabled && parsedLatest <= 1 && (
+          {updateEnabled && parsedLatest < 2 && (
             <div className="alert alert-error" style={{ margin: 0 }}>
               {ur
-                ? "موجودہ ایپ کا Build نمبر 1 ہے۔ پاپ اپ چلانے کے لیے Build نمبر 2 یا اس سے زیادہ رکھیں۔"
-                : "Installed app is Build 1. Set Latest Build Number to 2 or higher so the update popup appears."}
+                ? "پرانے Build 1 یوزرز کو اپ ڈیٹ دکھانے کے لیے Latest Build نمبر کم از کم 2 رکھیں (یا Build 2 کے لیے 3+)۔"
+                : "Set Latest Build Number to 2 or higher to prompt Build 1 users (or 3+ for Build 2 devices)."}
             </div>
           )}
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div className="field">
               <label htmlFor="upd-version-name">
-                {ur ? "ورژن نام (مثلاً 1.1)" : "Latest Version Name"}
+                {ur ? "ورژن نام (مثلاً 1.2)" : "Latest Version Name"}
               </label>
               <input
                 id="upd-version-name"
                 type="text"
                 value={latestVersionName}
                 onChange={(e) => setLatestVersionName(e.target.value)}
-                placeholder="1.1"
+                placeholder="1.2"
                 maxLength={40}
                 required
               />

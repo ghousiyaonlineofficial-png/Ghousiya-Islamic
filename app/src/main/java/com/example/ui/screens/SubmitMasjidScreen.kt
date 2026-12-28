@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.AreaItem
+import com.example.data.DefaultPrayerSchedule
 import com.example.data.UiState
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.GhousiyaTopBar
@@ -93,6 +95,8 @@ import com.example.utils.ImageUploadHelper
 @Composable
 fun SubmitMasjidScreen(
     areasState: UiState<List<AreaItem>>,
+    defaultSchedule: DefaultPrayerSchedule? = null,
+    isAccountSuspended: Boolean = false,
     onSubmit: suspend (
         name: String, areaId: String, areaName: String, address: String,
         lat: Double, lng: Double, fajr: String?, zuhr: String?, asr: String?,
@@ -127,12 +131,27 @@ fun SubmitMasjidScreen(
     var photoUrl by remember { mutableStateOf<String?>(null) }
     var isCompressingPhoto by remember { mutableStateOf(false) }
 
-    var fajr by remember { mutableStateOf("") }
-    var zuhr by remember { mutableStateOf("") }
-    var asr by remember { mutableStateOf("") }
-    var maghrib by remember { mutableStateOf("") }
-    var isha by remember { mutableStateOf("") }
-    var jummah by remember { mutableStateOf("") }
+    var fajr by remember { mutableStateOf(defaultSchedule?.fajr ?: "") }
+    var zuhr by remember { mutableStateOf(defaultSchedule?.zuhr ?: "") }
+    var asr by remember { mutableStateOf(defaultSchedule?.asr ?: "") }
+    var maghrib by remember { mutableStateOf(defaultSchedule?.maghrib ?: "") }
+    var isha by remember { mutableStateOf(defaultSchedule?.isha ?: "") }
+    var jummah by remember { mutableStateOf(defaultSchedule?.jummah ?: "") }
+    var defaultsAutoApplied by remember { mutableStateOf(defaultSchedule != null) }
+
+    LaunchedEffect(defaultSchedule) {
+        if (!defaultsAutoApplied && defaultSchedule != null &&
+            fajr.isBlank() && zuhr.isBlank() && asr.isBlank() && maghrib.isBlank() && isha.isBlank()
+        ) {
+            fajr = defaultSchedule.fajr
+            zuhr = defaultSchedule.zuhr
+            asr = defaultSchedule.asr
+            maghrib = defaultSchedule.maghrib
+            isha = defaultSchedule.isha
+            jummah = defaultSchedule.jummah.orEmpty()
+            defaultsAutoApplied = true
+        }
+    }
 
     var activePickerField by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -336,6 +355,18 @@ fun SubmitMasjidScreen(
                 }
             }
 
+            if (isAccountSuspended) {
+                item {
+                    ErrorBanner(
+                        message = if (strings.isUrdu) {
+                            "آپ کا اکاؤنٹ فی الحال معطل ہے۔ آپ نئی مسجد شامل نہیں کر سکتے۔"
+                        } else {
+                            "Your account is currently suspended. Submitting new masjids is disabled."
+                        }
+                    )
+                }
+            }
+
             if (errorMsg != null) {
                 item { ErrorBanner(message = errorMsg!!) }
             }
@@ -355,41 +386,68 @@ fun SubmitMasjidScreen(
 
             item {
                 if (areas.isNotEmpty()) {
-                    ExposedDropdownMenuBox(
-                        expanded = areaExpanded,
-                        onExpandedChange = { areaExpanded = !areaExpanded }
-                    ) {
-                        OutlinedTextField(
-                            value = selectedArea?.localizedName(strings.isUrdu) ?: "",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(strings.areaLabel) },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = areaExpanded) },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExposedDropdownMenuBox(
                             expanded = areaExpanded,
-                            onDismissRequest = { areaExpanded = false }
+                            onExpandedChange = { areaExpanded = !areaExpanded }
                         ) {
-                            areas.forEach { area ->
-                                DropdownMenuItem(
-                                    text = { Text(area.localizedName(strings.isUrdu)) },
-                                    onClick = {
-                                        selectedArea = area
-                                        areaExpanded = false
-                                        if (area.latitude != 0.0 || area.longitude != 0.0) {
-                                            pickedLat = area.latitude
-                                            pickedLng = area.longitude
-                                            mapCenterVersion++
-                                        } else {
-                                            moveMapToQuery("${area.nameEn}, ${area.city}", showToastOnMiss = false)
+                            OutlinedTextField(
+                                value = if (selectedArea != null) {
+                                    selectedArea?.localizedName(strings.isUrdu) ?: ""
+                                } else {
+                                    if (customAreaName.isNotBlank()) customAreaName
+                                    else if (strings.isUrdu) "دوسرا علاقہ (دیگر)"
+                                    else "Other / Custom Area"
+                                },
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text(strings.areaLabel) },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = areaExpanded) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = areaExpanded,
+                                onDismissRequest = { areaExpanded = false }
+                            ) {
+                                areas.forEach { area ->
+                                    DropdownMenuItem(
+                                        text = { Text(area.localizedName(strings.isUrdu)) },
+                                        onClick = {
+                                            selectedArea = area
+                                            areaExpanded = false
+                                            if (area.latitude != 0.0 || area.longitude != 0.0) {
+                                                pickedLat = area.latitude
+                                                pickedLng = area.longitude
+                                                mapCenterVersion++
+                                            } else {
+                                                moveMapToQuery("${area.nameEn}, ${area.city}", showToastOnMiss = false)
+                                            }
                                         }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(if (strings.isUrdu) "دوسرا علاقہ درج کریں (دیگر)" else "Other / Custom Area") },
+                                    onClick = {
+                                        selectedArea = null
+                                        areaExpanded = false
                                     }
                                 )
                             }
+                        }
+                        if (selectedArea == null) {
+                            OutlinedTextField(
+                                value = customAreaName,
+                                onValueChange = { customAreaName = it },
+                                label = { Text(if (strings.isUrdu) "اپنے علاقے یا شہر کا نام" else "Custom Area / City Name") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("submit_masjid_custom_area_input")
+                            )
                         }
                     }
                 } else {
@@ -640,7 +698,35 @@ fun SubmitMasjidScreen(
 
             // Optional prayer times
             item {
-                Text(strings.optionalPrayerTimes, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.optionalPrayerTimes,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (defaultSchedule != null) {
+                        TextButton(
+                            onClick = {
+                                fajr = defaultSchedule.fajr
+                                zuhr = defaultSchedule.zuhr
+                                asr = defaultSchedule.asr
+                                maghrib = defaultSchedule.maghrib
+                                isha = defaultSchedule.isha
+                                jummah = defaultSchedule.jummah.orEmpty()
+                            },
+                            modifier = Modifier.testTag("submit_masjid_use_default_times_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (strings.isUrdu) "ڈیفالٹ اوقات" else "Use Defaults")
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -666,11 +752,13 @@ fun SubmitMasjidScreen(
                         val areaId = selectedArea?.id ?: customAreaName.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").ifBlank { "general" }
                         val areaName = selectedArea?.nameEn ?: customAreaName.trim().ifBlank { "General Area" }
                         if (name.trim().length < 2) {
-                            errorMsg = "Please enter a valid masjid name (at least 2 characters)."
+                            errorMsg = if (strings.isUrdu) "براہِ کرم مسجد کا صحیح نام درج کریں (کم از کم 2 حروف)۔"
+                            else "Please enter a valid masjid name (at least 2 characters)."
                             return@Button
                         }
                         if (address.trim().length < 4) {
-                            errorMsg = "Please enter a complete address (at least 4 characters)."
+                            errorMsg = if (strings.isUrdu) "براہِ کرم مکمل پتہ درج کریں (کم از کم 4 حروف)۔"
+                            else "Please enter a complete address (at least 4 characters)."
                             return@Button
                         }
                         isSubmitting = true
@@ -687,13 +775,14 @@ fun SubmitMasjidScreen(
                                 Toast.makeText(context, strings.submissionSentSuccess, Toast.LENGTH_LONG).show()
                                 onSubmitted()
                             } else {
-                                errorMsg = result.exceptionOrNull()?.localizedMessage ?: "Submission failed."
+                                errorMsg = result.exceptionOrNull()?.localizedMessage
+                                    ?: if (strings.isUrdu) "درخواست جمع نہیں ہو سکی۔" else "Submission failed."
                             }
                         }
                     },
-                    enabled = !isSubmitting,
+                    enabled = !isSubmitting && !isAccountSuspended,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)

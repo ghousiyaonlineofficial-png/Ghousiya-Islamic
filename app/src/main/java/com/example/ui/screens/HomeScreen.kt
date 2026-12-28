@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Explore
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -85,6 +87,9 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppUpdateSettings
 import com.example.data.BrandingSettings
+import com.example.data.CustomPage
+import com.example.data.DefaultPrayerSchedule
+import com.example.data.FeatureControlsSettings
 import com.example.data.HomeSection
 import com.example.data.LiveBanner
 import com.example.data.LocalUserPrefs
@@ -113,6 +118,9 @@ fun HomeScreen(
     unreadAnnouncementCount: Int = 0,
     banners: List<LiveBanner> = emptyList(),
     homeSections: List<HomeSection> = emptyList(),
+    defaultPrayerSchedules: List<DefaultPrayerSchedule> = emptyList(),
+    featureControls: FeatureControlsSettings = FeatureControlsSettings(),
+    customPages: List<CustomPage> = emptyList(),
     branding: BrandingSettings = BrandingSettings(),
     appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
     onOpenUpdateDialog: () -> Unit = {},
@@ -127,7 +135,8 @@ fun HomeScreen(
     onOpenMyRequests: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenCommunity: () -> Unit = {},
-    onOpenMasnoonDuas: () -> Unit = {}
+    onOpenMasnoonDuas: () -> Unit = {},
+    onOpenCustomPage: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val todayCal = remember { Calendar.getInstance() }
@@ -137,12 +146,29 @@ fun HomeScreen(
     val hijriDate = remember(globalHijriOffset, prefs.personalHijriOffset) {
         HijriCalendarUtil.todayHijri(globalHijriOffset, prefs.personalHijriOffset)
     }
+    val primaryDefaultSchedule = remember(defaultPrayerSchedules) {
+        defaultPrayerSchedules.firstOrNull { it.active && it.isDefault }
+            ?: defaultPrayerSchedules.firstOrNull { it.active }
+    }
+    var selectedScheduleId by remember(defaultPrayerSchedules) {
+        mutableStateOf(primaryDefaultSchedule?.id ?: "")
+    }
+    val displayedSchedule = remember(defaultPrayerSchedules, selectedScheduleId, primaryDefaultSchedule) {
+        defaultPrayerSchedules.firstOrNull { it.id == selectedScheduleId } ?: primaryDefaultSchedule
+    }
+    val hasSelectedMasjidTimings = prefs.fajrTime.isNotBlank() && prefs.ishaTime.isNotBlank()
+    val nextPrayerSourceLabel = if (hasSelectedMasjidTimings) {
+        prefs.selectedMasjidName
+    } else {
+        displayedSchedule?.localizedTitle(strings.isUrdu).orEmpty()
+    }
     val nextPrayer = remember(
         prefs.fajrTime,
         prefs.zuhrTime,
         prefs.asrTime,
         prefs.maghribTime,
-        prefs.ishaTime
+        prefs.ishaTime,
+        displayedSchedule
     ) {
         if (prefs.fajrTime.isNotBlank() && prefs.ishaTime.isNotBlank()) {
             TimeUtils.nextPrayer(
@@ -152,22 +178,57 @@ fun HomeScreen(
                 prefs.maghribTime,
                 prefs.ishaTime
             )
+        } else if (displayedSchedule != null) {
+            TimeUtils.nextPrayer(
+                displayedSchedule.fajr,
+                displayedSchedule.zuhr,
+                displayedSchedule.asr,
+                displayedSchedule.maghrib,
+                displayedSchedule.isha
+            )
         } else null
     }
 
-    val shortcuts = remember(strings) {
-        listOf(
-            HomeShortcut(if (strings.isUrdu) "کمیونٹی گروپس" else "Community", Icons.Default.Groups, "shortcut_community", true, onOpenCommunity),
-            HomeShortcut(strings.nearbyMasjids, Icons.Default.Mosque, "shortcut_masjids", false, onOpenMasjids),
-            HomeShortcut(strings.prayerTimings, Icons.Default.AccessTime, "shortcut_timings", true, onOpenPrayerTimings),
-            HomeShortcut(strings.qiblaCompass, Icons.Default.Explore, "shortcut_qibla", false, onOpenQibla),
-            HomeShortcut(strings.tasbeehCounter, Icons.Default.TouchApp, "shortcut_tasbeeh", true, onOpenTasbeeh),
-            HomeShortcut(strings.hijriCalendar, Icons.Default.CalendarMonth, "shortcut_hijri", false, onOpenHijriCalendar),
-            HomeShortcut(strings.arabicQuran, Icons.Default.MenuBook, "shortcut_quran", true, onOpenQuran),
-            HomeShortcut(if (strings.isUrdu) "مسنون دعائیں" else "Masnoon Duain", Icons.Default.Favorite, "shortcut_duas", true, onOpenMasnoonDuas),
-            HomeShortcut(strings.ramadanCalendar, Icons.Default.NightsStay, "shortcut_ramadan", false, onOpenRamadan),
-            HomeShortcut(strings.myRequests, Icons.Default.PendingActions, "shortcut_requests", false, onOpenMyRequests)
-        )
+    val shortcuts = remember(strings, featureControls, customPages) {
+        buildList {
+            if (featureControls.enableCommunity) {
+                add(HomeShortcut(if (strings.isUrdu) "کمیونٹی گروپس" else "Community", Icons.Default.Groups, "shortcut_community", true, onOpenCommunity))
+            }
+            if (featureControls.enableMasjidDirectory) {
+                add(HomeShortcut(strings.nearbyMasjids, Icons.Default.Mosque, "shortcut_masjids", false, onOpenMasjids))
+                add(HomeShortcut(strings.prayerTimings, Icons.Default.AccessTime, "shortcut_timings", true, onOpenPrayerTimings))
+            }
+            if (featureControls.enableQibla) {
+                add(HomeShortcut(strings.qiblaCompass, Icons.Default.Explore, "shortcut_qibla", false, onOpenQibla))
+            }
+            if (featureControls.enableTasbeeh) {
+                add(HomeShortcut(strings.tasbeehCounter, Icons.Default.TouchApp, "shortcut_tasbeeh", true, onOpenTasbeeh))
+            }
+            if (featureControls.enableHijriCalendar) {
+                add(HomeShortcut(strings.hijriCalendar, Icons.Default.CalendarMonth, "shortcut_hijri", false, onOpenHijriCalendar))
+            }
+            if (featureControls.enableQuran) {
+                add(HomeShortcut(strings.arabicQuran, Icons.Default.MenuBook, "shortcut_quran", true, onOpenQuran))
+            }
+            if (featureControls.enableMasnoonDuas) {
+                add(HomeShortcut(if (strings.isUrdu) "مسنون دعائیں" else "Masnoon Duain", Icons.Default.Favorite, "shortcut_duas", true, onOpenMasnoonDuas))
+            }
+            if (featureControls.enableRamadanCalendar) {
+                add(HomeShortcut(strings.ramadanCalendar, Icons.Default.NightsStay, "shortcut_ramadan", false, onOpenRamadan))
+            }
+            add(HomeShortcut(strings.myRequests, Icons.Default.PendingActions, "shortcut_requests", false, onOpenMyRequests))
+            customPages.filter { it.showInQuickServices }.forEach { page ->
+                add(
+                    HomeShortcut(
+                        title = page.localizedTitle(strings.isUrdu),
+                        icon = Icons.Default.AutoAwesome,
+                        tag = "shortcut_custom_${page.id}",
+                        isGoldAccent = true,
+                        onClick = { onOpenCustomPage(page.id) }
+                    )
+                )
+            }
+        }
     }
 
     val heroPreview = if (LocalInspectionMode.current) painterResource(R.drawable.img_home_banner) else null
@@ -249,7 +310,8 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             BrandLogoImage(
-                                logoUrl = branding.logoUrl,
+                                logoUrl = branding.resolvedMobileIconUrl()
+                                    ?: prefs.cachedBrandLogoUrl.takeIf { it.isNotBlank() },
                                 size = 44.dp,
                                 contentDescription = branding.appName ?: strings.appTitle
                             )
@@ -376,6 +438,51 @@ fun HomeScreen(
             }
         }
 
+        if (featureControls.maintenanceMode) {
+            item(key = "maintenance_mode_banner") {
+                val msg = if (strings.isUrdu) {
+                    featureControls.maintenanceMessageUr?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: featureControls.maintenanceMessageEn?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: "سسٹم مینٹیننس جاری ہے۔ کچھ فیچرز عارضی طور پر بند ہو سکتے ہیں۔"
+                } else {
+                    featureControls.maintenanceMessageEn?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: "System maintenance is underway. Some features may be temporarily paused."
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 12.dp)
+                        .testTag("home_maintenance_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = if (strings.isUrdu) "مینٹیننس" else "Maintenance",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
         // Live App Update banner when a newer build is configured by Super Admin
         if (isUpdateAvailable(appUpdateSettings)) {
             item(key = "app_update_banner") {
@@ -436,7 +543,15 @@ fun HomeScreen(
                     .padding(top = 14.dp)
             ) {
                 Surface(
-                    onClick = if (nextPrayer != null) onOpenNotifications else onOpenMasjids,
+                    onClick = {
+                        if (prefs.selectedMasjidId.isNotBlank()) {
+                            onOpenNotifications()
+                        } else if (featureControls.enableMasjidDirectory) {
+                            onOpenMasjids()
+                        } else {
+                            onOpenPrayerTimings()
+                        }
+                    },
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 2.dp,
@@ -472,7 +587,9 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             if (nextPrayer != null) {
                                 Text(
-                                    text = "${strings.nextPrayer} • ${prefs.selectedMasjidName}",
+                                    text = if (nextPrayerSourceLabel.isNotBlank()) {
+                                        "${strings.nextPrayer} • $nextPrayerSourceLabel"
+                                    } else strings.nextPrayer,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -515,6 +632,17 @@ fun HomeScreen(
                     }
                 }
             }
+            }
+        }
+
+        if (displayedSchedule != null) {
+            item(key = "default_prayer_schedule_card") {
+                DefaultPrayerScheduleCard(
+                    schedules = defaultPrayerSchedules,
+                    displayed = displayedSchedule,
+                    isUrdu = strings.isUrdu,
+                    onSelectSchedule = { selectedScheduleId = it.id }
+                )
             }
         }
 
@@ -626,6 +754,199 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        val secondaryCustomPages = customPages.filter { !it.showInQuickServices }
+        if (secondaryCustomPages.isNotEmpty()) {
+            item(key = "home_more_custom_pages") {
+                Spacer(Modifier.height(22.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (strings.isUrdu) "مزید فیچرز اور گائیڈز" else "More Features & Guides",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    secondaryCustomPages.forEach { page ->
+                        val titleText = page.localizedTitle(strings.isUrdu)
+                        val subtitleText = page.localizedSubtitle(strings.isUrdu)
+                        Surface(
+                            onClick = { onOpenCustomPage(page.id) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .testTag("home_custom_page_card_${page.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = titleText,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = titleText,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (!subtitleText.isNullOrBlank()) {
+                                        Text(
+                                            text = subtitleText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultPrayerScheduleCard(
+    schedules: List<DefaultPrayerSchedule>,
+    displayed: DefaultPrayerSchedule,
+    isUrdu: Boolean,
+    onSelectSchedule: (DefaultPrayerSchedule) -> Unit
+) {
+    val palette = LocalGhousiyaPalette.current
+    val itemsList = remember(displayed, isUrdu) {
+        buildList {
+            add((if (isUrdu) "فجر" else "Fajr") to TimeUtils.format12Hour(displayed.fajr))
+            add((if (isUrdu) "ظہر" else "Zuhr") to TimeUtils.format12Hour(displayed.zuhr))
+            add((if (isUrdu) "عصر" else "Asr") to TimeUtils.format12Hour(displayed.asr))
+            add((if (isUrdu) "مغرب" else "Maghrib") to TimeUtils.format12Hour(displayed.maghrib))
+            add((if (isUrdu) "عشاء" else "Isha") to TimeUtils.format12Hour(displayed.isha))
+            val jummah = displayed.jummah?.takeIf { it.isNotBlank() }
+            if (jummah != null) {
+                add((if (isUrdu) "جمعہ" else "Jummah") to TimeUtils.format12Hour(jummah))
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(top = 12.dp)
+            .testTag("home_default_prayer_schedule_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AccessTime,
+                    contentDescription = if (isUrdu) "نماز کے اوقات" else "Prayer Times",
+                    tint = palette.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = displayed.localizedTitle(isUrdu),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (schedules.size > 1) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(schedules, key = { it.id }) { sched ->
+                        val selected = sched.id == displayed.id
+                        Surface(
+                            onClick = { onSelectSchedule(sched) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("home_schedule_chip_${sched.id}")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = sched.localizedTitle(isUrdu),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(itemsList, key = { it.first }) { (label, time) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.18f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = time,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }

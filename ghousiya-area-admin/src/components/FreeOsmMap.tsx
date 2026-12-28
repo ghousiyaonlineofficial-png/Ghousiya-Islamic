@@ -39,6 +39,7 @@ interface FreeOsmMapProps {
   onMarkerClick?: (id: string) => void;
   areaBoundaries?: AreaBoundaryOverlay[];
   fitBoundariesKey?: string;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -66,6 +67,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   onMarkerClick,
   areaBoundaries = [],
   fitBoundariesKey,
+  onNotify,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
@@ -292,7 +294,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
   const handleUseGps = () => {
     if (!navigator.geolocation) {
-      alert("Geolocation is not supported by your browser.");
+      onNotify?.("Geolocation is not supported by your browser.", true);
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -306,7 +308,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         onLocationPicked?.(lat, lng);
       },
       (err) => {
-        alert("Unable to fetch location: " + err.message);
+        onNotify?.("Unable to fetch location: " + err.message, true);
       },
       { enableHighAccuracy: true }
     );

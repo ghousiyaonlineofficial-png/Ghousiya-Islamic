@@ -61,7 +61,8 @@ async function resizeImageToBlob(
  */
 export async function uploadImage(
   file: File,
-  maxDimension = 1280
+  maxDimension = 1280,
+  maxChars = 160000
 ): Promise<string> {
   try {
     const blob = await resizeImageToBlob(file, maxDimension, 0.85);
@@ -84,7 +85,7 @@ export async function uploadImage(
     return data.secure_url;
   } catch (err) {
     console.warn("Cloudinary upload failed, falling back to data URL:", err);
-    return compressImageFileToDataUrl(file);
+    return compressImageFileToDataUrl(file, Math.min(maxDimension, 512), maxChars);
   }
 }
 

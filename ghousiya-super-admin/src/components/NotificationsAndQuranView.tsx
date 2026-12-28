@@ -355,6 +355,10 @@ export function NotificationsView({
       onNotify(err instanceof Error ? err.message : "Invalid image URL.", true);
       return;
     }
+    if (audience === "area" && !areaId.trim()) {
+      onNotify("Please select a target area for an area-specific notification.", true);
+      return;
+    }
     const foundArea = areas.find((a) => a.id === areaId);
     setBusy(true);
     try {
@@ -394,7 +398,7 @@ export function NotificationsView({
       }
 
       let handled = false;
-      if (functions && !cleanImage) {
+      if (functions) {
         try {
           const fn = httpsCallable(functions, "publishSystemNotification");
           await fn({
@@ -404,6 +408,7 @@ export function NotificationsView({
             audience,
             areaId: audience === "area" ? areaId : null,
             areaName: audience === "area" ? foundArea?.nameEn || areaId : null,
+            imageUrl: cleanImage || null,
           });
           handled = true;
         } catch (err) {

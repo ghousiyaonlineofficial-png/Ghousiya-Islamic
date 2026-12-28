@@ -15,6 +15,7 @@ import {
   generateInviteToken,
   isValidSlug,
   isValidTime,
+  normalizeCustomControls,
   normalizePermissions,
   sanitizeAuditMap,
   timingSafeHashMatch,
@@ -30,14 +31,24 @@ const SUPER_ADMIN_EMAIL = (
   process.env.SUPER_ADMIN_EMAIL || "ghousiyaonlineofficial@gmail.com"
 ).toLowerCase();
 const SUPER_ADMIN_APP_URL = (
-  process.env.SUPER_ADMIN_APP_URL || "https://super-admin.ghousiyaislamic.example"
+  process.env.SUPER_ADMIN_APP_URL || "https://gen-lang-client-0636850362.web.app"
 ).replace(/\/+$/, "");
 const AREA_ADMIN_APP_URL = (
-  process.env.AREA_ADMIN_APP_URL || "https://area-admin.ghousiyaislamic.example"
+  process.env.AREA_ADMIN_APP_URL || "https://ghousiya-area-admin-786.web.app"
 ).replace(/\/+$/, "");
 const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || SUPER_ADMIN_EMAIL;
 
 const db = getFirestore(DATABASE_ID);
+
+const PREDEFINED_KARACHI_TOWN_IDS = new Set<string>([
+  "gulberg_town", "liaquatabad_town", "nazimabad_town",
+  "gulshan_e_iqbal_town", "jamshed_town", "sohrab_goth_town", "safoora_town", "jinnah_town",
+  "saddar_town", "lyari_town",
+  "orangi_town", "mominabad_town", "manghopir_town",
+  "korangi_town", "landhi_town", "shah_faisal_town", "model_colony_town",
+  "malir_town", "gadap_town", "ibrahim_hyderi_town",
+  "keamari_town", "baldia_town", "site_town",
+]);
 
 function sanitizePhotoUrl(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
@@ -71,6 +82,13 @@ async function enforceRateLimit(bucketKey: string, maxRequests: number, windowSe
   });
 }
 
+async function isActiveDelegatedSuperAdmin(uid: string): Promise<boolean> {
+  const adminDoc = await db.collection("admins").doc(uid).get();
+  if (!adminDoc.exists) return false;
+  const st = adminDoc.data()?.status;
+  return !st || st === "active";
+}
+
 async function requireSuperAdmin(request: CallableRequest<unknown>): Promise<{ uid: string; email: string }> {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication is required.");
@@ -80,11 +98,8 @@ async function requireSuperAdmin(request: CallableRequest<unknown>): Promise<{ u
   if (email === SUPER_ADMIN_EMAIL && emailVerified) {
     return { uid: request.auth.uid, email };
   }
-  if (request.auth.token.role === "super_admin") {
-    const adminDoc = await db.collection("admins").doc(request.auth.uid).get();
-    if (adminDoc.exists) {
-      return { uid: request.auth.uid, email };
-    }
+  if (request.auth.token.role === "super_admin" && (await isActiveDelegatedSuperAdmin(request.auth.uid))) {
+    return { uid: request.auth.uid, email };
   }
   throw new HttpsError("permission-denied", "Super Admin authority is required.");
 }
@@ -100,8 +115,7 @@ async function requireActiveAreaAdminPermission(
   const email = (request.auth.token.email || "").toLowerCase();
   const isSuper =
     (email === SUPER_ADMIN_EMAIL && request.auth.token.email_verified === true) ||
-    (request.auth.token.role === "super_admin" &&
-      (await db.collection("admins").doc(request.auth.uid).get()).exists);
+    (request.auth.token.role === "super_admin" && (await isActiveDelegatedSuperAdmin(request.auth.uid)));
 
   if (isSuper) {
     return { uid: request.auth.uid, email, isSuper: true };
@@ -241,6 +255,7 @@ export const createAreaAdminAccount = onCall(async (request) => {
   const areaName = String(data.areaName ?? "").trim();
   const activationDate = data.activationDate ? String(data.activationDate).trim().slice(0, 40) : null;
   const permissions = normalizePermissions(data);
+  const customControls = normalizeCustomControls(data.customControls);
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
     throw new HttpsError("invalid-argument", "A valid email address is required.");
@@ -302,6 +317,7 @@ export const createAreaAdminAccount = onCall(async (request) => {
     approvedAt: superAdminApproved ? now : null,
     activationDate,
     ...permissions,
+    customControls,
     invitedBy: actor.uid,
     activatedBy: null,
     activatedAt: null,
@@ -332,6 +348,7 @@ export const createAreaAdminAccount = onCall(async (request) => {
       status: initialStatus,
       activationDate,
       ...permissions,
+      customControls,
     },
   });
 
@@ -824,6 +841,10 @@ export const updateAreaAdminAccess = onCall(async (request) => {
       newPerms[key] = data[key] as boolean;
     }
   }
+  const prevCustomControls = normalizeCustomControls(prev.customControls);
+  const nextCustomControls = Array.isArray(data.customControls)
+    ? normalizeCustomControls(data.customControls)
+    : prevCustomControls;
 
   await docRef.update({
     displayName,
@@ -834,6 +855,7 @@ export const updateAreaAdminAccess = onCall(async (request) => {
     status,
     activationDate,
     ...newPerms,
+    customControls: nextCustomControls,
     updatedAt: FieldValue.serverTimestamp(),
   });
 
@@ -881,6 +903,7 @@ export const updateAreaAdminAccess = onCall(async (request) => {
       areaId: prev.areaId,
       areaName: prev.areaName,
       ...prevPerms,
+      customControls: prevCustomControls,
     },
     newValues: {
       status,
@@ -889,6 +912,7 @@ export const updateAreaAdminAccess = onCall(async (request) => {
       areaId,
       areaName,
       ...newPerms,
+      customControls: nextCustomControls,
     },
   });
 
@@ -990,8 +1014,15 @@ export const reviewMasjidSubmission = onCall(async (request) => {
   batch.update(subRef, { status: decision, reviewNote, reviewedBy: actor.uid, updatedAt: now });
 
   if (decision === "approved") {
+    const defSnap = await db.collection("default_prayer_times").where("active", "==", true).get();
+    const defDocs = defSnap.docs.map((d) => d.data());
+    const fallbackSched = defDocs.find((d) => d.isDefault === true) || defDocs[0] || null;
+
     const masjidRef = db.collection("masjids").doc();
     const photoUrl = sanitizePhotoUrl(sub.photoUrl);
+    const fallbackJummah =
+      fallbackSched && isValidTime(fallbackSched.jummah) ? String(fallbackSched.jummah).trim() : null;
+    const jummah = isValidTime(sub.jummah) ? sub.jummah : fallbackJummah;
     batch.set(masjidRef, {
       name: sub.name,
       areaId: sub.areaId,
@@ -999,12 +1030,12 @@ export const reviewMasjidSubmission = onCall(async (request) => {
       address: sub.address,
       latitude: sub.latitude,
       longitude: sub.longitude,
-      fajr: isValidTime(sub.fajr) ? sub.fajr : "05:30",
-      zuhr: isValidTime(sub.zuhr) ? sub.zuhr : "13:15",
-      asr: isValidTime(sub.asr) ? sub.asr : "16:45",
-      maghrib: isValidTime(sub.maghrib) ? sub.maghrib : "18:05",
-      isha: isValidTime(sub.isha) ? sub.isha : "19:45",
-      ...(isValidTime(sub.jummah) ? { jummah: sub.jummah } : {}),
+      fajr: isValidTime(sub.fajr) ? sub.fajr : (isValidTime(fallbackSched?.fajr) ? fallbackSched!.fajr : "05:15"),
+      zuhr: isValidTime(sub.zuhr) ? sub.zuhr : (isValidTime(fallbackSched?.zuhr) ? fallbackSched!.zuhr : "13:15"),
+      asr: isValidTime(sub.asr) ? sub.asr : (isValidTime(fallbackSched?.asr) ? fallbackSched!.asr : "16:45"),
+      maghrib: isValidTime(sub.maghrib) ? sub.maghrib : (isValidTime(fallbackSched?.maghrib) ? fallbackSched!.maghrib : "18:05"),
+      isha: isValidTime(sub.isha) ? sub.isha : (isValidTime(fallbackSched?.isha) ? fallbackSched!.isha : "19:45"),
+      ...(jummah ? { jummah } : {}),
       ...(photoUrl ? { photoUrl } : {}),
       status: "approved",
       submittedBy: sub.userId,
@@ -1281,6 +1312,12 @@ export const updateAssignedAreaInfo = onCall(async (request) => {
   const data = (request.data ?? {}) as Record<string, unknown>;
   const areaId = String(data.areaId ?? "").trim();
   if (!isValidSlug(areaId)) throw new HttpsError("invalid-argument", "Invalid areaId.");
+  if (PREDEFINED_KARACHI_TOWN_IDS.has(areaId)) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Predefined Karachi Town details and coordinates are locked by system policy."
+    );
+  }
 
   const actor = await requireActiveAreaAdminPermission(request, areaId, "canManageArea");
   const ref = db.collection("areas").doc(areaId);
@@ -1511,10 +1548,10 @@ export const setUserAccountStatus = onCall(async (request) => {
 });
 
 /**
- * 15. Super Admin ONLY: Publish a system, prayer, or Ramadan notification to all users or a selected area.
+ * 15. Super Admin OR Active Area Admin (canPublishAreaNotices for own area):
+ *     Publish a system, prayer, or Ramadan notification to all users or a selected area.
  */
 export const publishSystemNotification = onCall(async (request) => {
-  const actor = await requireSuperAdmin(request);
   const data = (request.data ?? {}) as Record<string, unknown>;
   const title = String(data.title ?? "").trim().slice(0, 120);
   const body = String(data.body ?? "").trim().slice(0, 600);
@@ -1530,6 +1567,14 @@ export const publishSystemNotification = onCall(async (request) => {
   }
   if (audience === "area" && (!areaId || !isValidSlug(areaId))) {
     throw new HttpsError("invalid-argument", "Select a valid target area.");
+  }
+
+  let actor: { uid: string; email: string; isSuper: boolean };
+  if (audience === "area" && areaId) {
+    actor = await requireActiveAreaAdminPermission(request, areaId, "canPublishAreaNotices");
+  } else {
+    const superActor = await requireSuperAdmin(request);
+    actor = { ...superActor, isSuper: true };
   }
 
   const imageUrl = sanitizePhotoUrl(data.imageUrl);
@@ -1574,6 +1619,7 @@ export const publishSystemNotification = onCall(async (request) => {
         audience,
         areaId: areaId || "",
         areaName: areaName || "",
+        imageUrl: imageUrl && imageUrl.startsWith("https://") && imageUrl.length <= 1800 ? imageUrl : "",
       },
     });
     fcmDispatched = true;
@@ -1583,7 +1629,7 @@ export const publishSystemNotification = onCall(async (request) => {
 
   await writeAuditLog({
     actorUid: actor.uid,
-    actorRole: "super_admin",
+    actorRole: actor.isSuper ? "super_admin" : "area_admin",
     actorEmail: actor.email,
     action: "PUBLISH_NOTIFICATION",
     targetCollection: "system_notifications",
@@ -1594,4 +1640,274 @@ export const publishSystemNotification = onCall(async (request) => {
   });
 
   return { ok: true, id: ref.id, deliveryStatus: "published", fcmDispatched };
+});
+
+/**
+ * 16. Super Admin ONLY: Create or promote another Super Admin with customUserClaims({ role: "super_admin" }).
+ */
+export const createOrPromoteSuperAdmin = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  await enforceRateLimit(`create_super_admin_${actor.uid}`, 10, 600);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+
+  const email = String(data.email ?? "").trim().toLowerCase();
+  const displayName = String(data.displayName ?? "").trim().slice(0, 80);
+  const optionalPassword = typeof data.password === "string" ? data.password : "";
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+    throw new HttpsError("invalid-argument", "A valid email address is required.");
+  }
+  if (!displayName) {
+    throw new HttpsError("invalid-argument", "Display name is required.");
+  }
+  if (email === SUPER_ADMIN_EMAIL) {
+    throw new HttpsError("failed-precondition", "Primary owner account is already bootstrapped as Super Admin.");
+  }
+
+  let userRecord: admin.auth.UserRecord;
+  let createdNewAuth = false;
+  try {
+    userRecord = await admin.auth().getUserByEmail(email);
+    await admin.auth().updateUser(userRecord.uid, {
+      displayName,
+      disabled: false,
+    });
+  } catch {
+    if (optionalPassword) {
+      const pwCheck = validateStrongPassword(optionalPassword);
+      if (!pwCheck.ok) {
+        throw new HttpsError("invalid-argument", pwCheck.reason || "Strong password is required.");
+      }
+    }
+    userRecord = await admin.auth().createUser({
+      email,
+      displayName,
+      ...(optionalPassword ? { password: optionalPassword } : {}),
+      emailVerified: true,
+      disabled: false,
+    });
+    createdNewAuth = true;
+  }
+
+  await admin.auth().setCustomUserClaims(userRecord.uid, { role: "super_admin" });
+  await admin.auth().revokeRefreshTokens(userRecord.uid);
+
+  const now = FieldValue.serverTimestamp();
+  await db.collection("admins").doc(userRecord.uid).set(
+    {
+      userId: userRecord.uid,
+      email,
+      displayName,
+      role: "super_admin",
+      status: "active",
+      isOwner: false,
+      createdBy: actor.email,
+      createdAt: now,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  let resetLink: string | null = null;
+  let emailSent = false;
+  if (!optionalPassword) {
+    try {
+      resetLink = await admin.auth().generatePasswordResetLink(email, { url: SUPER_ADMIN_APP_URL });
+      const emailContent = buildPasswordResetEmail({
+        panelTitle: "Super Admin Panel",
+        email,
+        resetLink,
+        supportEmail: SUPPORT_EMAIL,
+      });
+      const sendRes = await sendMailViaSmtp({
+        to: email,
+        subject: "GHOUSIYA ISLAMIC – Super Admin Access Granted",
+        text: `Assalamu Alaikum ${displayName},\n\nYou have been granted Super Admin access for GHOUSIYA ISLAMIC.\nOpen the link below to set/confirm your password and sign in at ${SUPER_ADMIN_APP_URL}:\n\n${resetLink}\n\nSupport: ${SUPPORT_EMAIL}`,
+        html: emailContent.html,
+      });
+      emailSent = sendRes.sent;
+    } catch {
+      // Reset link generation fallback
+    }
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "CREATE_SUPER_ADMIN",
+    targetCollection: "admins",
+    targetId: userRecord.uid,
+    summary: `Granted Super Admin access to ${email} (${createdNewAuth ? "new account" : "promoted existing account"})`,
+    newValues: { email, displayName, role: "super_admin", status: "active" },
+  });
+
+  return {
+    ok: true,
+    uid: userRecord.uid,
+    email,
+    displayName,
+    createdNewAuth,
+    emailSent,
+    resetLink: emailSent ? null : resetLink,
+  };
+});
+
+/**
+ * 17. Super Admin ONLY: Suspend, revoke, or re-activate a delegated Super Admin.
+ */
+export const updateSuperAdminStatus = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+  const status = String(data.status ?? "");
+  const displayName = data.displayName ? String(data.displayName).trim().slice(0, 80) : null;
+
+  if (!isValidSlug(targetUid) || !["active", "suspended", "revoked"].includes(status)) {
+    throw new HttpsError("invalid-argument", "Invalid target UID or status.");
+  }
+  if (targetUid === actor.uid) {
+    throw new HttpsError("failed-precondition", "You cannot suspend or revoke your own active Super Admin session.");
+  }
+
+  const ref = db.collection("admins").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Super Admin record not found.");
+  }
+  const prev = snap.data()!;
+  const targetEmail = String(prev.email || "").toLowerCase();
+  if (prev.isOwner === true || targetEmail === SUPER_ADMIN_EMAIL) {
+    throw new HttpsError("failed-precondition", "Primary owner Super Admin account cannot be modified.");
+  }
+
+  await ref.update({
+    status,
+    ...(displayName ? { displayName } : {}),
+    updatedBy: actor.email,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  const isActive = status === "active";
+  try {
+    await admin.auth().setCustomUserClaims(targetUid, { role: isActive ? "super_admin" : "disabled" });
+    await admin.auth().updateUser(targetUid, { disabled: !isActive });
+    if (!isActive) {
+      await admin.auth().revokeRefreshTokens(targetUid);
+    }
+  } catch {
+    // Allow Firestore update if Auth record was removed externally
+  }
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "UPDATE_SUPER_ADMIN_STATUS",
+    targetCollection: "admins",
+    targetId: targetUid,
+    summary: `Updated Super Admin ${targetEmail} status from ${prev.status || "active"} to ${status}`,
+    previousValues: { status: prev.status || "active", displayName: prev.displayName },
+    newValues: { status, ...(displayName ? { displayName } : {}) },
+  });
+
+  return { ok: true, status };
+});
+
+/**
+ * 18. Super Admin ONLY: Remove a delegated Super Admin and clear their Super Admin claim.
+ */
+export const deleteSuperAdmin = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+
+  if (!isValidSlug(targetUid)) {
+    throw new HttpsError("invalid-argument", "Invalid target UID.");
+  }
+  if (targetUid === actor.uid) {
+    throw new HttpsError("failed-precondition", "You cannot remove your own active Super Admin account.");
+  }
+
+  const ref = db.collection("admins").doc(targetUid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Super Admin record not found.");
+  }
+  const prev = snap.data()!;
+  const targetEmail = String(prev.email || "").toLowerCase();
+  if (prev.isOwner === true || targetEmail === SUPER_ADMIN_EMAIL) {
+    throw new HttpsError("failed-precondition", "Primary owner Super Admin account cannot be removed.");
+  }
+
+  try {
+    await admin.auth().setCustomUserClaims(targetUid, { role: "user" });
+    await admin.auth().revokeRefreshTokens(targetUid);
+  } catch {
+    // Ignore missing Auth user
+  }
+  await ref.delete();
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "DELETE_SUPER_ADMIN",
+    targetCollection: "admins",
+    targetId: targetUid,
+    summary: `Removed Super Admin privileges for ${targetEmail}`,
+    previousValues: { email: targetEmail, status: prev.status || "active" },
+    newValues: null,
+  });
+
+  return { ok: true };
+});
+
+/**
+ * 19. Super Admin ONLY: Generate a password setup/reset link for a delegated Super Admin.
+ */
+export const sendSuperAdminResetLink = onCall(async (request) => {
+  const actor = await requireSuperAdmin(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.uid ?? "").trim();
+  if (!isValidSlug(targetUid)) {
+    throw new HttpsError("invalid-argument", "Invalid target UID.");
+  }
+
+  const snap = await db.collection("admins").doc(targetUid).get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Super Admin record not found.");
+  }
+  const adminData = snap.data()!;
+  const email = String(adminData.email || "").trim().toLowerCase();
+  if (!email) {
+    throw new HttpsError("failed-precondition", "Super Admin email is missing.");
+  }
+
+  await admin.auth().revokeRefreshTokens(targetUid);
+  const resetLink = await admin.auth().generatePasswordResetLink(email, { url: SUPER_ADMIN_APP_URL });
+  const emailContent = buildPasswordResetEmail({
+    panelTitle: "Super Admin Panel",
+    email,
+    resetLink,
+    supportEmail: SUPPORT_EMAIL,
+  });
+  const sendRes = await sendMailViaSmtp({
+    to: email,
+    subject: emailContent.subject,
+    text: emailContent.text,
+    html: emailContent.html,
+  });
+
+  await writeAuditLog({
+    actorUid: actor.uid,
+    actorRole: "super_admin",
+    actorEmail: actor.email,
+    action: "SUPER_ADMIN_RECOVERY_INITIATED",
+    targetCollection: "admins",
+    targetId: targetUid,
+    summary: `Generated password reset link for Super Admin ${email} (emailSent=${sendRes.sent})`,
+  });
+
+  return { ok: true, emailSent: sendRes.sent, resetLink: sendRes.sent ? null : resetLink };
 });

@@ -163,6 +163,25 @@ internal object OsmMapHtml {
       max-width: 72%;
       pointer-events: none;
     }
+    #legendBar {
+      position: absolute;
+      bottom: 26px;
+      left: 8px;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      gap: 7px;
+      background: rgba(255,255,255,0.92);
+      color: #0F2620;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 3px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(15,38,32,0.12);
+      pointer-events: none;
+    }
+    .lg-item { display: inline-flex; align-items: center; gap: 3px; }
+    .lg-dot { width: 7px; height: 7px; border-radius: 99px; display: inline-block; }
     #offlineBanner {
       position: absolute;
       top: 50%;
@@ -262,6 +281,12 @@ internal object OsmMapHtml {
       <button type="button" class="map-fab" onclick="fitAll()">Fit All</button>
     </div>
 
+    <div id="legendBar">
+      <span class="lg-item"><span class="lg-dot" style="background:#1d4ed8"></span>District</span>
+      <span class="lg-item"><span class="lg-dot" style="background:#047857"></span>Town</span>
+      <span class="lg-item"><span class="lg-dot" style="background:#7c3aed"></span>Area</span>
+      <span class="lg-item"><span class="lg-dot" style="background:#64748b"></span>Off</span>
+    </div>
     <div id="statusBar">&copy; OpenStreetMap &bull; CARTO</div>
 
     <div id="offlineBanner">
@@ -334,6 +359,7 @@ internal object OsmMapHtml {
       var svgEl = document.getElementById('svgOverlay');
       var markersEl = document.getElementById('markers');
       var statusBar = document.getElementById('statusBar');
+      var legendBar = document.getElementById('legendBar');
       var layerBtn = document.getElementById('layerBtn');
       var offlineBanner = document.getElementById('offlineBanner');
       var popupEl = document.getElementById('popup');
@@ -489,14 +515,32 @@ internal object OsmMapHtml {
         tileCache = {};
       }
 
+      function getBoundaryStyle(a) {
+        if (a && a.active === false) {
+          return { stroke: '#64748b', fill: 'rgba(100,116,139,0.12)', dashed: true };
+        }
+        var t = (a && a.boundaryType) ? a.boundaryType : 'area';
+        if (t === 'district') {
+          return { stroke: '#1d4ed8', fill: 'rgba(29,78,216,0.12)', dashed: false };
+        }
+        if (t === 'town') {
+          return { stroke: '#047857', fill: 'rgba(4,120,87,0.14)', dashed: false };
+        }
+        return { stroke: '#7c3aed', fill: 'rgba(124,58,237,0.14)', dashed: false };
+      }
+
       function renderAreas() {
         svgEl.innerHTML = '';
-        if (!areasData || !areasData.length) return;
+        if (!areasData || !areasData.length) {
+          if (legendBar) legendBar.style.display = 'none';
+          return;
+        }
         var w = mapEl.clientWidth || 320;
         var h = mapEl.clientHeight || 240;
         svgEl.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+        var drawnAny = false;
 
-        function addRing(ring, isDashed) {
+        function addRing(ring, style) {
           if (!ring || ring.length < 3) return;
           var pts = [];
           for (var i = 0; i < ring.length; i++) {
@@ -505,25 +549,27 @@ internal object OsmMapHtml {
           }
           var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
           poly.setAttribute('points', pts.join(' '));
-          poly.setAttribute('fill', 'rgba(16,185,129,0.16)');
-          poly.setAttribute('stroke', '#0A4D3C');
+          poly.setAttribute('fill', style.fill);
+          poly.setAttribute('stroke', style.stroke);
           poly.setAttribute('stroke-width', '2');
-          if (isDashed) poly.setAttribute('stroke-dasharray', '6,4');
+          if (style.dashed) poly.setAttribute('stroke-dasharray', '6,4');
           svgEl.appendChild(poly);
+          drawnAny = true;
         }
 
         for (var aIdx = 0; aIdx < areasData.length; aIdx++) {
           var a = areasData[aIdx];
+          var style = getBoundaryStyle(a);
           var drawn = false;
           if (a.boundaryGeoJson) {
             try {
               var parsed = JSON.parse(a.boundaryGeoJson);
               if (parsed.type === 'Polygon' && parsed.coordinates && parsed.coordinates[0]) {
-                addRing(parsed.coordinates[0], false);
+                addRing(parsed.coordinates[0], style);
                 drawn = true;
               } else if (parsed.type === 'MultiPolygon' && parsed.coordinates) {
                 for (var p = 0; p < parsed.coordinates.length; p++) {
-                  if (parsed.coordinates[p][0]) addRing(parsed.coordinates[p][0], false);
+                  if (parsed.coordinates[p][0]) addRing(parsed.coordinates[p][0], style);
                 }
                 drawn = true;
               }
@@ -537,12 +583,17 @@ internal object OsmMapHtml {
             rect.setAttribute('y', Math.min(sw.y, ne.y));
             rect.setAttribute('width', Math.abs(ne.x - sw.x));
             rect.setAttribute('height', Math.abs(sw.y - ne.y));
-            rect.setAttribute('fill', 'rgba(16,185,129,0.14)');
-            rect.setAttribute('stroke', '#0A4D3C');
+            rect.setAttribute('fill', style.fill);
+            rect.setAttribute('stroke', style.stroke);
             rect.setAttribute('stroke-width', '2');
             rect.setAttribute('stroke-dasharray', '6,4');
             svgEl.appendChild(rect);
+            drawnAny = true;
           }
+        }
+
+        if (legendBar) {
+          legendBar.style.display = drawnAny ? 'inline-flex' : 'none';
         }
       }
 

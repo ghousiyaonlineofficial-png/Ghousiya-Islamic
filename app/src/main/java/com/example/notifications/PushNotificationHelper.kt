@@ -53,10 +53,7 @@ object PushNotificationHelper {
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!granted) {
-                    if (prefs.ringtoneEnabled) {
-                        AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_ANNOUNCEMENT, prefs)
-                    }
-                    Log.d("PushNotificationHelper", "POST_NOTIFICATIONS not granted; played foreground ringtone only")
+                    Log.d("PushNotificationHelper", "POST_NOTIFICATIONS not granted")
                     return@withContext
                 }
             }
@@ -79,13 +76,37 @@ object PushNotificationHelper {
             }
 
             var decodedBitmap: Bitmap? = null
-            if (!imageUrl.isNullOrBlank() && imageUrl.startsWith("data:image/")) {
-                try {
-                    val commaIdx = imageUrl.indexOf(',')
-                    val b64 = if (commaIdx != -1) imageUrl.substring(commaIdx + 1) else imageUrl
-                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                    decodedBitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                } catch (_: Exception) {}
+            if (!imageUrl.isNullOrBlank()) {
+                if (imageUrl.startsWith("data:image/")) {
+                    try {
+                        val commaIdx = imageUrl.indexOf(',')
+                        val b64 = if (commaIdx != -1) imageUrl.substring(commaIdx + 1) else imageUrl
+                        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                        decodedBitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } catch (_: Exception) {}
+                } else if (imageUrl.startsWith("https://")) {
+                    try {
+                        val conn = (java.net.URL(imageUrl).openConnection() as? java.net.HttpURLConnection)?.apply {
+                            connectTimeout = 4000
+                            readTimeout = 4000
+                            instanceFollowRedirects = true
+                        }
+                        if (conn != null) {
+                            try {
+                                if (conn.responseCode in 200..299) {
+                                    conn.inputStream.use { stream ->
+                                        val bytes = stream.readBytes()
+                                        if (bytes.size <= 2_000_000) {
+                                            decodedBitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
             }
 
             val builder = NotificationCompat.Builder(context, channelId)
@@ -118,10 +139,6 @@ object PushNotificationHelper {
             }
 
             NotificationManagerCompat.from(context).notify(id.hashCode(), builder.build())
-
-            if (prefs.ringtoneEnabled) {
-                AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_ANNOUNCEMENT, prefs)
-            }
         } catch (e: Exception) {
             Log.e("PushNotificationHelper", "Failed to show notification", e)
         }
@@ -153,15 +170,13 @@ object PushNotificationHelper {
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!granted) {
-                    if (prefs.ringtoneEnabled) {
-                        AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_COMMUNITY, prefs)
-                    }
                     return@withContext
                 }
             }
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("EXTRA_TARGET_ROUTE", "community")
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
@@ -185,10 +200,6 @@ object PushNotificationHelper {
             }
 
             NotificationManagerCompat.from(context).notify(("cm_$id").hashCode(), builder.build())
-
-            if (prefs.ringtoneEnabled) {
-                AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_COMMUNITY, prefs)
-            }
         } catch (e: Exception) {
             Log.e("PushNotificationHelper", "Failed to show community message notification", e)
         }
@@ -219,9 +230,6 @@ object PushNotificationHelper {
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!granted) {
-                    if (prefs.ringtoneEnabled) {
-                        AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_ANNOUNCEMENT, prefs)
-                    }
                     return@withContext
                 }
             }
@@ -266,10 +274,6 @@ object PushNotificationHelper {
             }
 
             NotificationManagerCompat.from(context).notify(("app_update_$versionCode").hashCode(), builder.build())
-
-            if (prefs.ringtoneEnabled) {
-                AlertSoundHelper.playRingtone(context, AlertSoundHelper.KIND_ANNOUNCEMENT, prefs)
-            }
         } catch (e: Exception) {
             Log.e("PushNotificationHelper", "Failed to show app update notification", e)
         }

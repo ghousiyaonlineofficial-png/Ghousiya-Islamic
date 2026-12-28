@@ -8,6 +8,10 @@ export const PERMISSION_KEYS = [
   "canManageArea",
   "canViewReports",
   "canViewActivityHistory",
+  "canSharePoster",
+  "canPublishAreaNotices",
+  "canManageAreaLibrary",
+  "canModerateCommunity",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -21,6 +25,10 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   canManageArea: "Manage Assigned Area",
   canViewReports: "View Reports",
   canViewActivityHistory: "View Activity History",
+  canSharePoster: "Share Area Poster",
+  canPublishAreaNotices: "Publish Area Notices",
+  canManageAreaLibrary: "Manage Area Duas & Library",
+  canModerateCommunity: "Moderate Area Community",
 };
 
 export const ADMIN_STATUSES = [
@@ -41,7 +49,7 @@ export const SECRET_FIELD_PATTERN =
   /pass(word)?|token|secret|apikey|api_key|credential|authorization|cookie/i;
 
 /**
- * Normalizes all 7 Area Admin permission flags.
+ * Normalizes all Area Admin permission flags.
  * Every permission strictly defaults to `false` unless explicitly set to boolean `true`.
  */
 export function normalizePermissions(input: Record<string, unknown> | undefined | null): PermissionMap {
@@ -53,7 +61,24 @@ export function normalizePermissions(input: Record<string, unknown> | undefined 
     canManageArea: input?.canManageArea === true,
     canViewReports: input?.canViewReports === true,
     canViewActivityHistory: input?.canViewActivityHistory === true,
+    canSharePoster: input?.canSharePoster === true,
+    canPublishAreaNotices: input?.canPublishAreaNotices === true,
+    canManageAreaLibrary: input?.canManageAreaLibrary === true,
+    canModerateCommunity: input?.canModerateCommunity === true,
   };
+}
+
+export function normalizeCustomControls(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const clean = String(item ?? "").trim().slice(0, 80);
+    if (clean && /^[a-zA-Z0-9_-]{1,80}$/.test(clean) && !seen.has(clean)) {
+      seen.add(clean);
+      if (seen.size >= 40) break;
+    }
+  }
+  return Array.from(seen);
 }
 
 export function extractEnabledPermissionLabels(perms: PermissionMap): string[] {

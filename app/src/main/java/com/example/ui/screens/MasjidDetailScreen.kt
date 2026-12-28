@@ -54,6 +54,7 @@ fun MasjidDetailScreen(
     masjid: Masjid,
     isSelectedForNotifications: Boolean,
     pendingRequestForMasjid: TimingRequest?,
+    allowTimingRequests: Boolean = true,
     onEnableNotifications: () -> Unit,
     onRequestTimingChange: () -> Unit,
     onOpenDirections: () -> Unit = {},
@@ -223,18 +224,20 @@ fun MasjidDetailScreen(
                         Text(if (isSelectedForNotifications) strings.activeNotifMasjid else strings.setForNotifications)
                     }
 
-                    OutlinedButton(
-                        onClick = onRequestTimingChange,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("request_timing_change_button")
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.requestTimingChange)
+                    if (allowTimingRequests) {
+                        OutlinedButton(
+                            onClick = onRequestTimingChange,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("request_timing_change_button")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.requestTimingChange)
+                        }
                     }
                 }
             }

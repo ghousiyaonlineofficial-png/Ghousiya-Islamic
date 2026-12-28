@@ -385,25 +385,33 @@ export function CommunityView({
         updatedAt: serverTimestamp(),
       });
       // Mirror to all groups inside this community for immediate chat admin privileges
-      await Promise.all(
+      const syncResults = await Promise.allSettled(
         communityGroups.map((g) =>
           updateDoc(doc(firestore, "community_groups", g.id), {
             adminUids: isAlreadyAdmin ? arrayRemove(uid) : arrayUnion(uid),
             updatedAt: serverTimestamp(),
-          }).catch(() => {})
+          })
         )
       );
+      const failedSyncs = syncResults.filter((r) => r.status === "rejected").length;
       await logAudit(
         isAlreadyAdmin ? "REMOVE_COMMUNITY_ADMIN" : "ADD_COMMUNITY_ADMIN",
         "communities",
         selectedCommunity.id,
-        `${isAlreadyAdmin ? "Removed" : "Promoted"} ${cleanEmail || uid} in "${selectedCommunity.name}"`
+        `${isAlreadyAdmin ? "Removed" : "Promoted"} ${cleanEmail || uid} in "${selectedCommunity.name}"${failedSyncs > 0 ? ` (${failedSyncs} group sync failed)` : ""}`
       );
-      onNotify(
-        isAlreadyAdmin
-          ? `${cleanEmail || uid} removed from Community Admins.`
-          : `${cleanEmail || uid} is now a Community Admin!`
-      );
+      if (failedSyncs > 0) {
+        onNotify(
+          `Community admin updated, but ${failedSyncs} group(s) failed to sync — please retry.`,
+          true
+        );
+      } else {
+        onNotify(
+          isAlreadyAdmin
+            ? `${cleanEmail || uid} removed from Community Admins.`
+            : `${cleanEmail || uid} is now a Community Admin!`
+        );
+      }
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to update admin role", true);
     } finally {
@@ -602,7 +610,7 @@ export function CommunityView({
 
               {showNewGroup && (
                 <form onSubmit={handleCreateGroup} style={{ display: "grid", gap: 8, padding: 10, borderRadius: 12, background: "#F8FAFC", border: "1px solid rgba(15,23,42,0.08)" }}>
-                  <input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Group name (e.g. Lahore Sector)" required />
+                  <input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Group name (e.g. Karachi Sector)" required />
                   <input value={groupDesc} onChange={(e) => setGroupDesc(e.target.value)} placeholder="Short description (optional)" />
                   <select value={groupType} onChange={(e) => setGroupType(e.target.value as "announcement" | "chat")}>
                     <option value="chat">Chat Group (Members can reply)</option>

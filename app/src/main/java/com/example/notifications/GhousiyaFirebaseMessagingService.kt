@@ -46,5 +46,15 @@ class GhousiyaFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         Log.d("FCMService", "FCM Device Token refreshed: $token")
+        val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+        if (user != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    com.example.data.GhousiyaRepository(applicationContext).updateFcmToken(token)
+                } catch (e: Exception) {
+                    Log.e("FCMService", "Failed to sync refreshed FCM token", e)
+                }
+            }
+        }
     }
 }

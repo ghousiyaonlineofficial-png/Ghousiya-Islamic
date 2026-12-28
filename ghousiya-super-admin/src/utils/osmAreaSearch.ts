@@ -125,10 +125,204 @@ interface NominatimItem {
 }
 
 const URDU_REGEX = /[\u0600-\u06FF]/;
+const CACHE_KEY = "ghousiya_osm_search_cache_v1";
+const MIN_REQUEST_INTERVAL_MS = 1150;
+const CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
+
+interface CacheEntry {
+  ts: number;
+  results: OsmAreaSearchResult[];
+}
+
+const memoryCache = new Map<string, CacheEntry>();
+let lastRequestAt = 0;
+
+function readCachedResults(key: string): OsmAreaSearchResult[] | null {
+  const now = Date.now();
+  const mem = memoryCache.get(key);
+  if (mem && now - mem.ts < CACHE_TTL_MS) return mem.results;
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, CacheEntry>;
+    const hit = parsed[key];
+    if (hit && now - hit.ts < CACHE_TTL_MS && Array.isArray(hit.results)) {
+      memoryCache.set(key, hit);
+      return hit.results;
+    }
+  } catch {
+    // Ignore storage read issues
+  }
+  return null;
+}
+
+function writeCachedResults(key: string, results: OsmAreaSearchResult[]): void {
+  const entry: CacheEntry = { ts: Date.now(), results };
+  memoryCache.set(key, entry);
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, CacheEntry>) : {};
+    parsed[key] = entry;
+    const keys = Object.keys(parsed);
+    if (keys.length > 40) {
+      keys
+        .sort((a, b) => (parsed[a]?.ts || 0) - (parsed[b]?.ts || 0))
+        .slice(0, keys.length - 40)
+        .forEach((k) => delete parsed[k]);
+    }
+    localStorage.setItem(CACHE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export interface GeoJsonValidationResult {
+  valid: boolean;
+  error?: string;
+  normalizedJson?: string;
+  bounds?: AreaBounds | null;
+  centroid?: { lat: number; lng: number } | null;
+}
+
+function isValidCoordPair(pt: unknown): pt is [number, number] {
+  if (!Array.isArray(pt) || pt.length < 2) return false;
+  const lng = Number(pt[0]);
+  const lat = Number(pt[1]);
+  return Number.isFinite(lng) && Number.isFinite(lat) && lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90;
+}
+
+function validateRing(ring: unknown): number[][] | null {
+  if (!Array.isArray(ring) || ring.length < 4) return null;
+  const clean: number[][] = [];
+  for (const pt of ring) {
+    if (!isValidCoordPair(pt)) return null;
+    clean.push([roundCoord(Number(pt[0])), roundCoord(Number(pt[1]))]);
+  }
+  const first = clean[0];
+  const last = clean[clean.length - 1];
+  if (first[0] !== last[0] || first[1] !== last[1]) {
+    clean.push([first[0], first[1]]);
+  }
+  return clean.length >= 4 ? clean : null;
+}
+
+export function validateBoundaryGeoJson(rawText: string): GeoJsonValidationResult {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { valid: false, error: "Invalid JSON format." };
+  }
+
+  // Unwrap Feature or FeatureCollection containing a Polygon / MultiPolygon
+  let geom: any = parsed;
+  if (parsed?.type === "Feature" && parsed.geometry) {
+    geom = parsed.geometry;
+  } else if (parsed?.type === "FeatureCollection" && Array.isArray(parsed.features)) {
+    const match = parsed.features.find(
+      (f: any) => f?.geometry && (f.geometry.type === "Polygon" || f.geometry.type === "MultiPolygon")
+    );
+    geom = match?.geometry || null;
+  }
+
+  if (!geom || (geom.type !== "Polygon" && geom.type !== "MultiPolygon")) {
+    return { valid: false, error: "GeoJSON must be a Polygon or MultiPolygon (WGS84 / EPSG:4326)." };
+  }
+
+  let south = 90;
+  let north = -90;
+  let west = 180;
+  let east = -180;
+
+  const track = (ring: number[][]) => {
+    for (const [lng, lat] of ring) {
+      if (lat < south) south = lat;
+      if (lat > north) north = lat;
+      if (lng < west) west = lng;
+      if (lng > east) east = lng;
+    }
+  };
+
+  let normalizedGeom: { type: "Polygon" | "MultiPolygon"; coordinates: any };
+
+  if (geom.type === "Polygon") {
+    if (!Array.isArray(geom.coordinates) || geom.coordinates.length === 0) {
+      return { valid: false, error: "Polygon coordinates are empty." };
+    }
+    const rings: number[][][] = [];
+    for (const r of geom.coordinates) {
+      const validRing = validateRing(r);
+      if (!validRing) {
+        return { valid: false, error: "Polygon ring has invalid WGS84 coordinates or fewer than 4 points." };
+      }
+      track(validRing);
+      rings.push(validRing);
+    }
+    normalizedGeom = { type: "Polygon", coordinates: rings };
+  } else {
+    if (!Array.isArray(geom.coordinates) || geom.coordinates.length === 0) {
+      return { valid: false, error: "MultiPolygon coordinates are empty." };
+    }
+    const polys: number[][][][] = [];
+    for (const poly of geom.coordinates) {
+      if (!Array.isArray(poly) || poly.length === 0) {
+        return { valid: false, error: "MultiPolygon contains an empty polygon." };
+      }
+      const rings: number[][][] = [];
+      for (const r of poly) {
+        const validRing = validateRing(r);
+        if (!validRing) {
+          return { valid: false, error: "MultiPolygon ring has invalid WGS84 coordinates." };
+        }
+        track(validRing);
+        rings.push(validRing);
+      }
+      polys.push(rings);
+    }
+    normalizedGeom = { type: "MultiPolygon", coordinates: polys };
+  }
+
+  let normalizedJson = JSON.stringify(normalizedGeom);
+  if (normalizedJson.length > MAX_GEOJSON_CHARS) {
+    const compacted = buildCompactGeoJson(normalizedGeom);
+    if (!compacted) {
+      return { valid: false, error: "GeoJSON boundary exceeds the 55 KB Firestore limit even after simplification." };
+    }
+    normalizedJson = compacted;
+  }
+
+  const bounds: AreaBounds = {
+    south: roundCoord(south),
+    north: roundCoord(north),
+    west: roundCoord(west),
+    east: roundCoord(east),
+  };
+
+  return {
+    valid: true,
+    normalizedJson,
+    bounds,
+    centroid: {
+      lat: parseFloat(((south + north) / 2).toFixed(6)),
+      lng: parseFloat(((west + east) / 2).toFixed(6)),
+    },
+  };
+}
 
 export async function searchOsmAreas(queryText: string): Promise<OsmAreaSearchResult[]> {
   const q = queryText.trim();
   if (q.length < 2) return [];
+
+  const cacheKey = q.toLowerCase();
+  const cached = readCachedResults(cacheKey);
+  if (cached) return cached;
+
+  // Respect public Nominatim rate limit (>= 1 request per second)
+  const waitMs = MIN_REQUEST_INTERVAL_MS - (Date.now() - lastRequestAt);
+  if (waitMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  lastRequestAt = Date.now();
 
   // Include namedetails=1 so Nominatim returns native name:ur directly when available!
   const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
@@ -146,7 +340,7 @@ export async function searchOsmAreas(queryText: string): Promise<OsmAreaSearchRe
   const rows = (await response.json()) as NominatimItem[];
   if (!Array.isArray(rows)) return [];
 
-  return rows.map((row) => {
+  const results = rows.map((row) => {
     const addr = row.address || {};
     const names = row.namedetails || {};
     const city =
@@ -199,4 +393,9 @@ export async function searchOsmAreas(queryText: string): Promise<OsmAreaSearchRe
       placeType: row.addresstype || row.type || "place",
     };
   });
+
+  if (results.length > 0) {
+    writeCachedResults(cacheKey, results);
+  }
+  return results;
 }

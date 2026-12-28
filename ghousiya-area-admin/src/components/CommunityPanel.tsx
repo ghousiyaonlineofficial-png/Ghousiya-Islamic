@@ -64,7 +64,11 @@ export function CommunityPanel({ profile, communities, groups, lang, onNotify }:
     [communities, selectedCommunityId]
   );
 
-  const isCommAdmin = Boolean(selectedCommunity && (selectedCommunity.adminUids || []).includes(profile.userId));
+  const hasAreaModPerm = Boolean(profile.canModerateCommunity);
+
+  const isCommAdmin = Boolean(
+    hasAreaModPerm || (selectedCommunity && (selectedCommunity.adminUids || []).includes(profile.userId))
+  );
 
   const commGroups = useMemo(() => {
     if (!selectedCommunity) return [];
@@ -82,7 +86,7 @@ export function CommunityPanel({ profile, communities, groups, lang, onNotify }:
   );
 
   const isGrpAdmin = Boolean(
-    isCommAdmin || (selectedGroup && (selectedGroup.adminUids || []).includes(profile.userId))
+    hasAreaModPerm || isCommAdmin || (selectedGroup && (selectedGroup.adminUids || []).includes(profile.userId))
   );
 
   const canSend = Boolean(
@@ -372,7 +376,14 @@ export function CommunityPanel({ profile, communities, groups, lang, onNotify }:
                             <button
                               type="button"
                               style={{ border: "none", background: "transparent", cursor: "pointer", padding: 2 }}
-                              onClick={() => updateDoc(doc(db!, "community_messages", m.id), { pinned: !m.pinned }).catch(() => {})}
+                              aria-label={m.pinned ? "Unpin message" : "Pin message"}
+                              onClick={() => {
+                                updateDoc(doc(db!, "community_messages", m.id), { pinned: !m.pinned })
+                                  .then(() => onNotify(!m.pinned ? (lang === "ur" ? "پیغام پن ہو گیا۔" : "Message pinned.") : (lang === "ur" ? "پیغام ان پن ہو گیا۔" : "Message unpinned.")))
+                                  .catch((err: unknown) =>
+                                    onNotify(err instanceof Error ? err.message : "Failed to update pin status.", true)
+                                  );
+                              }}
                             >
                               <Pin size={12} color={m.pinned ? "#B45309" : "#64748B"} />
                             </button>
@@ -380,7 +391,14 @@ export function CommunityPanel({ profile, communities, groups, lang, onNotify }:
                           <button
                             type="button"
                             style={{ border: "none", background: "transparent", cursor: "pointer", padding: 2 }}
-                            onClick={() => updateDoc(doc(db!, "community_messages", m.id), { deleted: true }).catch(() => {})}
+                            aria-label="Delete message"
+                            onClick={() => {
+                              updateDoc(doc(db!, "community_messages", m.id), { deleted: true })
+                                .then(() => onNotify(lang === "ur" ? "پیغام حذف ہو گیا۔" : "Message deleted."))
+                                .catch((err: unknown) =>
+                                  onNotify(err instanceof Error ? err.message : "Failed to delete message.", true)
+                                );
+                            }}
                           >
                             <Trash2 size={12} color="#DC2626" />
                           </button>

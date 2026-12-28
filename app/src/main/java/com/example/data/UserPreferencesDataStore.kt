@@ -17,9 +17,12 @@ private val Context.ghousiyaDataStore: DataStore<Preferences> by preferencesData
 data class LocalUserPrefs(
     val language: String = "en",
     val tasbeehCount: Int = 0,
+    val tasbeehSelectedId: String = "",
+    val tasbeehCounts: Map<String, Int> = emptyMap(),
     val personalHijriOffset: Int = 0,
     val selectedMasjidId: String = "",
     val selectedMasjidName: String = "",
+    val selectedMasjidAddress: String = "",
     val fajrTime: String = "",
     val zuhrTime: String = "",
     val asrTime: String = "",
@@ -52,16 +55,20 @@ data class LocalUserPrefs(
     val lastNotifiedUpdateVersionCode: Int = 0,
     val dismissedUpdateVersionCode: Int = 0,
     val superAdminThemeId: String = "",
-    val cachedBrandLogoUrl: String = ""
+    val cachedBrandLogoUrl: String = "",
+    val customPageChecks: Set<String> = emptySet()
 )
 
 class UserPreferencesDataStore(private val context: Context) {
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
         val TASBEEH_COUNT = intPreferencesKey("tasbeeh_count")
+        val TASBEEH_SELECTED_ID = stringPreferencesKey("tasbeeh_selected_id")
+        val TASBEEH_COUNTS_JSON = stringPreferencesKey("tasbeeh_counts_json")
         val PERSONAL_HIJRI_OFFSET = intPreferencesKey("personal_hijri_offset")
         val SELECTED_MASJID_ID = stringPreferencesKey("selected_masjid_id")
         val SELECTED_MASJID_NAME = stringPreferencesKey("selected_masjid_name")
+        val SELECTED_MASJID_ADDRESS = stringPreferencesKey("selected_masjid_address")
         val FAJR_TIME = stringPreferencesKey("fajr_time")
         val ZUHR_TIME = stringPreferencesKey("zuhr_time")
         val ASR_TIME = stringPreferencesKey("asr_time")
@@ -96,15 +103,19 @@ class UserPreferencesDataStore(private val context: Context) {
         val TRACKED_APP_INSTALL = booleanPreferencesKey("tracked_app_install")
         val SUPER_ADMIN_THEME_ID = stringPreferencesKey("super_admin_theme_id")
         val CACHED_BRAND_LOGO_URL = stringPreferencesKey("cached_brand_logo_url")
+        val CUSTOM_PAGE_CHECKS_JSON = stringPreferencesKey("custom_page_checks_json")
     }
 
     val prefsFlow: Flow<LocalUserPrefs> = context.ghousiyaDataStore.data.map { p ->
         LocalUserPrefs(
             language = p[Keys.LANGUAGE] ?: "en",
             tasbeehCount = (p[Keys.TASBEEH_COUNT] ?: 0).coerceAtLeast(0),
+            tasbeehSelectedId = p[Keys.TASBEEH_SELECTED_ID] ?: "",
+            tasbeehCounts = parseCountsMap(p[Keys.TASBEEH_COUNTS_JSON]),
             personalHijriOffset = (p[Keys.PERSONAL_HIJRI_OFFSET] ?: 0).coerceIn(-2, 2),
             selectedMasjidId = p[Keys.SELECTED_MASJID_ID] ?: "",
             selectedMasjidName = p[Keys.SELECTED_MASJID_NAME] ?: "",
+            selectedMasjidAddress = p[Keys.SELECTED_MASJID_ADDRESS] ?: "",
             fajrTime = p[Keys.FAJR_TIME] ?: "",
             zuhrTime = p[Keys.ZUHR_TIME] ?: "",
             asrTime = p[Keys.ASR_TIME] ?: "",
@@ -137,7 +148,8 @@ class UserPreferencesDataStore(private val context: Context) {
             lastNotifiedUpdateVersionCode = p[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0,
             dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_VERSION] ?: 0,
             superAdminThemeId = p[Keys.SUPER_ADMIN_THEME_ID] ?: "",
-            cachedBrandLogoUrl = p[Keys.CACHED_BRAND_LOGO_URL] ?: ""
+            cachedBrandLogoUrl = p[Keys.CACHED_BRAND_LOGO_URL] ?: "",
+            customPageChecks = parseStringSet(p[Keys.CUSTOM_PAGE_CHECKS_JSON])
         )
     }
 
@@ -157,11 +169,45 @@ class UserPreferencesDataStore(private val context: Context) {
         context.ghousiyaDataStore.edit { it[Keys.TASBEEH_COUNT] = count.coerceAtLeast(0) }
     }
 
+    suspend fun setSelectedTasbeehZikr(zikrId: String) {
+        context.ghousiyaDataStore.edit { it[Keys.TASBEEH_SELECTED_ID] = zikrId }
+    }
+
+    suspend fun setTasbeehCountFor(zikrId: String, count: Int) {
+        val cleanCount = count.coerceAtLeast(0)
+        context.ghousiyaDataStore.edit { prefs ->
+            val currentMap = parseCountsMap(prefs[Keys.TASBEEH_COUNTS_JSON]).toMutableMap()
+            currentMap[zikrId] = cleanCount
+            prefs[Keys.TASBEEH_COUNTS_JSON] = encodeCountsMap(currentMap)
+            prefs[Keys.TASBEEH_COUNT] = cleanCount
+        }
+    }
+
+    private fun parseCountsMap(raw: String?): Map<String, Int> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val result = mutableMapOf<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                result[k] = obj.optInt(k, 0).coerceAtLeast(0)
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeCountsMap(map: Map<String, Int>): String {
+        val obj = org.json.JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v.coerceAtLeast(0)) }
+        return obj.toString()
+    }
+
     suspend fun setPersonalHijriOffset(offset: Int) {
         val coerced = offset.coerceIn(-2, 2)
         context.ghousiyaDataStore.edit { it[Keys.PERSONAL_HIJRI_OFFSET] = coerced }
         try {
-            val global = com.example.widgets.WidgetDataHelper.getTotalHijriOffset(context) - coerced
+            val global = com.example.widgets.WidgetDataHelper.getGlobalHijriOffset(context)
             com.example.widgets.WidgetDataHelper.saveHijriOffsets(context, global, coerced)
             com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(context)
             com.example.widgets.GhousiyaCalendarWidgetProvider.updateAllWidgets(context)
@@ -169,9 +215,11 @@ class UserPreferencesDataStore(private val context: Context) {
     }
 
     suspend fun saveSelectedApprovedMasjid(masjid: Masjid) {
+        val address = masjid.address.ifBlank { masjid.areaName }
         context.ghousiyaDataStore.edit {
             it[Keys.SELECTED_MASJID_ID] = masjid.id
             it[Keys.SELECTED_MASJID_NAME] = masjid.name
+            it[Keys.SELECTED_MASJID_ADDRESS] = address
             it[Keys.FAJR_TIME] = masjid.fajr
             it[Keys.ZUHR_TIME] = masjid.zuhr
             it[Keys.ASR_TIME] = masjid.asr
@@ -179,7 +227,6 @@ class UserPreferencesDataStore(private val context: Context) {
             it[Keys.ISHA_TIME] = masjid.isha
         }
         try {
-            val address = masjid.address.ifBlank { masjid.areaName }
             com.example.widgets.WidgetDataHelper.savePrayerTimings(
                 context = context,
                 masjidName = masjid.name,
@@ -327,5 +374,31 @@ class UserPreferencesDataStore(private val context: Context) {
                 it[Keys.CACHED_BRAND_LOGO_URL] = clean
             }
         }
+    }
+
+    suspend fun toggleCustomPageCheck(pageId: String, index: Int) {
+        val key = "$pageId:$index"
+        context.ghousiyaDataStore.edit { prefs ->
+            val next = parseStringSet(prefs[Keys.CUSTOM_PAGE_CHECKS_JSON]).toMutableSet()
+            if (!next.add(key)) {
+                next.remove(key)
+            }
+            val arr = org.json.JSONArray()
+            next.forEach { arr.put(it) }
+            prefs[Keys.CUSTOM_PAGE_CHECKS_JSON] = arr.toString()
+        }
+    }
+
+    private fun parseStringSet(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i)
+                    if (value.isNotBlank()) add(value)
+                }
+            }
+        }.getOrDefault(emptySet())
     }
 }

@@ -30,6 +30,9 @@ export interface AreaAdminPermissions {
   canViewReports: boolean;
   canViewActivityHistory: boolean;
   canSharePoster?: boolean;
+  canPublishAreaNotices?: boolean;
+  canManageAreaLibrary?: boolean;
+  canModerateCommunity?: boolean;
 }
 
 export const PERMISSION_DEFINITIONS: { key: keyof AreaAdminPermissions; label: string; hint: string }[] = [
@@ -41,6 +44,9 @@ export const PERMISSION_DEFINITIONS: { key: keyof AreaAdminPermissions; label: s
   { key: "canViewReports", label: "View Reports", hint: "Access assigned-area summary reports" },
   { key: "canViewActivityHistory", label: "View Activity History", hint: "View permitted area-scoped activity records" },
   { key: "canSharePoster", label: "Share Namaz Timing Poster", hint: "Allow generating & sending masjid location/timing picture posts" },
+  { key: "canPublishAreaNotices", label: "Publish Area Notices", hint: "Send announcements & alerts to users in their own assigned area" },
+  { key: "canManageAreaLibrary", label: "Manage Duas & Library", hint: "Add or update Quran/Duas library items for the community" },
+  { key: "canModerateCommunity", label: "Moderate Area Community", hint: "Assist with local community announcements & group moderation" },
 ];
 
 export const DEFAULT_PERMISSIONS: AreaAdminPermissions = {
@@ -52,6 +58,9 @@ export const DEFAULT_PERMISSIONS: AreaAdminPermissions = {
   canViewReports: false,
   canViewActivityHistory: false,
   canSharePoster: false,
+  canPublishAreaNotices: false,
+  canManageAreaLibrary: false,
+  canModerateCommunity: false,
 };
 
 export interface UserProfileRecord {
@@ -91,6 +100,21 @@ export interface AreaAdminRecord extends AreaAdminPermissions {
   activatedBy?: string | null;
   activatedAt?: Timestamp | null;
   lastLoginAt?: Timestamp | null;
+  customControls?: string[] | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface SuperAdminRecord {
+  id: string;
+  userId: string;
+  email: string;
+  displayName?: string | null;
+  role: "super_admin";
+  status?: "active" | "suspended" | "revoked";
+  isOwner?: boolean;
+  createdBy?: string | null;
+  updatedBy?: string | null;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -342,6 +366,9 @@ export interface BrandingSettings {
   appName?: string | null;
   tagline?: string | null;
   logoUrl?: string | null;
+  mobileIconUrl?: string | null;
+  webAppIconUrl?: string | null;
+  faviconUrl?: string | null;
   supportEmail?: string | null;
   supportPhone?: string | null;
   websiteUrl?: string | null;
@@ -429,10 +456,131 @@ export interface IslamicLibraryItem {
   updatedAt?: Timestamp | null;
 }
 
+export interface DefaultPrayerSchedule {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  fajr: string;
+  zuhr: string;
+  asr: string;
+  maghrib: string;
+  isha: string;
+  jummah?: string | null;
+  isDefault: boolean;
+  order: number;
+  active: boolean;
+  updatedBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface TasbeehZikrItem {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  arabicText: string;
+  defaultTarget: number;
+  order: number;
+  active: boolean;
+  updatedBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface FeatureControlsSettings {
+  enableMasjidDirectory?: boolean;
+  enableMasjidSubmission?: boolean;
+  enableTimingRequests?: boolean;
+  enableQuran?: boolean;
+  enableMasnoonDuas?: boolean;
+  enableQibla?: boolean;
+  enableTasbeeh?: boolean;
+  enableHijriCalendar?: boolean;
+  enableRamadanCalendar?: boolean;
+  enableCommunity?: boolean;
+  enableWebApkDownload?: boolean;
+  maintenanceMode?: boolean;
+  maintenanceMessageEn?: string | null;
+  maintenanceMessageUr?: string | null;
+  updatedBy?: string | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_FEATURE_CONTROLS: Required<
+  Pick<
+    FeatureControlsSettings,
+    | "enableMasjidDirectory"
+    | "enableMasjidSubmission"
+    | "enableTimingRequests"
+    | "enableQuran"
+    | "enableMasnoonDuas"
+    | "enableQibla"
+    | "enableTasbeeh"
+    | "enableHijriCalendar"
+    | "enableRamadanCalendar"
+    | "enableCommunity"
+    | "enableWebApkDownload"
+    | "maintenanceMode"
+  >
+> & { maintenanceMessageEn: string; maintenanceMessageUr: string } = {
+  enableMasjidDirectory: true,
+  enableMasjidSubmission: true,
+  enableTimingRequests: true,
+  enableQuran: true,
+  enableMasnoonDuas: true,
+  enableQibla: true,
+  enableTasbeeh: true,
+  enableHijriCalendar: true,
+  enableRamadanCalendar: true,
+  enableCommunity: true,
+  enableWebApkDownload: true,
+  maintenanceMode: false,
+  maintenanceMessageEn: "",
+  maintenanceMessageUr: "",
+};
+
+export type CustomPageType = "info_page" | "feature_cards" | "checklist" | "external_link";
+export type CustomPageTarget = "all" | "users" | "area_admins" | "web" | "android";
+
+export interface CustomPageItem {
+  titleEn: string;
+  titleUr?: string | null;
+  bodyEn?: string | null;
+  bodyUr?: string | null;
+  linkUrl?: string | null;
+}
+
+export interface CustomPageRecord {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  subtitleEn?: string | null;
+  subtitleUr?: string | null;
+  contentEn: string;
+  contentUr?: string | null;
+  pageType: CustomPageType;
+  icon: string;
+  target: CustomPageTarget;
+  showInQuickServices?: boolean;
+  requiresAdminControl?: boolean;
+  imageUrl?: string | null;
+  actionUrl?: string | null;
+  actionLabelEn?: string | null;
+  actionLabelUr?: string | null;
+  items?: CustomPageItem[] | null;
+  order: number;
+  active: boolean;
+  updatedBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export type SuperTab =
   | "overview"
   | "analytics"
   | "home_page"
+  | "feature_builder"
+  | "super_admins"
   | "users"
   | "area_admins"
   | "areas"
@@ -440,6 +588,7 @@ export type SuperTab =
   | "approvals"
   | "ramadan"
   | "hijri"
+  | "defaults"
   | "notifications"
   | "banners"
   | "community"

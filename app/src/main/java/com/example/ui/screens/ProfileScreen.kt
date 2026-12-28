@@ -126,11 +126,14 @@ fun ProfileScreen(
     currentLanguage: String,
     branding: BrandingSettings = BrandingSettings(),
     appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
+    allowShareDownload: Boolean = true,
     onCheckForUpdates: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onSaveProfile: suspend (String, String?, String?, String?, String, String?, Boolean) -> Result<Unit>,
     onOpenMyRequests: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenAbout: () -> Unit = {},
+    onOpenTerms: () -> Unit = {},
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -592,7 +595,7 @@ fun ProfileScreen(
                             },
                             enabled = !isSaving,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -704,13 +707,13 @@ fun ProfileScreen(
                             )
                         }
                         val downloadUrl = remember(branding.androidApkUrl, branding.playStoreUrl) {
-                            branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") }
-                                ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") }
+                            branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                                ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                         }
                         val webUrl = remember(branding.webAppUrl) {
-                            branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") }
+                            branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                         }
-                        if (downloadUrl != null || webUrl != null) {
+                        if (allowShareDownload && (downloadUrl != null || webUrl != null)) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                             Row(
                                 modifier = Modifier
@@ -856,6 +859,16 @@ fun ProfileScreen(
                         }
                     }
                 }
+            }
+
+            // Super Admin Support & Legal links
+            item {
+                com.example.ui.components.SupportLegalCard(
+                    branding = branding,
+                    isUrdu = strings.isUrdu,
+                    onOpenAbout = onOpenAbout,
+                    onOpenTerms = onOpenTerms
+                )
             }
 
             // Sign Out button (NonCancellable teardown)

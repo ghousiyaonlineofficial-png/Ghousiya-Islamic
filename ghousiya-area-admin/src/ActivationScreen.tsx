@@ -1,7 +1,21 @@
 import { FormEvent, useEffect, useState } from "react";
+import { sendPasswordResetEmail } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import { CheckCircle2, KeyRound, ShieldAlert } from "lucide-react";
-import { functions } from "./firebase";
+import { CheckCircle2, KeyRound, MailCheck, ShieldAlert } from "lucide-react";
+import { auth, functions } from "./firebase";
+
+function isFunctionUnavailableError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code?.toLowerCase() || "";
+  const msg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
+  return (
+    code.includes("not-found") ||
+    code.includes("unavailable") ||
+    code.includes("internal") ||
+    msg.includes("cors") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("not deployed")
+  );
+}
 
 interface PreviewData {
   displayName: string;
@@ -28,19 +42,59 @@ export function ActivationScreen({ inviteId, rawToken, onActivated }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [awaitingApproval, setAwaitingApproval] = useState(false);
+  const [functionsUnavailable, setFunctionsUnavailable] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
   useEffect(() => {
     if (!functions) {
-      setError("Backend functions are not configured.");
+      setFunctionsUnavailable(true);
+      setError("Backend Cloud Functions are not enabled on this project.");
       setLoading(false);
       return;
     }
     const fn = httpsCallable<{ inviteId: string; token: string }, PreviewData>(functions, "getInvitationPreview");
     fn({ inviteId, token: rawToken })
       .then((res) => setPreview(res.data))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Invalid or expired invitation link."))
+      .catch((err: unknown) => {
+        if (isFunctionUnavailableError(err)) {
+          setFunctionsUnavailable(true);
+          setError("Online invitation activation requires Cloud Functions (Blaze plan).");
+        } else {
+          setError(err instanceof Error ? err.message : "Invalid or expired invitation link.");
+        }
+      })
       .finally(() => setLoading(false));
   }, [inviteId, rawToken]);
+
+  const handleSendResetFallback = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!auth) {
+      setResetMsg({ text: "Firebase Auth is not configured.", isError: true });
+      return;
+    }
+    const targetEmail = resetEmail.trim();
+    if (!targetEmail || !targetEmail.includes("@")) {
+      setResetMsg({ text: "Please enter a valid Area Admin email address.", isError: true });
+      return;
+    }
+    setResetBusy(true);
+    setResetMsg(null);
+    try {
+      await sendPasswordResetEmail(auth, targetEmail);
+      setResetMsg({
+        text: `Password setup/reset email sent to ${targetEmail}. Check your inbox, set your password, then sign in.`,
+      });
+    } catch (err: unknown) {
+      setResetMsg({
+        text: err instanceof Error ? err.message : "Could not send password reset email.",
+        isError: true,
+      });
+    } finally {
+      setResetBusy(false);
+    }
+  };
 
   const handleActivate = async (e: FormEvent) => {
     e.preventDefault();
@@ -122,15 +176,43 @@ export function ActivationScreen({ inviteId, rawToken, onActivated }: Props) {
           <div className="auth-crest" style={{ background: "var(--danger-bg)", color: "var(--danger)" }}>
             <ShieldAlert size={28} />
           </div>
-          <h1>Invitation Unavailable</h1>
-          <p style={{ color: "var(--muted)", fontSize: "0.92rem", margin: "12px 0 20px" }}>
+          <h1>{functionsUnavailable ? "Manual Account Setup" : "Invitation Unavailable"}</h1>
+          <p style={{ color: "var(--muted)", fontSize: "0.92rem", margin: "12px 0 18px" }}>
             {error || "This activation link is invalid, expired, or has already been used."}
           </p>
+
+          {functionsUnavailable && (
+            <form onSubmit={handleSendResetFallback} style={{ textAlign: "left", marginBottom: 18 }}>
+              <div className="alert alert-ok" style={{ fontSize: "0.83rem", marginBottom: 12 }}>
+                If Super Admin already created your account in Firebase Auth, enter your email below to receive a password setup link.
+              </div>
+              {resetMsg && (
+                <div className={`alert ${resetMsg.isError ? "alert-error" : "alert-ok"}`} style={{ fontSize: "0.83rem", marginBottom: 12 }}>
+                  {resetMsg.text}
+                </div>
+              )}
+              <div className="field">
+                <label htmlFor="fallback-reset-email">Area Admin Email</label>
+                <input
+                  id="fallback-reset-email"
+                  type="email"
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder="admin@example.com"
+                  required
+                />
+              </div>
+              <button type="submit" className="btn btn-primary btn-full" disabled={resetBusy}>
+                <MailCheck size={16} /> {resetBusy ? "Sending..." : "Send Password Setup Email"}
+              </button>
+            </form>
+          )}
+
           <button
             className="btn btn-outline btn-full"
             onClick={() => {
               window.history.replaceState({}, document.title, window.location.pathname);
-              onActivated("");
+              onActivated(resetEmail.trim());
             }}
           >
             Back to Login

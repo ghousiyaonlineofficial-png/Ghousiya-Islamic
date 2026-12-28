@@ -64,29 +64,72 @@ export function RamadanView({ calendars, versions, areas, actorUid, actorEmail, 
     setEntries(next);
   };
 
+  const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+  const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
   const applyCsv = () => {
-    const parsed = csvText
-      .split("\n")
+    const rawLines = csvText
+      .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter(Boolean)
-      .slice(0, 30)
-      .map((line, idx) => {
-        const [d, greg, sehri, iftar] = line.split(",").map((p) => p.trim());
-        return { day: Number(d) || idx + 1, gregorianDate: greg || "", sehri: sehri || "", iftar: iftar || "" };
-      });
+      .filter(Boolean);
+    const parsed: RamadanDayEntry[] = [];
+    let skipped = 0;
+    for (const line of rawLines) {
+      if (parsed.length >= 30) break;
+      const parts = line.split(",").map((p) => p.trim());
+      if (parts.length < 4) {
+        skipped += 1;
+        continue;
+      }
+      const [d, greg, sehri, iftar] = parts;
+      const dayNum = Number(d);
+      if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 30 || !DATE_REGEX.test(greg) || !TIME_REGEX.test(sehri) || !TIME_REGEX.test(iftar)) {
+        skipped += 1;
+        continue;
+      }
+      parsed.push({ day: dayNum, gregorianDate: greg, sehri, iftar });
+    }
     if (parsed.length === 0) {
-      onNotify("No valid CSV rows found.", true);
+      onNotify("No valid CSV rows found. Use: day,YYYY-MM-DD,HH:mm,HH:mm", true);
       return;
     }
     setEntries(parsed);
     setShowCsv(false);
     setCsvText("");
+    onNotify(
+      skipped > 0
+        ? `Imported ${parsed.length} row(s); skipped ${skipped} header/invalid row(s).`
+        : `Imported ${parsed.length} CSV row(s).`
+    );
   };
 
   const saveCalendar = async (status: "pending" | "approved") => {
     const cleanAreaId = areaId.trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+    const hijriNum = Number(yearHijri);
+    const gregNum = Number(yearGregorian);
     if (!cleanAreaId || !areaName.trim() || entries.length === 0) {
       onNotify("Select an area and provide at least one daily entry.", true);
+      return;
+    }
+    if (!Number.isInteger(hijriNum) || hijriNum < 1440 || hijriNum > 1600) {
+      onNotify("Hijri year must be a whole number between 1440 and 1600.", true);
+      return;
+    }
+    if (!Number.isInteger(gregNum) || gregNum < 2020 || gregNum > 2200) {
+      onNotify("Gregorian year must be a whole number between 2020 and 2200.", true);
+      return;
+    }
+    const invalidRow = entries.find(
+      (r) =>
+        !Number.isInteger(Number(r.day)) ||
+        Number(r.day) < 1 ||
+        Number(r.day) > 30 ||
+        !DATE_REGEX.test(r.gregorianDate) ||
+        !TIME_REGEX.test(r.sehri) ||
+        !TIME_REGEX.test(r.iftar)
+    );
+    if (invalidRow) {
+      onNotify("Each day requires valid day (1-30), YYYY-MM-DD date, and HH:mm Sehri/Iftar times.", true);
       return;
     }
     setBusy(true);

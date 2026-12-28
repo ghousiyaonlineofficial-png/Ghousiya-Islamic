@@ -2,13 +2,19 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -98,6 +104,7 @@ fun NotificationsSettingsScreen(
     prefs: LocalUserPrefs,
     globalSettings: GlobalNotificationSettings,
     systemNotificationsState: UiState<List<SystemNotification>>,
+    enableMasjidDirectory: Boolean = true,
     onTogglePrayer: (String, Boolean) -> Unit,
     onToggleAnnouncements: (Boolean) -> Unit,
     onToggleRingtone: (Boolean) -> Unit = {},
@@ -126,6 +133,30 @@ fun NotificationsSettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotifPermission = granted
+    }
+
+    fun checkCanExactAlarm(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.getSystemService(AlarmManager::class.java) ?: return true
+        return am.canScheduleExactAlarms()
+    }
+
+    var canExactAlarm by remember { mutableStateOf(checkCanExactAlarm()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canExactAlarm = checkCanExactAlarm()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    hasNotifPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val ringtonePickerLauncher = rememberLauncherForActivityResult(
@@ -228,6 +259,43 @@ fun NotificationsSettingsScreen(
                 }
             }
 
+            if (!canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Gold100,
+                    border = BorderStroke(1.dp, Gold500.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = if (strings.isUrdu) {
+                                "نماز کا الارم بالکل وقت پر بجنے کے لیے فون کی 'Alarms & reminders' اجازت آن کریں۔"
+                            } else {
+                                "Allow 'Alarms & reminders' permission so Namaz alerts ring at the exact prayer time."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Emerald800
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(intent) }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+                            modifier = Modifier.testTag("grant_exact_alarm_permission_button")
+                        ) {
+                            Text(if (strings.isUrdu) "الارم کی اجازت دیں" else "Allow Exact Alarms")
+                        }
+                    }
+                }
+            }
+
             if (activeTab == 0) {
                 // Community Announcements & Push Alert Settings
                 LazyColumn(
@@ -289,7 +357,7 @@ fun NotificationsSettingsScreen(
                                     }
                                     Button(
                                         onClick = onMarkAllRead,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .weight(1f)
@@ -314,7 +382,7 @@ fun NotificationsSettingsScreen(
                                         .padding(32.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator(color = Emerald800)
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -370,25 +438,25 @@ fun NotificationsSettingsScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Emerald100,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Mosque, contentDescription = null, tint = Emerald800)
+                                    Icon(Icons.Default.Mosque, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.width(10.dp))
                                     Text(
                                         text = prefs.selectedMasjidName.ifBlank { strings.approvedMasjidRequired },
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = Emerald800,
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                if (prefs.selectedMasjidId.isBlank()) {
+                                if (prefs.selectedMasjidId.isBlank() && enableMasjidDirectory) {
                                     Spacer(Modifier.height(10.dp))
                                     Button(
                                         onClick = onOpenMasjids,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald800)
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                                     ) {
                                         Text(strings.nearbyMasjids)
                                     }
@@ -424,7 +492,7 @@ fun NotificationsSettingsScreen(
                                             else if (timeStr.isNotBlank()) TimeUtils.format12Hour(timeStr)
                                             else "—",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = if (!globalAllowed) Gold700 else MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (!globalAllowed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Switch(
@@ -433,7 +501,7 @@ fun NotificationsSettingsScreen(
                                         enabled = globalAllowed && globalSettings.notificationsEnabled,
                                         modifier = Modifier.testTag("notif_switch_$key")
                                     )
-                                }
+                                 }
                             }
                         }
                     }
@@ -453,7 +521,7 @@ fun NotificationsSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = Emerald800)
+                                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Text(
                                         text = if (strings.isUrdu) "رنگ ٹون اور آواز کی سیٹنگز" else "Ringtone & Alert Sound Settings",
                                         style = MaterialTheme.typography.titleMedium,
@@ -555,7 +623,7 @@ private fun RingtoneControlRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Emerald800, modifier = Modifier.size(18.dp))
+        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium,
@@ -572,7 +640,7 @@ private fun RingtoneControlRow(
         Button(
             onClick = onTest,
             enabled = enabled,
-            colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
         ) {
             Text(if (isUrdu) "ٹیسٹ" else "Test", style = MaterialTheme.typography.labelMedium)
@@ -603,7 +671,7 @@ private fun AnnouncementCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (isUnread) 1.5.dp else 1.dp,
-            color = if (isUnread) Gold500 else MaterialTheme.colorScheme.outline
+            color = if (isUnread) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
         ),
         tonalElevation = if (isUnread) 3.dp else 1.dp,
         modifier = Modifier.fillMaxWidth()
@@ -636,13 +704,13 @@ private fun AnnouncementCard(
 
                     if (!notification.areaName.isNullOrBlank()) {
                         Surface(
-                            color = Emerald100,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
                                 text = notification.areaName,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Emerald800,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }

@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.example.ui.components.SupportLegalCard
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -85,6 +86,7 @@ fun AuthScreen(
     isUrdu: Boolean,
     onToggleLanguage: () -> Unit,
     onAuthSuccess: () -> Unit,
+    logoUrl: String? = null,
     promptMessage: String? = null,
     onDismiss: (() -> Unit)? = null
 ) {
@@ -190,6 +192,7 @@ fun AuthScreen(
                     modifier = Modifier.padding(4.dp)
                 ) {
                     BrandLogoImage(
+                        logoUrl = logoUrl,
                         size = 112.dp,
                         modifier = Modifier.padding(6.dp)
                     )
@@ -343,17 +346,17 @@ fun GuestProfileScreen(
     isUrdu: Boolean,
     branding: BrandingSettings = BrandingSettings(),
     appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
+    allowShareDownload: Boolean = true,
     onCheckForUpdates: () -> Unit = {},
     onSignInClick: () -> Unit,
     onToggleLanguage: () -> Unit,
-    onOpenNotifications: () -> Unit
+    onOpenNotifications: () -> Unit,
+    onOpenAbout: () -> Unit = {},
+    onOpenTerms: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val palette = LocalGhousiyaPalette.current
     val context = LocalContext.current
-    val dynamicLogo = branding.logoUrl?.trim()?.takeIf {
-        it.startsWith("https://") || it.startsWith("data:image/")
-    }
     Scaffold(
         topBar = {
             com.example.ui.components.GhousiyaTopBar(title = strings.profileTitle)
@@ -380,7 +383,7 @@ fun GuestProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     BrandLogoImage(
-                        logoUrl = branding.logoUrl,
+                        logoUrl = branding.resolvedMobileIconUrl(),
                         size = 76.dp,
                         contentDescription = branding.appName ?: strings.appTitle
                     )
@@ -489,13 +492,13 @@ fun GuestProfileScreen(
                         }
                     }
                     val downloadUrl = remember(branding.androidApkUrl, branding.playStoreUrl) {
-                        branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") }
-                            ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") }
+                        branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                            ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                     }
                     val webUrl = remember(branding.webAppUrl) {
-                        branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") }
+                        branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                     }
-                    if (downloadUrl != null || webUrl != null) {
+                    if (allowShareDownload && (downloadUrl != null || webUrl != null)) {
                         androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                         androidx.compose.material3.Surface(
                             onClick = {
@@ -584,6 +587,13 @@ fun GuestProfileScreen(
                     }
                 }
             }
+
+            SupportLegalCard(
+                branding = branding,
+                isUrdu = isUrdu,
+                onOpenAbout = onOpenAbout,
+                onOpenTerms = onOpenTerms
+            )
         }
     }
 }

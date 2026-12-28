@@ -1,8 +1,65 @@
 import { useEffect, useRef } from "react";
 import type { AreaItem, Masjid } from "../types";
 
+const KARACHI_DISTRICT_IDS = new Set<string>([
+  "karachi_central",
+  "karachi_east",
+  "karachi_south",
+  "karachi_west",
+  "korangi",
+  "malir",
+  "keamari",
+]);
+
+const KARACHI_TOWN_IDS = new Set<string>([
+  "gulberg_town",
+  "liaquatabad_town",
+  "nazimabad_town",
+  "gulshan_e_iqbal_town",
+  "jamshed_town",
+  "sohrab_goth_town",
+  "safoora_town",
+  "jinnah_town",
+  "saddar_town",
+  "lyari_town",
+  "orangi_town",
+  "mominabad_town",
+  "manghopir_town",
+  "korangi_town",
+  "landhi_town",
+  "shah_faisal_town",
+  "model_colony_town",
+  "malir_town",
+  "gadap_town",
+  "ibrahim_hyderi_town",
+  "keamari_town",
+  "baldia_town",
+  "site_town",
+]);
+
+function getAreaLevel(id: string): "district" | "town" | "area" {
+  if (KARACHI_DISTRICT_IDS.has(id)) return "district";
+  if (KARACHI_TOWN_IDS.has(id)) return "town";
+  return "area";
+}
+
+function getAreaStyle(area: AreaItem): { color: string; fillColor: string; weight: number; fillOpacity: number; label: string } {
+  if (!area.active) {
+    return { color: "#64748b", fillColor: "#94a3b8", weight: 2, fillOpacity: 0.12, label: "Inactive" };
+  }
+  const level = getAreaLevel(area.id);
+  if (level === "district") {
+    return { color: "#1d4ed8", fillColor: "#3b82f6", weight: 2.5, fillOpacity: 0.11, label: "District" };
+  }
+  if (level === "town") {
+    return { color: "#047857", fillColor: "#10b981", weight: 2, fillOpacity: 0.16, label: "Town" };
+  }
+  return { color: "#7c3aed", fillColor: "#a78bfa", weight: 2, fillOpacity: 0.15, label: "Area" };
+}
+
 interface LeafletBounds {
   isValid: () => boolean;
+  extend: (other: LeafletBounds) => LeafletBounds;
 }
 interface LeafletLayerGroup {
   addTo: (m: LeafletMap) => LeafletLayerGroup;
@@ -22,7 +79,8 @@ interface LeafletOverlay {
 }
 interface LeafletLib {
   map: (el: HTMLElement) => LeafletMap;
-  tileLayer: (url: string, opts: Record<string, unknown>) => { addTo: (m: LeafletMap) => void };
+  tileLayer: (url: string, opts: Record<string, unknown>) => { addTo: (m: LeafletMap) => unknown };
+  control: { layers: (bases: Record<string, unknown>, overlays?: Record<string, unknown>) => { addTo: (m: LeafletMap) => unknown } };
   featureGroup: () => LeafletLayerGroup;
   marker: (coords: [number, number]) => { addTo: (target: LeafletLayerGroup) => { bindPopup: (html: string) => unknown } };
   geoJSON: (data: unknown, opts?: Record<string, unknown>) => LeafletOverlay;
@@ -43,52 +101,88 @@ interface PublicOsmMapProps {
   center?: [number, number];
 }
 
-export function PublicOsmMap({ masjids, highlightedAreas = [], center = [31.5204, 74.3587] }: PublicOsmMapProps) {
+export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607, 67.0011] }: PublicOsmMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
-  const areaLayerRef = useRef<LeafletLayerGroup | null>(null);
+  const districtLayerRef = useRef<LeafletLayerGroup | null>(null);
+  const townLayerRef = useRef<LeafletLayerGroup | null>(null);
+  const customAreaLayerRef = useRef<LeafletLayerGroup | null>(null);
   const masjidLayerRef = useRef<LeafletLayerGroup | null>(null);
 
   useEffect(() => {
     const L = (window as unknown as { L?: LeafletLib }).L;
     if (!L || !containerRef.current || mapRef.current) return;
     const map = L.map(containerRef.current).setView(center, 11);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    const osmBase = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
-    }).addTo(map);
-    const areaLayer = L.featureGroup().addTo(map);
+    });
+    const cartoBase = L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+      attribution: "&copy; CARTO, &copy; OpenStreetMap",
+      maxZoom: 19,
+    });
+    osmBase.addTo(map);
+
+    const districtLayer = L.featureGroup().addTo(map);
+    const townLayer = L.featureGroup().addTo(map);
+    const customAreaLayer = L.featureGroup().addTo(map);
     const masjidLayer = L.featureGroup().addTo(map);
+
+    L.control
+      .layers(
+        { OpenStreetMap: osmBase, "Carto Voyager": cartoBase },
+        {
+          Districts: districtLayer,
+          Towns: townLayer,
+          Areas: customAreaLayer,
+          Masjids: masjidLayer,
+        }
+      )
+      .addTo(map);
+
     mapRef.current = map;
-    areaLayerRef.current = areaLayer;
+    districtLayerRef.current = districtLayer;
+    townLayerRef.current = townLayer;
+    customAreaLayerRef.current = customAreaLayer;
     masjidLayerRef.current = masjidLayer;
 
     return () => {
       map.remove();
       mapRef.current = null;
-      areaLayerRef.current = null;
+      districtLayerRef.current = null;
+      townLayerRef.current = null;
+      customAreaLayerRef.current = null;
       masjidLayerRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     const L = (window as unknown as { L?: LeafletLib }).L;
-    const areaLayer = areaLayerRef.current;
+    const districtLayer = districtLayerRef.current;
+    const townLayer = townLayerRef.current;
+    const customAreaLayer = customAreaLayerRef.current;
     const masjidLayer = masjidLayerRef.current;
     const map = mapRef.current;
-    if (!L || !areaLayer || !masjidLayer || !map) return;
+    if (!L || !districtLayer || !townLayer || !customAreaLayer || !masjidLayer || !map) return;
 
-    areaLayer.clearLayers();
+    districtLayer.clearLayers();
+    townLayer.clearLayers();
+    customAreaLayer.clearLayers();
     masjidLayer.clearLayers();
 
     highlightedAreas.forEach((area) => {
-      const style = {
-        color: "#065f46",
-        weight: 2.5,
-        fillColor: "#10b981",
-        fillOpacity: 0.16,
+      const style = getAreaStyle(area);
+      const level = getAreaLevel(area.id);
+      const targetLayer = level === "district" ? districtLayer : level === "town" ? townLayer : customAreaLayer;
+      const leafletStyle = {
+        color: style.color,
+        weight: style.weight,
+        fillColor: style.fillColor,
+        fillOpacity: style.fillOpacity,
+        dashArray: area.boundaryGeoJson ? undefined : "6, 4",
       };
-      const label = escapeHtml(area.nameUr ? `${area.nameEn} (${area.nameUr})` : area.nameEn);
+      const baseTitle = area.nameUr ? `${area.nameEn} (${area.nameUr})` : area.nameEn;
+      const label = `${escapeHtml(baseTitle)} • ${style.label}${area.active ? "" : " (OFF)"}`;
       let drawn = false;
 
       if (area.boundaryGeoJson) {
@@ -97,8 +191,8 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [31.5204
             ? JSON.parse(area.boundaryGeoJson)
             : area.boundaryGeoJson;
           if (parsed && typeof parsed === "object" && (parsed.type === "Polygon" || parsed.type === "MultiPolygon" || parsed.type === "Feature" || parsed.type === "FeatureCollection")) {
-            L.geoJSON(parsed, { style: () => style })
-              .addTo(areaLayer)
+            L.geoJSON(parsed, { style: () => leafletStyle })
+              .addTo(targetLayer)
               .bindTooltip(label, { sticky: true });
             drawn = true;
           }
@@ -110,16 +204,16 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [31.5204
       if (!drawn && area.bounds) {
         const { south, west, north, east } = area.bounds;
         if ([south, west, north, east].every((n) => typeof n === "number" && !Number.isNaN(n))) {
-          L.rectangle([[south, west], [north, east]], style)
-            .addTo(areaLayer)
+          L.rectangle([[south, west], [north, east]], leafletStyle)
+            .addTo(targetLayer)
             .bindTooltip(label, { sticky: true });
           drawn = true;
         }
       }
 
       if (!drawn && typeof area.latitude === "number" && typeof area.longitude === "number" && !Number.isNaN(area.latitude) && !Number.isNaN(area.longitude)) {
-        L.circle([area.latitude, area.longitude], { ...style, radius: 1500 })
-          .addTo(areaLayer)
+        L.circle([area.latitude, area.longitude], { ...leafletStyle, radius: 1500 })
+          .addTo(targetLayer)
           .bindTooltip(label, { sticky: true });
       }
     });
@@ -132,10 +226,23 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [31.5204
       L.marker([m.latitude, m.longitude]).addTo(masjidLayer).bindPopup(popupHtml);
     });
 
-    if (highlightedAreas.length === 1 && areaLayer.getLayers().length > 0) {
-      const b = areaLayer.getBounds();
-      if (b.isValid()) {
-        map.fitBounds(b, { padding: [28, 28], maxZoom: 14 });
+    const combinedAreaBounds = () => {
+      let b: LeafletBounds | null = null;
+      [districtLayer, townLayer, customAreaLayer].forEach((grp) => {
+        if (grp.getLayers().length > 0) {
+          const gb = grp.getBounds();
+          if (gb.isValid()) {
+            b = b ? b.extend(gb) : gb;
+          }
+        }
+      });
+      return b;
+    };
+
+    if (highlightedAreas.length === 1) {
+      const ab = combinedAreaBounds();
+      if (ab) {
+        map.fitBounds(ab, { padding: [28, 28], maxZoom: 14 });
         return;
       }
     }
@@ -151,13 +258,36 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [31.5204
       return;
     }
 
-    if (areaLayer.getLayers().length > 0) {
-      const b = areaLayer.getBounds();
-      if (b.isValid()) {
-        map.fitBounds(b, { padding: [28, 28], maxZoom: 12 });
-      }
+    const ab = combinedAreaBounds();
+    if (ab) {
+      map.fitBounds(ab, { padding: [28, 28], maxZoom: 12 });
     }
   }, [masjids, highlightedAreas]);
 
-  return <div ref={containerRef} className="map-box" aria-label="Masjids OpenStreetMap" />;
+  return (
+    <div style={{ position: "relative" }}>
+      <div ref={containerRef} className="map-box" aria-label="Masjids OpenStreetMap" />
+      <div
+        style={{
+          position: "absolute",
+          bottom: 10,
+          left: 10,
+          zIndex: 500,
+          background: "rgba(255,255,255,0.92)",
+          borderRadius: 8,
+          padding: "4px 9px",
+          fontSize: "0.72rem",
+          fontWeight: 700,
+          display: "flex",
+          gap: 10,
+          flexWrap: "wrap",
+          boxShadow: "0 1px 4px rgba(0,0,0,0.14)",
+        }}
+      >
+        <span style={{ color: "#1d4ed8" }}>● District</span>
+        <span style={{ color: "#047857" }}>● Town</span>
+        <span style={{ color: "#7c3aed" }}>● Area</span>
+      </div>
+    </div>
+  );
 }

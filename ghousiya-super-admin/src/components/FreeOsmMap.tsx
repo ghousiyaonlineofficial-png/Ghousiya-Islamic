@@ -14,6 +14,8 @@ export interface MapMarkerItem {
   badge?: string;
 }
 
+export type BoundaryLevel = "district" | "town" | "area";
+
 export interface AreaBoundaryOverlay {
   id: string;
   label: string;
@@ -22,6 +24,7 @@ export interface AreaBoundaryOverlay {
   lng?: number;
   bounds?: AreaBounds | null;
   boundaryGeoJson?: string | null;
+  boundaryType?: BoundaryLevel;
   active?: boolean;
   selected?: boolean;
 }
@@ -40,6 +43,10 @@ interface FreeOsmMapProps {
   areaBoundaries?: AreaBoundaryOverlay[];
   onBoundaryClick?: (id: string) => void;
   fitBoundariesKey?: string;
+  enableDraw?: boolean;
+  drawnGeoJson?: string | null;
+  onBoundaryChange?: (geoJson: string | null, bounds: AreaBounds | null, lat?: number, lng?: number) => void;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -54,11 +61,101 @@ function safeImageUrl(val?: string | null): string | null {
   return t && (t.startsWith("https://") || t.startsWith("data:image/")) ? t : null;
 }
 
+function colorsForBoundary(b: AreaBoundaryOverlay): { stroke: string; fill: string; label: string } {
+  if (b.active === false) {
+    return { stroke: "#64748b", fill: "#94a3b8", label: "Inactive Boundary" };
+  }
+  if (b.selected) {
+    return { stroke: "#d97706", fill: "#f59e0b", label: "Selected Boundary" };
+  }
+  if (b.boundaryType === "district") {
+    return { stroke: "#1d4ed8", fill: "#3b82f6", label: "District Boundary" };
+  }
+  if (b.boundaryType === "town") {
+    return { stroke: "#047857", fill: "#10b981", label: "Town Boundary" };
+  }
+  return { stroke: "#7c3aed", fill: "#a78bfa", label: "Custom Area Boundary" };
+}
+
+function roundCoord(v: number): number {
+  return Math.round(v * 100000) / 100000;
+}
+
+function extractGeometryFromFeatureGroup(group: any): {
+  geoJson: string | null;
+  bounds: AreaBounds | null;
+  lat?: number;
+  lng?: number;
+} {
+  if (!group || typeof group.getLayers !== "function") {
+    return { geoJson: null, bounds: null };
+  }
+  const layers = group.getLayers();
+  if (!layers || layers.length === 0) {
+    return { geoJson: null, bounds: null };
+  }
+
+  const polygons: number[][][][] = [];
+  layers.forEach((layer: any) => {
+    if (typeof layer.toGeoJSON !== "function") return;
+    const feat = layer.toGeoJSON();
+    const geom = feat?.geometry;
+    if (!geom) return;
+    if (geom.type === "Polygon" && Array.isArray(geom.coordinates)) {
+      polygons.push(
+        geom.coordinates.map((ring: number[][]) => ring.map((pt) => [roundCoord(pt[0]), roundCoord(pt[1])]))
+      );
+    } else if (geom.type === "MultiPolygon" && Array.isArray(geom.coordinates)) {
+      geom.coordinates.forEach((poly: number[][][]) => {
+        polygons.push(
+          poly.map((ring: number[][]) => ring.map((pt) => [roundCoord(pt[0]), roundCoord(pt[1])]))
+        );
+      });
+    }
+  });
+
+  if (polygons.length === 0) {
+    return { geoJson: null, bounds: null };
+  }
+
+  const outGeom =
+    polygons.length === 1
+      ? { type: "Polygon", coordinates: polygons[0] }
+      : { type: "MultiPolygon", coordinates: polygons };
+
+  let bounds: AreaBounds | null = null;
+  let lat: number | undefined;
+  let lng: number | undefined;
+  try {
+    const lb = group.getBounds();
+    if (lb && typeof lb.isValid === "function" && lb.isValid()) {
+      bounds = {
+        south: roundCoord(lb.getSouth()),
+        north: roundCoord(lb.getNorth()),
+        west: roundCoord(lb.getWest()),
+        east: roundCoord(lb.getEast()),
+      };
+      const center = lb.getCenter();
+      lat = parseFloat(center.lat.toFixed(6));
+      lng = parseFloat(center.lng.toFixed(6));
+    }
+  } catch {
+    // Ignore bounds calc errors
+  }
+
+  return {
+    geoJson: JSON.stringify(outGeom),
+    bounds,
+    lat,
+    lng,
+  };
+}
+
 export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   mode,
   centerLat = 24.8607,
   centerLng = 67.0011,
-  zoom = 13,
+  zoom = 12,
   height = "320px",
   pickedLat,
   pickedLng,
@@ -68,13 +165,28 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   areaBoundaries = [],
   onBoundaryClick,
   fitBoundariesKey,
+  enableDraw = false,
+  drawnGeoJson = null,
+  onBoundaryChange,
+  onNotify,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerGroupRef = useRef<any>(null);
-  const boundaryGroupRef = useRef<any>(null);
+  const districtGroupRef = useRef<any>(null);
+  const townGroupRef = useRef<any>(null);
+  const areaGroupRef = useRef<any>(null);
+  const drawGroupRef = useRef<any>(null);
+  const drawControlRef = useRef<any>(null);
   const pickMarkerRef = useRef<any>(null);
   const lastFitKeyRef = useRef<string | undefined>(undefined);
+  const onBoundaryChangeRef = useRef(onBoundaryChange);
+  const isHydratingDrawRef = useRef(false);
+  const isDrawingRef = useRef(false);
+
+  useEffect(() => {
+    onBoundaryChangeRef.current = onBoundaryChange;
+  }, [onBoundaryChange]);
 
   useEffect(() => {
     if (!containerRef.current || typeof L === "undefined") return;
@@ -104,17 +216,32 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
       osmLayer.addTo(map);
 
-      L.control
-        .layers({
-          "OpenStreetMap Standard": osmLayer,
-          "Carto Voyager": cartoVoyager,
-        })
-        .addTo(map);
-
-      const boundaryGroup = L.layerGroup().addTo(map);
+      const districtGroup = L.layerGroup().addTo(map);
+      const townGroup = L.layerGroup().addTo(map);
+      const areaGroup = L.layerGroup().addTo(map);
       const markerGroup = L.layerGroup().addTo(map);
-      boundaryGroupRef.current = boundaryGroup;
+      const drawGroup = new L.FeatureGroup().addTo(map);
+
+      const baseMaps = {
+        "OpenStreetMap Standard": osmLayer,
+        "Carto Voyager": cartoVoyager,
+      };
+      const overlays =
+        mode === "overview"
+          ? {
+              Districts: districtGroup,
+              Towns: townGroup,
+              "Custom Areas": areaGroup,
+              Markers: markerGroup,
+            }
+          : undefined;
+      L.control.layers(baseMaps, overlays).addTo(map);
+
+      districtGroupRef.current = districtGroup;
+      townGroupRef.current = townGroup;
+      areaGroupRef.current = areaGroup;
       markerGroupRef.current = markerGroup;
+      drawGroupRef.current = drawGroup;
       mapInstanceRef.current = map;
 
       if (mode === "pick") {
@@ -131,6 +258,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         });
 
         map.on("click", (e: any) => {
+          if (isDrawingRef.current) return;
           const lat = parseFloat(e.latlng.lat.toFixed(6));
           const lng = parseFloat(e.latlng.lng.toFixed(6));
           pMarker.setLatLng([lat, lng]);
@@ -148,12 +276,35 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
               const lat = parseFloat(pos.coords.latitude.toFixed(6));
               const lng = parseFloat(pos.coords.longitude.toFixed(6));
               pMarker.setLatLng([lat, lng]);
-              map.setView([lat, lng], 15);
+              map.setView([lat, lng], 14);
               onLocationPicked?.(lat, lng);
             },
             () => {},
             { enableHighAccuracy: true, timeout: 7000 }
           );
+        }
+
+        // Bind Leaflet Draw events when available
+        if (L.Draw && L.Draw.Event) {
+          const emitDrawUpdate = () => {
+            if (isHydratingDrawRef.current) return;
+            const res = extractGeometryFromFeatureGroup(drawGroup);
+            onBoundaryChangeRef.current?.(res.geoJson, res.bounds, res.lat, res.lng);
+          };
+
+          if (L.Draw.Event.DRAWSTART) map.on(L.Draw.Event.DRAWSTART, () => { isDrawingRef.current = true; });
+          if (L.Draw.Event.DRAWSTOP) map.on(L.Draw.Event.DRAWSTOP, () => { isDrawingRef.current = false; });
+          if (L.Draw.Event.EDITSTART) map.on(L.Draw.Event.EDITSTART, () => { isDrawingRef.current = true; });
+          if (L.Draw.Event.EDITSTOP) map.on(L.Draw.Event.EDITSTOP, () => { isDrawingRef.current = false; });
+          if (L.Draw.Event.DELETESTART) map.on(L.Draw.Event.DELETESTART, () => { isDrawingRef.current = true; });
+          if (L.Draw.Event.DELETESTOP) map.on(L.Draw.Event.DELETESTOP, () => { isDrawingRef.current = false; });
+          map.on(L.Draw.Event.CREATED, (ev: any) => {
+            drawGroup.clearLayers();
+            drawGroup.addLayer(ev.layer);
+            emitDrawUpdate();
+          });
+          map.on(L.Draw.Event.EDITED, emitDrawUpdate);
+          map.on(L.Draw.Event.DELETED, emitDrawUpdate);
         }
       }
     }
@@ -161,7 +312,86 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
     return () => {};
   }, []);
 
-  // Sync pick mode position
+  // Dynamically toggle Leaflet Draw toolbar in pick mode
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const drawGroup = drawGroupRef.current;
+    if (!map || !drawGroup || mode !== "pick" || typeof L === "undefined" || !L.Control?.Draw) return;
+
+    if (drawControlRef.current) {
+      try {
+        map.removeControl(drawControlRef.current);
+      } catch {}
+      drawControlRef.current = null;
+    }
+
+    if (enableDraw) {
+      const ctrl = new L.Control.Draw({
+        position: "topleft",
+        edit: {
+          featureGroup: drawGroup,
+          remove: true,
+        },
+        draw: {
+          polygon: {
+            allowIntersection: false,
+            showArea: true,
+            shapeOptions: {
+              color: "#d97706",
+              fillColor: "#f59e0b",
+              fillOpacity: 0.24,
+              weight: 3,
+            },
+          },
+          rectangle: {
+            shapeOptions: {
+              color: "#d97706",
+              fillColor: "#f59e0b",
+              fillOpacity: 0.2,
+              weight: 2.5,
+            },
+          },
+          circle: false,
+          circlemarker: false,
+          marker: false,
+          polyline: false,
+        },
+      });
+      map.addControl(ctrl);
+      drawControlRef.current = ctrl;
+    }
+  }, [enableDraw, mode]);
+
+  // Keep editable draw layer synced with currently selected GeoJSON
+  useEffect(() => {
+    const drawGroup = drawGroupRef.current;
+    if (!drawGroup || mode !== "pick" || typeof L === "undefined") return;
+
+    isHydratingDrawRef.current = true;
+    try {
+      drawGroup.clearLayers();
+      if (enableDraw && drawnGeoJson) {
+        const parsed = JSON.parse(drawnGeoJson);
+        if (parsed && (parsed.type === "Polygon" || parsed.type === "MultiPolygon")) {
+          const geo = L.geoJSON(parsed, {
+            style: {
+              color: "#d97706",
+              weight: 3,
+              fillColor: "#f59e0b",
+              fillOpacity: 0.22,
+            },
+          });
+          geo.eachLayer((layer: any) => drawGroup.addLayer(layer));
+        }
+      }
+    } catch {
+      // Invalid GeoJSON ignored
+    } finally {
+      isHydratingDrawRef.current = false;
+    }
+  }, [drawnGeoJson, enableDraw, mode]);
+
+  // Sync pick mode marker position
   useEffect(() => {
     if (mode === "pick" && pickMarkerRef.current && pickedLat && pickedLng) {
       pickMarkerRef.current.setLatLng([pickedLat, pickedLng]);
@@ -173,30 +403,37 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
   // Sync highlighted area boundaries (polygon GeoJSON -> bbox rectangle -> fallback circle)
   useEffect(() => {
-    if (!boundaryGroupRef.current || !mapInstanceRef.current || typeof L === "undefined") return;
-    boundaryGroupRef.current.clearLayers();
+    if (!districtGroupRef.current || !townGroupRef.current || !areaGroupRef.current || !mapInstanceRef.current || typeof L === "undefined") return;
+    districtGroupRef.current.clearLayers();
+    townGroupRef.current.clearLayers();
+    areaGroupRef.current.clearLayers();
     let combinedBounds: any = null;
+    let selectedBounds: any = null;
 
-    const extendBounds = (layerBounds: any) => {
+    const extendBounds = (layerBounds: any, isSelected?: boolean) => {
       if (!layerBounds || typeof layerBounds.isValid !== "function" || !layerBounds.isValid()) return;
       if (!combinedBounds) {
         combinedBounds = L.latLngBounds(layerBounds.getSouthWest(), layerBounds.getNorthEast());
       } else {
         combinedBounds.extend(layerBounds);
       }
+      if (isSelected) {
+        if (!selectedBounds) {
+          selectedBounds = L.latLngBounds(layerBounds.getSouthWest(), layerBounds.getNorthEast());
+        } else {
+          selectedBounds.extend(layerBounds);
+        }
+      }
     };
 
     areaBoundaries.forEach((b) => {
-      const isSelected = b.selected !== false;
-      const isActive = b.active !== false;
-      const strokeColor = !isActive ? "#64748b" : isSelected ? "#d97706" : "#047857";
-      const fillColor = !isActive ? "#94a3b8" : isSelected ? "#f59e0b" : "#10b981";
+      const palette = colorsForBoundary(b);
       const style = {
-        color: strokeColor,
-        weight: isSelected ? 3 : 2,
+        color: palette.stroke,
+        weight: b.selected ? 3 : b.boundaryType === "district" ? 2.5 : 2,
         opacity: 0.95,
-        fillColor,
-        fillOpacity: isSelected ? 0.24 : 0.14,
+        fillColor: palette.fill,
+        fillOpacity: b.selected ? 0.22 : b.boundaryType === "district" ? 0.1 : 0.15,
         dashArray: b.boundaryGeoJson ? undefined : "6, 4",
       };
 
@@ -204,8 +441,8 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         <div style="font-family: inherit; font-size: 13px; line-height: 1.4; max-width: 240px;">
           <div style="font-weight: 700; color: #064e3b; margin-bottom: 2px;">${escapeHtml(b.label)}</div>
           ${b.subtitle ? `<div style="color: #64748b; font-size: 11px;">${escapeHtml(b.subtitle)}</div>` : ""}
-          <div style="margin-top: 4px; font-size: 10px; font-weight: 700; color: ${strokeColor};">
-            ${b.boundaryGeoJson ? "Exact OSM Boundary" : b.bounds ? "Area Bounding Box" : "Area Highlight"}
+          <div style="margin-top: 4px; font-size: 10px; font-weight: 700; color: ${palette.stroke};">
+            ${palette.label} • ${b.boundaryGeoJson ? "GeoJSON Polygon" : b.bounds ? "Bounding Box" : "Center Pin"}
           </div>
         </div>
       `;
@@ -247,21 +484,28 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
           renderedLayer.bindTooltip(escapeHtml(b.label), {
             direction: "center",
             sticky: false,
-            opacity: 0.9,
+            opacity: 0.92,
           });
         }
         if (onBoundaryClick) {
           renderedLayer.on("click", () => onBoundaryClick(b.id));
         }
-        boundaryGroupRef.current.addLayer(renderedLayer);
+        const targetGroup =
+          b.boundaryType === "district"
+            ? districtGroupRef.current
+            : b.boundaryType === "town"
+              ? townGroupRef.current
+              : areaGroupRef.current;
+        targetGroup.addLayer(renderedLayer);
         if (typeof renderedLayer.getBounds === "function") {
-          extendBounds(renderedLayer.getBounds());
+          extendBounds(renderedLayer.getBounds(), b.selected);
         }
       }
     });
 
+    const targetFitBounds = selectedBounds || combinedBounds;
     const shouldFit =
-      combinedBounds &&
+      targetFitBounds &&
       (fitBoundariesKey !== undefined
         ? fitBoundariesKey !== lastFitKeyRef.current
         : mode === "overview" || areaBoundaries.length === 1);
@@ -269,7 +513,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
     if (shouldFit) {
       lastFitKeyRef.current = fitBoundariesKey;
       try {
-        mapInstanceRef.current.fitBounds(combinedBounds, { padding: [28, 28], maxZoom: 15 });
+        mapInstanceRef.current.fitBounds(targetFitBounds, { padding: [28, 28], maxZoom: 15 });
       } catch {}
     }
   }, [areaBoundaries, fitBoundariesKey, mode]);
@@ -322,7 +566,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
   const handleUseGps = () => {
     if (!navigator.geolocation) {
-      alert("Geolocation is not supported by your browser.");
+      onNotify?.("Geolocation is not supported by your browser.", true);
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -336,7 +580,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         onLocationPicked?.(lat, lng);
       },
       (err) => {
-        alert("Unable to fetch location: " + err.message);
+        onNotify?.("Unable to fetch location: " + err.message, true);
       },
       { enableHighAccuracy: true }
     );
@@ -345,16 +589,18 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   const handleFitAll = () => {
     if (!mapInstanceRef.current || typeof L === "undefined") return;
     let combined: any = null;
-    if (boundaryGroupRef.current && typeof boundaryGroupRef.current.eachLayer === "function") {
-      boundaryGroupRef.current.eachLayer((layer: any) => {
-        if (typeof layer.getBounds === "function") {
-          const lb = layer.getBounds();
-          if (lb && lb.isValid()) {
-            combined = combined ? combined.extend(lb) : L.latLngBounds(lb.getSouthWest(), lb.getNorthEast());
+    [districtGroupRef.current, townGroupRef.current, areaGroupRef.current].forEach((grp) => {
+      if (grp && typeof grp.eachLayer === "function") {
+        grp.eachLayer((layer: any) => {
+          if (typeof layer.getBounds === "function") {
+            const lb = layer.getBounds();
+            if (lb && lb.isValid()) {
+              combined = combined ? combined.extend(lb) : L.latLngBounds(lb.getSouthWest(), lb.getNorthEast());
+            }
           }
-        }
-      });
-    }
+        });
+      }
+    });
     markers.forEach((m) => {
       if (m.lat && m.lng) {
         const pt = L.latLng(m.lat, m.lng);
@@ -411,6 +657,31 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         )}
       </div>
 
+      {mode === "overview" && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: 8,
+            left: 10,
+            zIndex: 1000,
+            background: "rgba(255,255,255,0.94)",
+            padding: "4px 9px",
+            borderRadius: 6,
+            fontSize: 11,
+            fontWeight: 600,
+            display: "flex",
+            gap: 10,
+            alignItems: "center",
+            boxShadow: "0 1px 4px rgba(0,0,0,0.12)",
+          }}
+        >
+          <span style={{ color: "#1d4ed8" }}>● District</span>
+          <span style={{ color: "#047857" }}>● Town</span>
+          <span style={{ color: "#7c3aed" }}>● Area</span>
+          <span style={{ color: "#64748b" }}>● Inactive</span>
+        </div>
+      )}
+
       {mode === "pick" && (
         <div
           style={{
@@ -428,6 +699,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
           }}
         >
           {pickedLat && pickedLng ? `Lat: ${pickedLat}, Lng: ${pickedLng}` : "Click on map to drop pin"}
+          {enableDraw ? " • Use left draw tools for polygon" : ""}
         </div>
       )}
     </div>

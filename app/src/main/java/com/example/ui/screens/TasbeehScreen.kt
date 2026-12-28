@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,7 +38,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,8 +53,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.TasbeehZikrItem
 import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.Emerald700
@@ -59,14 +67,28 @@ import com.example.ui.theme.Gold500
 
 @Composable
 fun TasbeehScreen(
-    count: Int,
-    onIncrement: () -> Unit,
-    onReset: () -> Unit,
+    fallbackCount: Int,
+    selectedZikrId: String = "",
+    countsByZikr: Map<String, Int> = emptyMap(),
+    zikrs: List<TasbeehZikrItem> = emptyList(),
+    onSelectZikr: (String) -> Unit = {},
+    onIncrement: (String) -> Unit,
+    onReset: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val view = LocalView.current
     var showResetDialog by remember { mutableStateOf(false) }
+
+    val selectedZikr = remember(zikrs, selectedZikrId) {
+        zikrs.firstOrNull { it.id == selectedZikrId } ?: zikrs.firstOrNull()
+    }
+    val activeZikrId = selectedZikr?.id ?: "default"
+    val count = if (selectedZikr != null) {
+        countsByZikr[activeZikrId] ?: 0
+    } else {
+        countsByZikr["default"] ?: fallbackCount
+    }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -88,7 +110,24 @@ fun TasbeehScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Spacer(Modifier.height(12.dp))
+            if (zikrs.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) {
+                    itemsIndexed(zikrs, key = { _, item -> item.id }) { idx, z ->
+                        FilterChip(
+                            selected = z.id == activeZikrId,
+                            onClick = { onSelectZikr(z.id) },
+                            label = { Text(z.localizedTitle(strings.isUrdu)) },
+                            modifier = Modifier.testTag("tasbeeh_zikr_chip_$idx")
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(12.dp))
+            }
 
             // Large clear count display
             Surface(
@@ -99,9 +138,31 @@ fun TasbeehScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(vertical = 32.dp, horizontal = 16.dp),
+                    modifier = Modifier.padding(vertical = 28.dp, horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (selectedZikr != null) {
+                        Text(
+                            text = selectedZikr.arabicText,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        if (selectedZikr.defaultTarget > 0) {
+                            Text(
+                                text = if (strings.isUrdu) {
+                                    "ہدف: ${selectedZikr.defaultTarget}"
+                                } else {
+                                    "Target: ${selectedZikr.defaultTarget}"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = count.toString(),
                         fontSize = 72.sp,
@@ -109,6 +170,20 @@ fun TasbeehScreen(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.testTag("tasbeeh_count_text")
                     )
+                    if (selectedZikr != null && selectedZikr.defaultTarget > 0 && count >= selectedZikr.defaultTarget) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (strings.isUrdu) {
+                                "ماشاء اللہ! ہدف (${selectedZikr.defaultTarget}) مکمل ہو گیا۔"
+                            } else {
+                                "MashaAllah! Target (${selectedZikr.defaultTarget}) completed."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Emerald700,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
 
@@ -128,7 +203,7 @@ fun TasbeehScreen(
                         indication = null
                     ) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onIncrement()
+                        onIncrement(activeZikrId)
                     }
                     .testTag("tasbeeh_increment_button"),
                 contentAlignment = Alignment.Center
@@ -177,7 +252,7 @@ fun TasbeehScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onReset()
+                        onReset(activeZikrId)
                         showResetDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),

@@ -13,10 +13,14 @@ import {
   where,
 } from "firebase/firestore";
 import {
+  AlertTriangle,
   Bell,
   BookOpen,
   Building2,
   Calendar,
+  CalendarDays,
+  CircleDot,
+  Clock,
   Compass,
   Copy,
   Download,
@@ -41,47 +45,60 @@ import {
   Send,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Users,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import { AboutTab } from "./components/AboutTab";
+import { CustomPageTab } from "./components/CustomPageTab";
 import { DuasTab } from "./components/DuasTab";
 import { PublicOsmMap } from "./components/PublicOsmMap";
 import { QuranTab } from "./components/QuranTab";
+import { HijriCalendarTab } from "./components/HijriCalendarTab";
+import { QiblaTab } from "./components/QiblaTab";
 import { SubmitMasjidModal } from "./components/SubmitMasjidModal";
+import { TasbeehTab } from "./components/TasbeehTab";
 import { TermsTab } from "./components/TermsTab";
-import { ToolsTab } from "./components/ToolsTab";
+import { TimingRequestModal } from "./components/TimingRequestModal";
 import { auth, db, googleProvider, isFirebaseConfigured } from "./firebase";
 import { extractDriveFileId, toDriveDownloadUrl } from "./utils/driveUrl";
-import type {
-  AboutSectionRecord,
-  AppUpdateSettings,
-  AreaItem,
-  BrandingSettings,
-  CommunityGroupRecord,
-  CommunityMessageRecord,
-  CommunityRecord,
-  GlobalHijriSettings,
-  IslamicLibraryItem,
-  Language,
-  LiveBannerRecord,
-  Masjid,
-  RamadanCalendar,
-  SystemNotificationRecord,
-  WebTab,
+import {
+  DEFAULT_FEATURE_CONTROLS,
+  type AboutSectionRecord,
+  type AppUpdateSettings,
+  type AreaItem,
+  type BrandingSettings,
+  type CommunityGroupRecord,
+  type CommunityMessageRecord,
+  type CommunityRecord,
+  type CustomPageRecord,
+  type DefaultPrayerSchedule,
+  type FeatureControlsSettings,
+  type GlobalHijriSettings,
+  type IslamicLibraryItem,
+  type Language,
+  type LiveBannerRecord,
+  type Masjid,
+  type RamadanCalendar,
+  type SystemNotificationRecord,
+  type TasbeehZikrItem,
+  type WebTab,
 } from "./types";
 import { playAlertTone } from "./utils/alertSound";
 import { trackAnalyticsIncrements, trackWebSessionVisit, trackWebTabViewOnce } from "./utils/analytics";
 import { uploadWebImage } from "./utils/cloudinary";
+import { applyCachedBrowserIcons, cacheAndApplyBrowserIcons, resolveWebAppIcon } from "./utils/brandIcons";
 import { applyThemeTemplate } from "./utils/themeTemplates";
 
 const LANG_KEY = "ghousiya_web_lang";
 const SOUND_KEY = "ghousiya_web_sound";
 const WEB_THEME_KEY = "ghousiya_web_theme_id";
+const ICON_CACHE_PREFIX = "ghousiya_web";
 
 applyThemeTemplate(typeof window !== "undefined" ? localStorage.getItem(WEB_THEME_KEY) : null);
+applyCachedBrowserIcons(ICON_CACHE_PREFIX);
 
 const safeHttps = (val?: string | null): string | null => {
   const t = val?.trim();
@@ -123,23 +140,63 @@ function getNextPrayerInfo(m: Masjid, ur: boolean): { key: string; label: string
   return list[0];
 }
 
+const VALID_TABS: readonly WebTab[] = [
+  "home",
+  "masjids",
+  "quran",
+  "duas",
+  "qibla",
+  "tasbeeh",
+  "hijri",
+  "ramadan",
+  "community",
+  "announcements",
+  "about",
+  "terms",
+  "custom_page",
+];
+
+function readRouteFromHash(): { tab: WebTab; customPageId: string | null } {
+  if (typeof window === "undefined") return { tab: "home", customPageId: null };
+  const rawHash = window.location.hash.replace(/^#\/?/, "").trim();
+  const lower = rawHash.toLowerCase();
+  if (lower.startsWith("page_")) {
+    const pid = rawHash.slice(5).trim();
+    if (pid) return { tab: "custom_page", customPageId: pid };
+  }
+  if (lower === "tools") return { tab: "qibla", customPageId: null };
+  return (VALID_TABS as readonly string[]).includes(lower) && lower !== "custom_page"
+    ? { tab: lower as WebTab, customPageId: null }
+    : { tab: "home", customPageId: null };
+}
+
 export default function App() {
   const [lang, setLang] = useState<Language>(() => (localStorage.getItem(LANG_KEY) === "ur" ? "ur" : "en"));
   const ur = lang === "ur";
-  const [tab, setTab] = useState<WebTab>("home");
+  const initialRoute = readRouteFromHash();
+  const [tab, setTab] = useState<WebTab>(initialRoute.tab);
+  const [selectedCustomPageId, setSelectedCustomPageId] = useState<string | null>(initialRoute.customPageId);
   const [copied, setCopied] = useState(false);
 
   const [user, setUser] = useState<User | null>(null);
+  const [isSuperAdminClaim, setIsSuperAdminClaim] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [timingRequestMasjid, setTimingRequestMasjid] = useState<Masjid | null>(null);
+  const [pendingDownloadPrompt, setPendingDownloadPrompt] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const [branding, setBranding] = useState<BrandingSettings>({});
+  const [featureControls, setFeatureControls] = useState<FeatureControlsSettings>(DEFAULT_FEATURE_CONTROLS);
+  const [customPages, setCustomPages] = useState<CustomPageRecord[]>([]);
   const [appUpdate, setAppUpdate] = useState<AppUpdateSettings>({});
   const [homeSections, setHomeSections] = useState<AboutSectionRecord[]>([]);
   const [aboutSections, setAboutSections] = useState<AboutSectionRecord[]>([]);
   const [termsSections, setTermsSections] = useState<AboutSectionRecord[]>([]);
   const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
+  const [defaultSchedules, setDefaultSchedules] = useState<DefaultPrayerSchedule[]>([]);
+  const [selectedScheduleId, setSelectedScheduleId] = useState<string>("");
+  const [tasbeehZikrs, setTasbeehZikrs] = useState<TasbeehZikrItem[]>([]);
   const [globalHijriOffset, setGlobalHijriOffset] = useState<number>(0);
   const [banners, setBanners] = useState<LiveBannerRecord[]>([]);
   const [areas, setAreas] = useState<AreaItem[]>([]);
@@ -201,15 +258,43 @@ export default function App() {
   }, [lang, ur]);
 
   useEffect(() => {
+    const nextHash =
+      tab === "custom_page" && selectedCustomPageId ? `#page_${selectedCustomPageId}` : `#${tab}`;
+    if (window.location.hash !== nextHash) {
+      window.history.pushState(null, "", nextHash);
+    }
+  }, [tab, selectedCustomPageId]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = readRouteFromHash();
+      setTab(next.tab);
+      setSelectedCustomPageId(next.customPageId);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
     if (!auth) return;
-    return onAuthStateChanged(auth, (current) => setUser(current));
+    return onAuthStateChanged(auth, (current) => {
+      setUser(current);
+      if (current) {
+        current
+          .getIdTokenResult()
+          .then((res) => setIsSuperAdminClaim(res.claims.role === "super_admin"))
+          .catch(() => setIsSuperAdminClaim(false));
+      } else {
+        setIsSuperAdminClaim(false);
+      }
+    });
   }, []);
 
   const brandName = branding.appName?.trim() || "Ghousiya Islamic";
   const brandTagline =
     branding.tagline?.trim() ||
     (ur ? "اسلامی کمیونٹی اور مسجد مینجمنٹ" : "Islamic Community & Masjid Directory");
-  const brandLogo = safeImage(branding.logoUrl);
+  const brandLogo = resolveWebAppIcon(branding);
   const apkUrl = safeHttps(branding.androidApkUrl);
   const playStoreUrl = safeHttps(branding.playStoreUrl);
   const rawUpdateOrApkUrl = safeHttps(appUpdate.updateUrl) || apkUrl || playStoreUrl;
@@ -226,6 +311,10 @@ export default function App() {
   useEffect(() => {
     document.title = `${brandName} – Web App`;
   }, [brandName]);
+
+  useEffect(() => {
+    cacheAndApplyBrowserIcons(ICON_CACHE_PREFIX, branding);
+  }, [branding.faviconUrl, branding.webAppIconUrl, branding.logoUrl]);
 
   useEffect(() => {
     const remoteId = branding.webAppThemeId || branding.themeTemplateId;
@@ -255,6 +344,27 @@ export default function App() {
         () => {}
       ),
       onSnapshot(
+        doc(db, "app_settings", "feature_controls"),
+        (snap) => {
+          setFeatureControls(
+            snap.exists()
+              ? { ...DEFAULT_FEATURE_CONTROLS, ...(snap.data() as FeatureControlsSettings) }
+              : DEFAULT_FEATURE_CONTROLS
+          );
+        },
+        () => setFeatureControls(DEFAULT_FEATURE_CONTROLS)
+      ),
+      onSnapshot(
+        query(collection(db, "custom_pages"), where("active", "==", true), where("requiresAdminControl", "==", false)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<CustomPageRecord, "id">) }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          setCustomPages(rows);
+        },
+        () => setCustomPages([])
+      ),
+      onSnapshot(
         doc(db, "app_settings", "app_update"),
         (snap) => {
           const next = snap.exists() ? (snap.data() as AppUpdateSettings) : {};
@@ -262,7 +372,7 @@ export default function App() {
           if (!appUpdateInitRef.current) {
             appUpdateInitRef.current = true;
             lastAppUpdateVerRef.current = next.updateEnabled ? verCode : 0;
-          } else if (next.updateEnabled && verCode > 1 && verCode !== lastAppUpdateVerRef.current) {
+          } else if (next.updateEnabled && verCode >= 2 && verCode !== lastAppUpdateVerRef.current) {
             lastAppUpdateVerRef.current = verCode;
             if (soundEnabledRef.current) playAlertTone("announcement");
             showToast(`📲 New Android Update v${next.latestVersionName || verCode} available!`);
@@ -385,9 +495,95 @@ export default function App() {
         },
         () => setLibraryItems([])
       ),
+      onSnapshot(
+        query(collection(db, "default_prayer_times"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<DefaultPrayerSchedule, "id">) }))
+            .sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || (a.order ?? 0) - (b.order ?? 0));
+          setDefaultSchedules(rows);
+          if (rows.length > 0) {
+            setSelectedScheduleId((prev) =>
+              rows.some((r) => r.id === prev) ? prev : rows[0].id
+            );
+          }
+        },
+        () => setDefaultSchedules([])
+      ),
+      onSnapshot(
+        query(collection(db, "tasbeeh_zikrs"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<TasbeehZikrItem, "id">) }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          setTasbeehZikrs(rows);
+        },
+        () => setTasbeehZikrs([])
+      ),
     ];
     return () => unsubs.forEach((u) => u());
   }, []);
+
+  const primaryDefaultSchedule = useMemo(
+    () =>
+      defaultSchedules.find((s) => s.active && s.isDefault) ||
+      defaultSchedules[0] ||
+      null,
+    [defaultSchedules]
+  );
+
+  const displayedDefaultSchedule = useMemo(
+    () =>
+      defaultSchedules.find((s) => s.id === selectedScheduleId) ||
+      primaryDefaultSchedule,
+    [defaultSchedules, selectedScheduleId, primaryDefaultSchedule]
+  );
+
+  const fc = useMemo(
+    () => ({ ...DEFAULT_FEATURE_CONTROLS, ...featureControls }),
+    [featureControls]
+  );
+
+  const visibleCustomPages = useMemo(
+    () =>
+      customPages.filter(
+        (p) => p.active !== false && (p.target === "all" || p.target === "users" || p.target === "web")
+      ),
+    [customPages]
+  );
+
+  const activeCustomPage = useMemo(
+    () => visibleCustomPages.find((p) => p.id === selectedCustomPageId) || null,
+    [visibleCustomPages, selectedCustomPageId]
+  );
+
+  const openCustomPage = (pageId: string) => {
+    setSelectedCustomPageId(pageId);
+    setTab("custom_page");
+  };
+
+  const isTabEnabled = (tabId: WebTab): boolean => {
+    switch (tabId) {
+      case "masjids":
+        return fc.enableMasjidDirectory;
+      case "quran":
+        return fc.enableQuran;
+      case "duas":
+        return fc.enableMasnoonDuas;
+      case "qibla":
+        return fc.enableQibla;
+      case "tasbeeh":
+        return fc.enableTasbeeh;
+      case "hijri":
+        return fc.enableHijriCalendar;
+      case "ramadan":
+        return fc.enableRamadanCalendar;
+      case "community":
+        return fc.enableCommunity;
+      default:
+        return true;
+    }
+  };
 
   useEffect(() => {
     if (!db || !selectedGroupId) {
@@ -459,12 +655,33 @@ export default function App() {
     [groups, selectedGroupId]
   );
 
+  const selectedCommunity = useMemo(
+    () => (selectedGroup ? communities.find((c) => c.id === selectedGroup.communityId) || null : null),
+    [communities, selectedGroup]
+  );
+
+  const senderRoleForSelectedGroup: "super_admin" | "community_admin" | "member" = useMemo(() => {
+    if (!user) return "member";
+    if (
+      isSuperAdminClaim ||
+      (user.email?.toLowerCase() === "ghousiyaonlineofficial@gmail.com" && user.emailVerified)
+    ) {
+      return "super_admin";
+    }
+    const inGroupAdmins = Boolean(selectedGroup?.adminUids?.includes(user.uid));
+    const inCommunityAdmins = Boolean(selectedCommunity?.adminUids?.includes(user.uid));
+    if (inGroupAdmins || inCommunityAdmins) {
+      return "community_admin";
+    }
+    return "member";
+  }, [user, isSuperAdminClaim, selectedGroup, selectedCommunity]);
+
   const canSendInSelectedGroup = Boolean(
-    user &&
+    !fc.maintenanceMode &&
+      user &&
       selectedGroup &&
-      selectedGroup.active &&
-      !selectedGroup.adminsOnly &&
-      selectedGroup.groupType === "chat"
+      (senderRoleForSelectedGroup !== "member" ||
+        (selectedGroup.active && !selectedGroup.adminsOnly && selectedGroup.groupType === "chat"))
   );
 
   const handleGoogleSignIn = async (): Promise<User | null> => {
@@ -492,11 +709,27 @@ export default function App() {
   };
 
   const handleOpenAddMasjid = async () => {
+    if (fc.maintenanceMode) {
+      showToast(ur ? "مینٹیننس موڈ کے دوران نئی مسجد شامل کرنا عارضی طور پر بند ہے۔" : "Submissions are paused during maintenance.", true);
+      return;
+    }
     if (!user) {
       const signed = await handleGoogleSignIn();
       if (!signed) return;
     }
     setShowSubmitModal(true);
+  };
+
+  const handleOpenTimingRequest = async (masjid: Masjid) => {
+    if (fc.maintenanceMode) {
+      showToast(ur ? "مینٹیننس موڈ کے دوران اوقات تبدیلی کی درخواست بند ہے۔" : "Timing requests are paused during maintenance.", true);
+      return;
+    }
+    if (!user) {
+      const signed = await handleGoogleSignIn();
+      if (!signed) return;
+    }
+    setTimingRequestMasjid(masjid);
   };
 
   const handleChatPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -532,7 +765,7 @@ export default function App() {
         senderUid: user.uid,
         senderName,
         senderPhotoUrl: senderPhotoUrl || null,
-        senderRole: "member",
+        senderRole: senderRoleForSelectedGroup,
         text: trimmed.slice(0, 2000),
         imageUrl: chatImageUrl || null,
         pinned: false,
@@ -584,8 +817,21 @@ export default function App() {
     if (!primaryDownloadUrl) return;
     trackDownloadClick();
 
-    if (isPlayStoreOnly) {
+    const isCrossOrigin = (() => {
+      try {
+        return new URL(primaryDownloadUrl, window.location.href).origin !== window.location.origin;
+      } catch {
+        return true;
+      }
+    })();
+
+    if (isPlayStoreOnly || isCrossOrigin) {
       window.open(primaryDownloadUrl, "_blank", "noopener,noreferrer");
+      showToast(
+        ur
+          ? "📥 ڈاؤنلوڈ لنک نئے ٹیب میں کھل رہا ہے..."
+          : "📥 Opening Android app download link..."
+      );
       return;
     }
 
@@ -618,17 +864,26 @@ export default function App() {
       const nextSearch = params.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
       window.history.replaceState({}, "", nextUrl);
-      triggerDirectDownload();
+      setPendingDownloadPrompt(true);
     }
   }, [primaryDownloadUrl]);
 
   const copyDownloadLink = () => {
     if (!primaryDownloadUrl) return;
     const shareUrl = `${window.location.origin}/?download=apk`;
-    navigator.clipboard?.writeText(shareUrl).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2500);
-    });
+    if (!navigator.clipboard?.writeText) {
+      showToast(ur ? "لنک کاپی کرنے کی سہولت دستیاب نہیں ہے۔" : "Clipboard copy is unavailable in this browser.", true);
+      return;
+    }
+    navigator.clipboard
+      .writeText(shareUrl)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2500);
+      })
+      .catch(() => {
+        showToast(ur ? "لنک کاپی نہیں ہو سکا۔" : "Could not copy link to clipboard.", true);
+      });
   };
 
   if (!isFirebaseConfigured) {
@@ -655,7 +910,71 @@ export default function App() {
         </div>
       )}
 
-      {appUpdate.updateEnabled && (appUpdate.latestVersionCode ?? 1) > 1 && liveUpdateUrl && (
+      {fc.maintenanceMode && (
+        <div
+          className="announcement-bar"
+          style={{
+            background: "#991b1b",
+            color: "#ffffff",
+            borderBottom: "1px solid rgba(255,255,255,0.22)",
+          }}
+        >
+          <div className="announcement-inner">
+            <AlertTriangle size={16} />
+            <span>
+              {ur
+                ? fc.maintenanceMessageUr?.trim() ||
+                  fc.maintenanceMessageEn?.trim() ||
+                  "سسٹم مینٹیننس جاری ہے۔ کچھ فیچرز عارضی طور پر محدود ہیں۔"
+                : fc.maintenanceMessageEn?.trim() ||
+                  "System maintenance is underway. Some features may be temporarily unavailable."}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {pendingDownloadPrompt && primaryDownloadUrl && (
+        <div
+          className="announcement-bar"
+          style={{
+            background: "linear-gradient(90deg, #065f46, #047857)",
+            color: "#ffffff",
+            borderBottom: "1px solid rgba(255,255,255,0.2)",
+          }}
+        >
+          <div className="announcement-inner" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Download size={16} />
+              <strong>
+                {ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ تیار ہے:" : "Android App download is ready:"}
+              </strong>
+            </span>
+            <div style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn btn-gold btn-sm"
+                onClick={() => {
+                  triggerDirectDownload();
+                  setPendingDownloadPrompt(false);
+                }}
+              >
+                <Download size={14} />
+                {ur ? "ابھی ڈاؤنلوڈ کریں" : "Download Now"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ color: "#fff", borderColor: "rgba(255,255,255,0.4)" }}
+                onClick={() => setPendingDownloadPrompt(false)}
+              >
+                {ur ? "بند کریں" : "Dismiss"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {appUpdate.updateEnabled && (appUpdate.latestVersionCode ?? 1) >= 2 && liveUpdateUrl && (
         <div
           className="announcement-bar"
           style={{
@@ -704,7 +1023,7 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-            {primaryDownloadUrl && (
+            {fc.enableWebApkDownload && primaryDownloadUrl && (
               <button
                 type="button"
                 className="btn btn-gold btn-sm"
@@ -773,29 +1092,46 @@ export default function App() {
               { id: "masjids", label: ur ? "مساجد اور اوقات" : "Masjids", icon: <Building2 size={16} /> },
               { id: "quran", label: ur ? "قرآن پاک" : "Quran", icon: <BookOpen size={16} /> },
               { id: "duas", label: ur ? "مسنون دعائیں" : "Masnoon Duain", icon: <Heart size={16} /> },
-              { id: "tools", label: ur ? "قبلہ، تسبیح، ہجری" : "Tools", icon: <Compass size={16} /> },
+              { id: "qibla", label: ur ? "قبلہ کمپاس" : "Qibla", icon: <Compass size={16} /> },
+              { id: "tasbeeh", label: ur ? "تسبیح" : "Tasbeeh", icon: <CircleDot size={16} /> },
+              { id: "hijri", label: ur ? "ہجری کیلنڈر" : "Hijri Calendar", icon: <CalendarDays size={16} /> },
               { id: "ramadan", label: ur ? "رمضان کیلنڈر" : "Ramadan", icon: <Calendar size={16} /> },
               { id: "community", label: ur ? "کمیونٹی" : "Community", icon: <MessageSquare size={16} /> },
               { id: "announcements", label: ur ? "اعلانات" : "Announcements", icon: <Bell size={16} /> },
               { id: "about", label: ur ? "ہمارے بارے میں" : "About Us", icon: <Info size={16} /> },
               { id: "terms", label: ur ? "شرائط" : "Terms", icon: <FileText size={16} /> },
             ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`nav-tab ${tab === item.id ? "active" : ""}`}
-              onClick={() => setTab(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
+          )
+            .filter((item) => isTabEnabled(item.id))
+            .map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-tab ${tab === item.id ? "active" : ""}`}
+                onClick={() => setTab(item.id)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          {visibleCustomPages
+            .filter((p) => p.showInQuickServices !== false)
+            .map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`nav-tab ${tab === "custom_page" && selectedCustomPageId === p.id ? "active" : ""}`}
+                onClick={() => openCustomPage(p.id)}
+              >
+                <Sparkles size={16} />
+                <span>{ur && p.titleUr?.trim() ? p.titleUr : p.titleEn}</span>
+              </button>
+            ))}
         </div>
       </nav>
 
       <main className="main" style={{ flex: 1, width: "100%" }}>
-        <div key={tab} className="page-enter">
+        <div key={`${tab}_${selectedCustomPageId || ""}`} className="page-enter">
         {tab === "home" && (
           <>
             <section className="hero">
@@ -803,52 +1139,62 @@ export default function App() {
                 <h1>{brandName}</h1>
                 <p>{brandTagline}</p>
                 <div className="hero-actions">
-                  <button type="button" className="btn btn-gold" onClick={() => setTab("masjids")}>
-                    <Building2 size={17} /> {ur ? "قریبی مساجد دیکھیں" : "Explore Masjids"}
-                  </button>
-                  <button type="button" className="btn btn-outline-light" onClick={() => setTab("quran")}>
-                    <BookOpen size={17} /> {ur ? "قرآن پاک" : "Read Quran"}
-                  </button>
-                  <button type="button" className="btn btn-outline-light" onClick={() => setTab("duas")}>
-                    <Heart size={17} /> {ur ? "مسنون دعائیں" : "Masnoon Duain"}
-                  </button>
-                  <button type="button" className="btn btn-outline-light" onClick={() => setTab("community")}>
-                    <MessageSquare size={17} /> {ur ? "کمیونٹی" : "Community"}
-                  </button>
+                  {fc.enableMasjidDirectory && (
+                    <button type="button" className="btn btn-gold" onClick={() => setTab("masjids")}>
+                      <Building2 size={17} /> {ur ? "قریبی مساجد دیکھیں" : "Explore Masjids"}
+                    </button>
+                  )}
+                  {fc.enableQuran && (
+                    <button type="button" className="btn btn-outline-light" onClick={() => setTab("quran")}>
+                      <BookOpen size={17} /> {ur ? "قرآن پاک" : "Read Quran"}
+                    </button>
+                  )}
+                  {fc.enableMasnoonDuas && (
+                    <button type="button" className="btn btn-outline-light" onClick={() => setTab("duas")}>
+                      <Heart size={17} /> {ur ? "مسنون دعائیں" : "Masnoon Duain"}
+                    </button>
+                  )}
+                  {fc.enableCommunity && (
+                    <button type="button" className="btn btn-outline-light" onClick={() => setTab("community")}>
+                      <MessageSquare size={17} /> {ur ? "کمیونٹی" : "Community"}
+                    </button>
+                  )}
                 </div>
               </div>
 
-              <div className="download-card">
-                <h3>
-                  <Smartphone size={18} />
-                  {ur ? "اینڈرائیڈ ایپ حاصل کریں" : "Get the Android App"}
-                </h3>
-                <p>
-                  {ur
-                    ? "نماز کے الرٹس، قبلہ کمپاس، مکمل قرآن اور کمیونٹی گروپس کے لیے آفیشل اینڈرائیڈ ایپ ڈاؤنلوڈ کریں۔"
-                    : "Install the official Android app for prayer reminders, Qibla compass, Arabic Quran, and community updates."}
-                </p>
-                {primaryDownloadUrl ? (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn btn-gold btn-sm"
-                      onClick={triggerDirectDownload}
-                    >
-                      <Download size={15} /> {!isPlayStoreOnly ? (ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download Android App") : "Google Play"}
-                    </button>
-                    <button type="button" className="btn btn-outline-light btn-sm" onClick={copyDownloadLink}>
-                      <Copy size={14} /> {copied ? (ur ? "کاپی ہو گیا!" : "Copied!") : ur ? "لنک کاپی" : "Copy Link"}
-                    </button>
-                  </div>
-                ) : (
-                  <div style={{ fontSize: "0.82rem", color: "rgba(255,255,255,0.75)" }}>
+              {fc.enableWebApkDownload && (
+                <div className="download-card">
+                  <h3>
+                    <Smartphone size={18} />
+                    {ur ? "اینڈرائیڈ ایپ حاصل کریں" : "Get the Android App"}
+                  </h3>
+                  <p>
                     {ur
-                      ? "ڈاؤنلوڈ لنک سپر ایڈمن پینل سے جلد شامل کیا جائے گا۔"
-                      : "Official APK link will appear here once published by Super Admin."}
-                  </div>
-                )}
-              </div>
+                      ? "نماز کے الرٹس، قبلہ کمپاس، مکمل قرآن اور کمیونٹی گروپس کے لیے آفیشل اینڈرائیڈ ایپ ڈاؤنلوڈ کریں۔"
+                      : "Install the official Android app for prayer reminders, Qibla compass, Arabic Quran, and community updates."}
+                  </p>
+                  {primaryDownloadUrl ? (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn btn-gold btn-sm"
+                        onClick={triggerDirectDownload}
+                      >
+                        <Download size={15} /> {!isPlayStoreOnly ? (ur ? "اینڈرائیڈ ایپ ڈاؤنلوڈ" : "Download Android App") : "Google Play"}
+                      </button>
+                      <button type="button" className="btn btn-outline-light btn-sm" onClick={copyDownloadLink}>
+                        <Copy size={14} /> {copied ? (ur ? "کاپی ہو گیا!" : "Copied!") : ur ? "لنک کاپی" : "Copy Link"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: "0.82rem", color: "rgba(255,255,255,0.75)" }}>
+                      {ur
+                        ? "ڈاؤنلوڈ لنک سپر ایڈمن پینل سے جلد شامل کیا جائے گا۔"
+                        : "Official APK link will appear here once published by Super Admin."}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {banners.length > 0 && (
@@ -895,6 +1241,61 @@ export default function App() {
               </div>
             </section>
 
+            {displayedDefaultSchedule && (
+              <section className="card" style={{ marginTop: 18 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+                  <h2 className="section-title" style={{ margin: 0 }}>
+                    <Clock size={18} />{" "}
+                    {ur
+                      ? displayedDefaultSchedule.titleUr?.trim() || displayedDefaultSchedule.titleEn
+                      : displayedDefaultSchedule.titleEn}
+                  </h2>
+                  {defaultSchedules.length > 1 && (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {defaultSchedules.map((sched) => (
+                        <button
+                          key={sched.id}
+                          type="button"
+                          className={`btn btn-sm ${sched.id === displayedDefaultSchedule.id ? "btn-emerald" : "btn-outline"}`}
+                          onClick={() => setSelectedScheduleId(sched.id)}
+                        >
+                          {ur ? sched.titleUr?.trim() || sched.titleEn : sched.titleEn}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(105px, 1fr))", gap: 10 }}>
+                  {[
+                    { label: ur ? "فجر" : "Fajr", time: displayedDefaultSchedule.fajr },
+                    { label: ur ? "ظہر" : "Zuhr", time: displayedDefaultSchedule.zuhr },
+                    { label: ur ? "عصر" : "Asr", time: displayedDefaultSchedule.asr },
+                    { label: ur ? "مغرب" : "Maghrib", time: displayedDefaultSchedule.maghrib },
+                    { label: ur ? "عشاء" : "Isha", time: displayedDefaultSchedule.isha },
+                    ...(displayedDefaultSchedule.jummah
+                      ? [{ label: ur ? "جمعہ" : "Jummah", time: displayedDefaultSchedule.jummah }]
+                      : []),
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: 12,
+                        border: "1px solid var(--border)",
+                        background: "var(--surface-soft, rgba(6, 78, 59, 0.04))",
+                        textAlign: "center",
+                      }}
+                    >
+                      <div style={{ fontSize: "0.78rem", color: "var(--muted)", fontWeight: 600 }}>{item.label}</div>
+                      <div style={{ fontSize: "1.08rem", fontWeight: 700, color: "var(--emerald-900)", marginTop: 2 }}>
+                        {item.time}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {homeSections.length > 0 && (
               <section style={{ marginTop: 18 }}>
                 <div className="home-sections-grid">
@@ -910,6 +1311,47 @@ export default function App() {
                           <p style={{ margin: 0, color: "var(--muted)", whiteSpace: "pre-line", fontSize: "0.92rem" }}>
                             {secContent}
                           </p>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {visibleCustomPages.length > 0 && (
+              <section style={{ marginTop: 18 }}>
+                <h2 className="section-title">
+                  <Sparkles size={18} /> {ur ? "خصوصی فیچرز اور گائیڈز" : "More Features & Guides"}
+                </h2>
+                <div className="grid-2">
+                  {visibleCustomPages.map((p) => {
+                    const pTitle = ur && p.titleUr?.trim() ? p.titleUr : p.titleEn;
+                    const pSubtitle = ur && p.subtitleUr?.trim() ? p.subtitleUr : p.subtitleEn;
+                    const pImg = safeImage(p.imageUrl);
+                    return (
+                      <article key={p.id} className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                        {pImg && <img src={pImg} alt={pTitle} className="masjid-photo" style={{ marginBottom: 4 }} />}
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                          <span className="pill pill-emerald">
+                            <Sparkles size={12} /> {p.pageType.replace("_", " ").toUpperCase()}
+                          </span>
+                          {Array.isArray(p.items) && p.items.length > 0 && (
+                            <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                              {p.items.length} {ur ? "اشیاء" : "items"}
+                            </span>
+                          )}
+                        </div>
+                        <h3 style={{ margin: 0, color: "var(--emerald-950)" }}>{pTitle}</h3>
+                        {pSubtitle && <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.88rem" }}>{pSubtitle}</p>}
+                        <div style={{ marginTop: "auto", paddingTop: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-emerald btn-sm"
+                            onClick={() => openCustomPage(p.id)}
+                          >
+                            {ur ? "صفحہ کھولیں" : "Open Feature"}
+                          </button>
                         </div>
                       </article>
                     );
@@ -951,15 +1393,23 @@ export default function App() {
           </>
         )}
 
-        {tab === "masjids" && (
+        {tab === "masjids" && !fc.enableMasjidDirectory && (
+          <div className="card empty-state">
+            {ur ? "مساجد ڈائریکٹری عارضی طور پر بند ہے۔" : "Masjid Directory is temporarily paused by Super Admin."}
+          </div>
+        )}
+
+        {tab === "masjids" && fc.enableMasjidDirectory && (
           <>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
               <h2 className="section-title" style={{ margin: 0 }}>
                 <Building2 size={20} /> {ur ? "مساجد اور نماز کے اوقات" : "Approved Masjids & Prayer Timings"}
               </h2>
-              <button type="button" className="btn btn-gold btn-sm" onClick={handleOpenAddMasjid}>
-                <Plus size={16} /> {ur ? "نئی مسجد شامل کریں" : "Add Masjid"}
-              </button>
+              {fc.enableMasjidSubmission && !fc.maintenanceMode && (
+                <button type="button" className="btn btn-gold btn-sm" onClick={handleOpenAddMasjid}>
+                  <Plus size={16} /> {ur ? "نئی مسجد شامل کریں" : "Add Masjid"}
+                </button>
+              )}
             </div>
 
             {areas.length > 0 && (
@@ -1028,7 +1478,7 @@ export default function App() {
                     { key: "maghrib", label: ur ? "مغرب" : "Maghrib", time: m.maghrib },
                     { key: "isha", label: ur ? "عشاء" : "Isha", time: m.isha },
                   ];
-                  const dirUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${m.latitude},${m.longitude}`)}`;
+                  const dirUrl = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(String(m.latitude))}&mlon=${encodeURIComponent(String(m.longitude))}#map=16/${encodeURIComponent(String(m.latitude))}/${encodeURIComponent(String(m.longitude))}`;
                   return (
                     <article key={m.id} className="masjid-arch-card">
                       <div className="masjid-arch-hero">
@@ -1078,15 +1528,26 @@ export default function App() {
                           <span className="masjid-jummah-chip">
                             {ur ? "جمعہ:" : "Jummah:"} <strong>{m.jummah || "—"}</strong>
                           </span>
-                          <a
-                            href={dirUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-emerald btn-sm"
-                            onClick={() => void trackAnalyticsIncrements(db, { directionsClicks: 1 })}
-                          >
-                            <Navigation size={13} /> {ur ? "راستہ دیکھیں" : "Directions"}
-                          </a>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            {fc.enableTimingRequests && !fc.maintenanceMode && (
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() => void handleOpenTimingRequest(m)}
+                              >
+                                <Clock size={13} /> {ur ? "اوقات تبدیل کریں" : "Suggest Timings"}
+                              </button>
+                            )}
+                            <a
+                              href={dirUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-emerald btn-sm"
+                              onClick={() => void trackAnalyticsIncrements(db, { directionsClicks: 1 })}
+                            >
+                              <Navigation size={13} /> {ur ? "راستہ دیکھیں" : "Directions"}
+                            </a>
+                          </div>
                         </div>
                       </div>
                     </article>
@@ -1098,24 +1559,70 @@ export default function App() {
         )}
 
         {tab === "quran" && (
-          <QuranTab
-            ur={ur}
-            libraryItems={libraryItems.filter(
-              (item) => item.category === "quran_arabic" || item.category === "quran_translation"
-            )}
-          />
+          fc.enableQuran ? (
+            <QuranTab
+              ur={ur}
+              libraryItems={libraryItems.filter(
+                (item) => item.category === "quran_arabic" || item.category === "quran_translation"
+              )}
+            />
+          ) : (
+            <div className="card empty-state">
+              {ur ? "قرآن سیکشن عارضی طور پر بند ہے۔" : "Quran section is temporarily paused by Super Admin."}
+            </div>
+          )
         )}
 
         {tab === "duas" && (
-          <DuasTab
-            items={libraryItems.filter((item) => item.category === "masnoon_duain")}
-            ur={ur}
-          />
+          fc.enableMasnoonDuas ? (
+            <DuasTab
+              items={libraryItems.filter((item) => item.category === "masnoon_duain")}
+              ur={ur}
+            />
+          ) : (
+            <div className="card empty-state">
+              {ur ? "مسنون دعائیں عارضی طور پر بند ہیں۔" : "Masnoon Duain is temporarily paused by Super Admin."}
+            </div>
+          )
         )}
 
-        {tab === "tools" && <ToolsTab ur={ur} globalHijriOffset={globalHijriOffset} />}
+        {tab === "qibla" && (
+          fc.enableQibla ? (
+            <QiblaTab ur={ur} />
+          ) : (
+            <div className="card empty-state">
+              {ur ? "قبلہ کمپاس عارضی طور پر بند ہے۔" : "Qibla compass is temporarily paused by Super Admin."}
+            </div>
+          )
+        )}
 
-        {tab === "ramadan" && (
+        {tab === "tasbeeh" && (
+          fc.enableTasbeeh ? (
+            <TasbeehTab ur={ur} zikrs={tasbeehZikrs} />
+          ) : (
+            <div className="card empty-state">
+              {ur ? "تسبیح کاؤنٹر عارضی طور پر بند ہے۔" : "Tasbeeh counter is temporarily paused by Super Admin."}
+            </div>
+          )
+        )}
+
+        {tab === "hijri" && (
+          fc.enableHijriCalendar ? (
+            <HijriCalendarTab ur={ur} globalHijriOffset={globalHijriOffset} />
+          ) : (
+            <div className="card empty-state">
+              {ur ? "ہجری کیلنڈر عارضی طور پر بند ہے۔" : "Hijri calendar is temporarily paused by Super Admin."}
+            </div>
+          )
+        )}
+
+        {tab === "ramadan" && !fc.enableRamadanCalendar && (
+          <div className="card empty-state">
+            {ur ? "رمضان کیلنڈر عارضی طور پر بند ہے۔" : "Ramadan calendar is temporarily paused by Super Admin."}
+          </div>
+        )}
+
+        {tab === "ramadan" && fc.enableRamadanCalendar && (
           <>
             <h2 className="section-title">
               <Calendar size={20} /> {ur ? "رمضان کیلنڈر" : "Approved Ramadan Calendars"}
@@ -1168,7 +1675,13 @@ export default function App() {
           </>
         )}
 
-        {tab === "community" && (
+        {tab === "community" && !fc.enableCommunity && (
+          <div className="card empty-state">
+            {ur ? "کمیونٹی گروپس عارضی طور پر بند ہیں۔" : "Community groups are temporarily paused by Super Admin."}
+          </div>
+        )}
+
+        {tab === "community" && fc.enableCommunity && (
           <>
             <h2 className="section-title">
               <MessageSquare size={20} /> {ur ? "کمیونٹی گروپس" : "Community Groups"}
@@ -1241,7 +1754,13 @@ export default function App() {
                   )}
 
                   {selectedGroup && (
-                    canSendInSelectedGroup ? (
+                    fc.maintenanceMode ? (
+                      <div style={{ marginTop: 12, fontSize: "0.84rem", color: "#991b1b", fontWeight: 600 }}>
+                        {ur
+                          ? "مینٹیننس موڈ کے دوران نئے پیغامات بھیجنا عارضی طور پر بند ہے۔"
+                          : "Sending new community messages is paused during maintenance."}
+                      </div>
+                    ) : canSendInSelectedGroup ? (
                       <form className="chat-composer" onSubmit={handleSendChatMessage}>
                         {chatImageUrl && (
                           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1355,6 +1874,15 @@ export default function App() {
             sections={termsSections}
           />
         )}
+
+        {tab === "custom_page" && (
+          <CustomPageTab
+            key={activeCustomPage?.id || "none"}
+            page={activeCustomPage}
+            ur={ur}
+            onBack={() => setTab("home")}
+          />
+        )}
         </div>
       </main>
 
@@ -1402,7 +1930,7 @@ export default function App() {
             <a href={areaAdminUrl} target="_blank" rel="noopener noreferrer">
               {ur ? "ایریا ایڈمن لاگ ان" : "Area Admin Login"}
             </a>
-            {primaryDownloadUrl && (
+            {fc.enableWebApkDownload && primaryDownloadUrl && (
               <button
                 type="button"
                 onClick={triggerDirectDownload}
@@ -1415,12 +1943,23 @@ export default function App() {
         </div>
       </footer>
 
-      {showSubmitModal && user && (
+      {showSubmitModal && user && fc.enableMasjidSubmission && !fc.maintenanceMode && (
         <SubmitMasjidModal
           userId={user.uid}
           areas={areas}
+          defaultSchedule={primaryDefaultSchedule}
           ur={ur}
           onClose={() => setShowSubmitModal(false)}
+          onSubmitted={(msg) => showToast(msg)}
+        />
+      )}
+
+      {timingRequestMasjid && user && fc.enableTimingRequests && !fc.maintenanceMode && (
+        <TimingRequestModal
+          userId={user.uid}
+          masjid={timingRequestMasjid}
+          ur={ur}
+          onClose={() => setTimingRequestMasjid(null)}
           onSubmitted={(msg) => showToast(msg)}
         />
       )}

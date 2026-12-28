@@ -6,10 +6,12 @@ import {
   signOut,
   User,
 } from "firebase/auth";
-import { addDoc, collection, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, where, writeBatch } from "firebase/firestore";
+import { addDoc, collection, doc, getDocs, onSnapshot, query, serverTimestamp, where, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
   BarChart3,
+  Bell,
+  BookOpenCheck,
   Building2,
   Calendar,
   Clock,
@@ -27,12 +29,14 @@ import {
   Menu,
   MessageSquare,
   ShieldOff,
+  Sparkles,
   X,
 } from "lucide-react";
 import { ActivationScreen } from "./ActivationScreen";
 import { ActivityHistoryModule, AreaInfoModule, MasjidDetailsModule, ReportsModule } from "./AreaModules";
 import { DashboardOverview, NewMasjidsModule, TimingApprovalsModule } from "./components/ApprovalsModules";
 import { CommunityPanel } from "./components/CommunityPanel";
+import { AreaCustomModuleView, AreaLibraryModule, AreaNoticesModule } from "./components/DynamicAreaControls";
 import { RamadanModule } from "./components/RamadanModule";
 import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError } from "./firebase";
 import { STRINGS } from "./i18n";
@@ -44,14 +48,19 @@ import type {
   BrandingSettings,
   CommunityGroupRecord,
   CommunityRecord,
+  CustomPageRecord,
+  DefaultPrayerSchedule,
+  IslamicLibraryItem,
   Language,
   LiveBannerRecord,
   Masjid,
   MasjidSubmission,
   RamadanCalendar,
   RamadanCalendarVersion,
+  SystemNotificationRecord,
   TimingRequest,
 } from "./types";
+import { applyCachedBrowserIcons, cacheAndApplyBrowserIcons, resolveWebAppIcon } from "./utils/brandIcons";
 import { applyThemeTemplate } from "./utils/themeTemplates";
 
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -59,9 +68,11 @@ const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
 const AA_SESSION_KEY = "ghousiya_aa_session_start";
 const LANG_KEY = "ghousiya_aa_lang";
 const AA_THEME_KEY = "ghousiya_aa_theme_id";
+const ICON_CACHE_PREFIX = "ghousiya_aa";
 const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 applyThemeTemplate(typeof window !== "undefined" ? localStorage.getItem(AA_THEME_KEY) : null);
+applyCachedBrowserIcons(ICON_CACHE_PREFIX);
 
 const cleanTime = (val: string | null | undefined, fallback: string) =>
   val && TIME_REGEX.test(val.trim()) ? val.trim() : fallback;
@@ -110,6 +121,11 @@ export default function App() {
   const [liveBanners, setLiveBanners] = useState<LiveBannerRecord[]>([]);
   const [communities, setCommunities] = useState<CommunityRecord[]>([]);
   const [communityGroups, setCommunityGroups] = useState<CommunityGroupRecord[]>([]);
+  const [defaultSchedules, setDefaultSchedules] = useState<DefaultPrayerSchedule[]>([]);
+  const [areaNotices, setAreaNotices] = useState<SystemNotificationRecord[]>([]);
+  const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
+  const [customPages, setCustomPages] = useState<CustomPageRecord[]>([]);
+  const [selectedCustomPageId, setSelectedCustomPageId] = useState<string | null>(null);
   const [branding, setBranding] = useState<BrandingSettings>({});
 
   useEffect(() => {
@@ -137,6 +153,10 @@ export default function App() {
     }
   }, [branding.themeTemplateId, branding.areaAdminThemeId]);
 
+  useEffect(() => {
+    cacheAndApplyBrowserIcons(ICON_CACHE_PREFIX, branding);
+  }, [branding.faviconUrl, branding.webAppIconUrl, branding.logoUrl]);
+
   const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
 
   const notify = (msg: string, isError = false) => {
@@ -162,6 +182,7 @@ export default function App() {
         setRamadanVersions([]);
         setAssignedArea(null);
         setRecentLogs([]);
+        setDefaultSchedules([]);
       } else {
         if (!sessionStorage.getItem(AA_SESSION_KEY)) {
           sessionStorage.setItem(AA_SESSION_KEY, String(Date.now()));
@@ -247,20 +268,54 @@ export default function App() {
     if (profile.canViewActivityHistory) {
       list.push({ id: "activity", label: t.navActivity, icon: <History size={17} /> });
     }
-    list.push({
-      id: "community",
-      label: lang === "ur" ? "کمیونٹی" : "Community",
-      icon: <MessageSquare size={17} />,
-    });
+    if (profile.canPublishAreaNotices) {
+      list.push({ id: "area_notices", label: lang === "ur" ? "علاقائی نوٹس" : "Area Notices", icon: <Bell size={17} /> });
+    }
+    if (profile.canManageAreaLibrary) {
+      list.push({ id: "area_library", label: lang === "ur" ? "دعائیں و لائبریری" : "Duas & Library", icon: <BookOpenCheck size={17} /> });
+    }
+    const isCommunityModerator =
+      Boolean(profile.canModerateCommunity) ||
+      communities.some((c) => (c.adminUids || []).includes(profile.userId)) ||
+      communityGroups.some((g) => (g.adminUids || []).includes(profile.userId));
+    if (isCommunityModerator) {
+      list.push({
+        id: "community",
+        label: lang === "ur" ? "کمیونٹی" : "Community",
+        icon: <MessageSquare size={17} />,
+      });
+    }
     return list;
-  }, [isAuthorizedAdmin, profile, submissions, timingRequests, t, lang]);
+  }, [isAuthorizedAdmin, profile, submissions, timingRequests, communities, communityGroups, t, lang]);
+
+  const visibleCustomPages = useMemo(() => {
+    if (!isAuthorizedAdmin || !profile) return [];
+    const granted = Array.isArray(profile.customControls) ? profile.customControls : [];
+    return customPages.filter(
+      (p) =>
+        p.active &&
+        (p.target === "all" || p.target === "area_admins") &&
+        (!p.requiresAdminControl || granted.includes(p.id))
+    );
+  }, [isAuthorizedAdmin, profile, customPages]);
+
+  const activeCustomPage = useMemo(
+    () => visibleCustomPages.find((p) => p.id === selectedCustomPageId) || null,
+    [visibleCustomPages, selectedCustomPageId]
+  );
 
   useEffect(() => {
     const allowedIds = navItems.map((n) => n.id);
+    if (activeTab === "custom_page") {
+      if (!activeCustomPage && allowedIds.length > 0) {
+        setActiveTab(allowedIds[0]);
+      }
+      return;
+    }
     if (allowedIds.length > 0 && !allowedIds.includes(activeTab)) {
       setActiveTab(allowedIds[0]);
     }
-  }, [navItems, activeTab]);
+  }, [navItems, activeTab, activeCustomPage]);
 
   // Subscribe ONLY to explicitly granted permissions inside assigned areaId
   useEffect(() => {
@@ -275,9 +330,25 @@ export default function App() {
       setLiveBanners([]);
       setCommunities([]);
       setCommunityGroups([]);
+      setAreaNotices([]);
+      setLibraryItems([]);
+      setCustomPages([]);
       return;
     }
     const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, "default_prayer_times"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<DefaultPrayerSchedule, "id">) }))
+            .sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || (a.order ?? 0) - (b.order ?? 0));
+          setDefaultSchedules(rows);
+        },
+        () => setDefaultSchedules([])
+      )
+    );
 
     unsubs.push(
       onSnapshot(
@@ -394,11 +465,11 @@ export default function App() {
         }
         try {
           const snap = await getDocs(
-            query(collection(currentDb, "audit_logs"), where("areaId", "==", areaIdVal), orderBy("createdAt", "desc"), limit(50))
+            query(collection(currentDb, "audit_logs"), where("areaId", "==", areaIdVal))
           );
           if (!cancelled) {
-            setRecentLogs(
-              snap.docs.map((d) => {
+            const rows: AreaActivityLog[] = snap.docs
+              .map((d) => {
                 const data = d.data();
                 return {
                   id: d.id,
@@ -412,7 +483,9 @@ export default function App() {
                   createdAt: tsToIso(data.createdAt),
                 };
               })
-            );
+              .sort((a, b) => (b.createdAt ? Date.parse(b.createdAt) : 0) - (a.createdAt ? Date.parse(a.createdAt) : 0))
+              .slice(0, 50);
+            setRecentLogs(rows);
           }
         } catch {
           if (!cancelled) setRecentLogs([]);
@@ -421,6 +494,53 @@ export default function App() {
       void loadLogs();
     } else {
       setRecentLogs([]);
+    }
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, "custom_pages"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<CustomPageRecord, "id">) }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          setCustomPages(rows);
+        },
+        () => setCustomPages([])
+      )
+    );
+
+    if (profile.canPublishAreaNotices) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, "system_notifications"), where("areaId", "==", profile.areaId)),
+          (s) => {
+            const rows = s.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<SystemNotificationRecord, "id">) }))
+              .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+            setAreaNotices(rows);
+          },
+          () => setAreaNotices([])
+        )
+      );
+    } else {
+      setAreaNotices([]);
+    }
+
+    if (profile.canManageAreaLibrary) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, "islamic_library"),
+          (s) => {
+            const rows = s.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<IslamicLibraryItem, "id">) }))
+              .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+            setLibraryItems(rows);
+          },
+          () => setLibraryItems([])
+        )
+      );
+    } else {
+      setLibraryItems([]);
     }
 
     return () => {
@@ -528,6 +648,7 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
         if (decision === "approved") {
+          const fallbackSched = defaultSchedules.find((s) => s.active && s.isDefault) || defaultSchedules.find((s) => s.active) || null;
           const newMasjid: Record<string, unknown> = {
             name: sub.name,
             areaId: sub.areaId,
@@ -535,19 +656,22 @@ export default function App() {
             address: sub.address,
             latitude: sub.latitude,
             longitude: sub.longitude,
-            fajr: cleanTime(sub.fajr, "05:30"),
-            zuhr: cleanTime(sub.zuhr, "13:15"),
-            asr: cleanTime(sub.asr, "16:45"),
-            maghrib: cleanTime(sub.maghrib, "18:05"),
-            isha: cleanTime(sub.isha, "19:45"),
+            fajr: cleanTime(sub.fajr, fallbackSched?.fajr || "05:15"),
+            zuhr: cleanTime(sub.zuhr, fallbackSched?.zuhr || "13:15"),
+            asr: cleanTime(sub.asr, fallbackSched?.asr || "16:45"),
+            maghrib: cleanTime(sub.maghrib, fallbackSched?.maghrib || "18:05"),
+            isha: cleanTime(sub.isha, fallbackSched?.isha || "19:45"),
             status: "approved",
             submittedBy: sub.userId || currentUser.uid,
             approvedBy: currentUser.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           };
+          const fallbackJummah = fallbackSched?.jummah && TIME_REGEX.test(fallbackSched.jummah.trim()) ? fallbackSched.jummah.trim() : null;
           if (sub.jummah && TIME_REGEX.test(sub.jummah.trim())) {
             newMasjid.jummah = sub.jummah.trim();
+          } else if (fallbackJummah) {
+            newMasjid.jummah = fallbackJummah;
           }
           if (sub.photoUrl) {
             newMasjid.photoUrl = sub.photoUrl;
@@ -610,6 +734,9 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
         if (decision === "approved") {
+          if (!areaMasjids.some((m) => m.id === req.masjidId)) {
+            throw new Error("Target masjid no longer exists in approved masjids.");
+          }
           const updateMasjid: Record<string, unknown> = {
             fajr: req.fajr,
             zuhr: req.zuhr,
@@ -788,14 +915,15 @@ export default function App() {
     );
   }
 
-  const currentNavLabel = navItems.find((n) => n.id === activeTab)?.label || t.navDashboard;
+  const currentNavLabel =
+    activeTab === "custom_page" && activeCustomPage
+      ? lang === "ur" && activeCustomPage.titleUr
+        ? activeCustomPage.titleUr
+        : activeCustomPage.titleEn
+      : navItems.find((n) => n.id === activeTab)?.label || t.navDashboard;
   const brandName = branding.appName?.trim() || t.brandTitle;
   const brandTagline = branding.tagline?.trim() || t.panelTitle;
-  const brandLogo =
-    branding.logoUrl?.trim() &&
-    (branding.logoUrl.startsWith("https://") || branding.logoUrl.startsWith("data:image/"))
-      ? branding.logoUrl.trim()
-      : null;
+  const brandLogo = resolveWebAppIcon(branding);
   const downloadAppUrl =
     (branding.androidApkUrl?.trim().startsWith("https://") ? branding.androidApkUrl.trim() : null) ||
     (branding.playStoreUrl?.trim().startsWith("https://") ? branding.playStoreUrl.trim() : null);
@@ -848,6 +976,22 @@ export default function App() {
                 <span>{item.label}</span>
               </span>
               {item.badge && item.badge > 0 ? <span className="tab-count">{item.badge}</span> : null}
+            </button>
+          ))}
+          {visibleCustomPages.map((page) => (
+            <button
+              key={`cp_${page.id}`}
+              type="button"
+              className={`nav-item ${activeTab === "custom_page" && selectedCustomPageId === page.id ? "active" : ""}`}
+              onClick={() => {
+                setSelectedCustomPageId(page.id);
+                selectTab("custom_page");
+              }}
+            >
+              <span className="nav-item-main">
+                <Sparkles size={17} />
+                <span>{lang === "ur" && page.titleUr ? page.titleUr : page.titleEn}</span>
+              </span>
             </button>
           ))}
         </nav>
@@ -988,7 +1132,7 @@ export default function App() {
                         <a
                           href={safeLink}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="btn btn-sm"
                           style={{
                             background: "#F59E0B",
@@ -1013,7 +1157,10 @@ export default function App() {
             </section>
           )}
 
-          <div key={activeTab} className="page-enter">
+          <div
+            key={activeTab === "custom_page" ? `custom_${selectedCustomPageId || ""}` : activeTab}
+            className="page-enter"
+          >
           {activeTab === "dashboard" && (
             <DashboardOverview
               profile={profile}
@@ -1023,6 +1170,7 @@ export default function App() {
               timingRequests={timingRequests}
               ramadanCalendars={ramadanCalendars}
               recentLogs={recentLogs}
+              onNotify={notify}
               t={t}
             />
           )}
@@ -1037,6 +1185,7 @@ export default function App() {
               noteById={noteById}
               onNoteChange={updateNote}
               onReview={reviewMasjid}
+              onNotify={notify}
               t={t}
             />
           )}
@@ -1088,7 +1237,19 @@ export default function App() {
             <ActivityHistoryModule areaId={profile.areaId} t={t} />
           )}
 
-          {activeTab === "community" && (
+          {activeTab === "area_notices" && profile.canPublishAreaNotices && (
+            <AreaNoticesModule profile={profile} notices={areaNotices} lang={lang} onNotify={notify} />
+          )}
+
+          {activeTab === "area_library" && profile.canManageAreaLibrary && (
+            <AreaLibraryModule profile={profile} items={libraryItems} lang={lang} onNotify={notify} />
+          )}
+
+          {activeTab === "custom_page" && activeCustomPage && (
+            <AreaCustomModuleView key={activeCustomPage.id} page={activeCustomPage} lang={lang} />
+          )}
+
+          {activeTab === "community" && navItems.some((n) => n.id === "community") && (
             <CommunityPanel
               profile={profile}
               communities={communities}

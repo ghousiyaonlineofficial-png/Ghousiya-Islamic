@@ -1,11 +1,14 @@
 import { FormEvent, useEffect, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc } from "firebase/firestore";
 import {
+  AppWindow,
   Copy,
+  CopyCheck,
   Download,
   ExternalLink,
   Globe,
   ImagePlus,
+  LayoutGrid,
   Palette,
   RotateCcw,
   Save,
@@ -14,6 +17,7 @@ import {
 } from "lucide-react";
 import { db } from "../firebase";
 import type { BrandingSettings } from "../types";
+import { safeIconUrl } from "../utils/brandIcons";
 import { extractDriveFileId, toDriveDownloadUrl } from "../utils/driveUrl";
 import { uploadImage } from "../utils/imageUpload";
 import { AboutUsManager } from "./AboutUsManager";
@@ -25,12 +29,197 @@ interface BrandingViewProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
+type IconSlot = "logoUrl" | "mobileIconUrl" | "webAppIconUrl" | "faviconUrl";
+
 const isSafeHttps = (url: string) => !url.trim() || url.trim().startsWith("https://");
+const isSafeImageOrEmpty = (url: string | null) =>
+  !url || !url.trim() || url.trim().startsWith("https://") || url.trim().startsWith("data:image/");
+
+const normalizeIconInput = (rawInput: string): string | null => {
+  const raw = rawInput.trim();
+  if (!raw) return null;
+  if (extractDriveFileId(raw)) {
+    return toDriveDownloadUrl(raw) || raw;
+  }
+  return raw;
+};
+
+interface IconSlotCardProps {
+  title: string;
+  subtitle: string;
+  badgeActive: string;
+  badgeFallback: string;
+  value: string | null;
+  fallbackValue: string | null;
+  uploading: boolean;
+  onUpload: (file: File) => void;
+  onChangeUrl: (next: string | null) => void;
+  onClear: () => void;
+  onApplyToAll?: () => void;
+  previewShape?: "squircle" | "circle" | "favicon";
+  note?: string;
+}
+
+function IconSlotCard({
+  title,
+  subtitle,
+  badgeActive,
+  badgeFallback,
+  value,
+  fallbackValue,
+  uploading,
+  onUpload,
+  onChangeUrl,
+  onClear,
+  onApplyToAll,
+  previewShape = "squircle",
+  note,
+}: IconSlotCardProps) {
+  const effectivePreview = safeIconUrl(value) || safeIconUrl(fallbackValue);
+  const borderRadius = previewShape === "circle" ? "999px" : previewShape === "favicon" ? 8 : 16;
+  const previewSize = previewShape === "favicon" ? 40 : 60;
+
+  return (
+    <div
+      style={{
+        padding: 14,
+        borderRadius: 12,
+        background: "#F8FAFC",
+        border: "1px solid rgba(15,23,42,0.09)",
+        display: "grid",
+        gap: 10,
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 14, color: "#0F172A" }}>{title}</div>
+          <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>{subtitle}</div>
+        </div>
+        <span
+          style={{
+            fontSize: 11,
+            padding: "3px 8px",
+            borderRadius: 8,
+            background: value ? "#DCFCE7" : "#FEF3C7",
+            color: value ? "#166534" : "#92400E",
+            fontWeight: 700,
+          }}
+        >
+          {value ? badgeActive : badgeFallback}
+        </span>
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+        <div
+          style={{
+            width: 64,
+            height: 64,
+            borderRadius: 14,
+            background: "#fff",
+            border: "1px solid rgba(15,23,42,0.1)",
+            display: "grid",
+            placeItems: "center",
+            flexShrink: 0,
+          }}
+        >
+          {effectivePreview ? (
+            <img
+              src={effectivePreview}
+              alt={title}
+              style={{
+                width: previewSize,
+                height: previewSize,
+                borderRadius,
+                objectFit: "cover",
+                border: "2px solid #D4AF37",
+                opacity: value ? 1 : 0.72,
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                width: previewSize,
+                height: previewSize,
+                borderRadius,
+                background: "linear-gradient(135deg, #064E3B, #022C22)",
+                color: "#FCD34D",
+                display: "grid",
+                placeItems: "center",
+                fontWeight: 800,
+                fontSize: previewShape === "favicon" ? 16 : 20,
+                border: "2px solid #D4AF37",
+              }}
+            >
+              GI
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 7, flex: 1, minWidth: 220 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <label className="btn btn-primary btn-sm" style={{ cursor: "pointer" }}>
+              <ImagePlus size={14} /> {uploading ? "Uploading..." : value ? "Change" : "Upload"}
+              <input
+                type="file"
+                accept="image/*"
+                hidden
+                disabled={uploading}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onUpload(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {onApplyToAll && effectivePreview && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={onApplyToAll}
+                title="Copy this icon to Android, Web App & Browser Tab"
+              >
+                <CopyCheck size={14} /> Use on All 3
+              </button>
+            )}
+            {value && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ color: "#DC2626", borderColor: "#FCA5A5" }}
+                onClick={onClear}
+              >
+                <Trash2 size={13} /> Remove
+              </button>
+            )}
+          </div>
+          <input
+            type="text"
+            placeholder="Or paste HTTPS Image URL / Google Drive link"
+            value={value || ""}
+            onChange={(e) => onChangeUrl(normalizeIconInput(e.target.value))}
+            style={{
+              fontSize: 12,
+              padding: "6px 9px",
+              borderRadius: 8,
+              border: "1px solid #CBD5E1",
+              width: "100%",
+              background: "#fff",
+            }}
+          />
+          {note && <span style={{ fontSize: 11, color: "#64748B", lineHeight: 1.4 }}>{note}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function BrandingView({ branding, actorUid, actorEmail, onNotify }: BrandingViewProps) {
   const [appName, setAppName] = useState(branding.appName || "Ghousiya Islamic");
   const [tagline, setTagline] = useState(branding.tagline || "Islamic Community & Masjid Management");
   const [logoUrl, setLogoUrl] = useState<string | null>(branding.logoUrl || null);
+  const [mobileIconUrl, setMobileIconUrl] = useState<string | null>(branding.mobileIconUrl || null);
+  const [webAppIconUrl, setWebAppIconUrl] = useState<string | null>(branding.webAppIconUrl || null);
+  const [faviconUrl, setFaviconUrl] = useState<string | null>(branding.faviconUrl || null);
   const [supportEmail, setSupportEmail] = useState(branding.supportEmail || "");
   const [supportPhone, setSupportPhone] = useState(branding.supportPhone || "");
   const [websiteUrl, setWebsiteUrl] = useState(branding.websiteUrl || "");
@@ -42,13 +231,16 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
   const [termsUrl, setTermsUrl] = useState(branding.termsUrl || "");
   const [privacyUrl, setPrivacyUrl] = useState(branding.privacyUrl || "");
   const [announcementBarText, setAnnouncementBarText] = useState(branding.announcementBarText || "");
-  const [uploading, setUploading] = useState(false);
+  const [uploadingSlot, setUploadingSlot] = useState<IconSlot | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setAppName(branding.appName || "Ghousiya Islamic");
     setTagline(branding.tagline || "Islamic Community & Masjid Management");
     setLogoUrl(branding.logoUrl || null);
+    setMobileIconUrl(branding.mobileIconUrl || null);
+    setWebAppIconUrl(branding.webAppIconUrl || null);
+    setFaviconUrl(branding.faviconUrl || null);
     setSupportEmail(branding.supportEmail || "");
     setSupportPhone(branding.supportPhone || "");
     setWebsiteUrl(branding.websiteUrl || "");
@@ -62,19 +254,33 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
     setAnnouncementBarText(branding.announcementBarText || "");
   }, [branding]);
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
+  const handleSlotUpload = async (slot: IconSlot, file: File) => {
+    setUploadingSlot(slot);
     try {
-      const url = await uploadImage(file, 512);
-      setLogoUrl(url);
-      onNotify("Logo uploaded! Click Save Branding to apply everywhere.");
+      const isFavicon = slot === "faviconUrl";
+      const url = await uploadImage(file, isFavicon ? 128 : 384, isFavicon ? 60000 : 160000);
+      if (slot === "logoUrl") setLogoUrl(url);
+      else if (slot === "mobileIconUrl") setMobileIconUrl(url);
+      else if (slot === "webAppIconUrl") setWebAppIconUrl(url);
+      else setFaviconUrl(url);
+      onNotify("Icon uploaded! Click Save Branding to apply live.");
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : "Failed to upload logo", true);
+      onNotify(err instanceof Error ? err.message : "Failed to upload icon", true);
     } finally {
-      setUploading(false);
+      setUploadingSlot(null);
     }
+  };
+
+  const applyIconToAllThree = (sourceUrl: string | null) => {
+    const clean = safeIconUrl(sourceUrl);
+    if (!clean) {
+      onNotify("Please upload or paste a valid https:// icon first.", true);
+      return;
+    }
+    setMobileIconUrl(clean);
+    setWebAppIconUrl(clean);
+    setFaviconUrl(clean);
+    onNotify("Copied to Android Mobile, Web App & Browser Tab icons! Click Save Branding.");
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -93,12 +299,25 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
       onNotify("All website, admin, download & legal URLs must start with https://", true);
       return;
     }
+    if (
+      !isSafeImageOrEmpty(logoUrl) ||
+      !isSafeImageOrEmpty(mobileIconUrl) ||
+      !isSafeImageOrEmpty(webAppIconUrl) ||
+      !isSafeImageOrEmpty(faviconUrl)
+    ) {
+      onNotify("All icon URLs must start with https:// or be an uploaded image.", true);
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         appName: appName.trim().slice(0, 80) || "Ghousiya Islamic",
         tagline: tagline.trim().slice(0, 160) || null,
-        logoUrl: logoUrl || null,
+        logoUrl: logoUrl?.trim() || null,
+        mobileIconUrl: mobileIconUrl?.trim() || null,
+        webAppIconUrl: webAppIconUrl?.trim() || null,
+        faviconUrl: faviconUrl?.trim() || null,
         supportEmail: supportEmail.trim().slice(0, 160) || null,
         supportPhone: supportPhone.trim().slice(0, 40) || null,
         websiteUrl: websiteUrl.trim().slice(0, 300) || null,
@@ -121,10 +340,10 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
         action: "UPDATE_BRANDING",
         targetCollection: "app_settings",
         targetId: "branding",
-        summary: `Updated platform branding & download links (${payload.appName})`,
+        summary: `Updated platform branding & icons (${payload.appName})`,
         createdAt: serverTimestamp(),
       }).catch(() => {});
-      onNotify("Branding, logo, and download links updated live across all apps & panels!");
+      onNotify("Branding, mobile icon, web icon & browser tab icon updated live across all platforms!");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to save branding", true);
     } finally {
@@ -134,11 +353,11 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
 
   const handleReset = async () => {
     if (!db) return;
-    if (!window.confirm("Reset all branding, logo, and links back to defaults?")) return;
+    if (!window.confirm("Reset all branding, icons, and links back to defaults?")) return;
     setSaving(true);
     try {
       await deleteDoc(doc(db, "app_settings", "branding"));
-      onNotify("Branding reset to default.");
+      onNotify("Branding & all icons reset to defaults.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to reset branding", true);
     } finally {
@@ -154,6 +373,10 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
     }
   };
 
+  const previewMobileIcon = safeIconUrl(mobileIconUrl) || safeIconUrl(logoUrl);
+  const previewWebIcon = safeIconUrl(webAppIconUrl) || safeIconUrl(logoUrl);
+  const previewFavicon = safeIconUrl(faviconUrl) || safeIconUrl(webAppIconUrl) || safeIconUrl(logoUrl);
+
   const apkDriveId = extractDriveFileId(androidApkUrl);
   const apkDirectDownloadUrl = apkDriveId ? toDriveDownloadUrl(androidApkUrl) : "";
   const activeDownloadLink =
@@ -163,73 +386,79 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <div className="page-header">
         <h1 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Palette size={24} /> Branding, Logo &amp; App Download Links
+          <Palette size={24} /> Branding, App Icons &amp; Download Links
         </h1>
         <p className="muted">
-          App ka naam, logo, tagline, announcement bar, Android APK download link, Play Store link, aur Web App URL yahan se ek jagah control karein.
+          Android mobile app icon, Web app icon, Browser tab icon (favicon), app ka naam, tagline, aur download links yahan se live manage karein.
         </p>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.35fr) minmax(280px, 0.9fr)", gap: 18, alignItems: "start" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.35fr) minmax(290px, 0.9fr)", gap: 18, alignItems: "start" }}>
         <form onSubmit={handleSave} className="card" style={{ padding: 20, display: "grid", gap: 14 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <h3 style={{ margin: 0 }}>Platform Identity &amp; Default App Icon</h3>
-            <span style={{ fontSize: 12, padding: "3px 8px", borderRadius: 8, background: logoUrl ? "#DCFCE7" : "#FEF3C7", color: logoUrl ? "#166534" : "#92400E", fontWeight: 700 }}>
-              {logoUrl ? "✓ Custom Icon Active (Default)" : "ℹ Standard Default Emblem"}
-            </span>
-          </div>
+          <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+            <LayoutGrid size={18} /> Platform Icons Manager (3 Dedicated Icons + Master Fallback)
+          </h3>
 
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16, padding: 14, borderRadius: 12, background: "#F8FAFC", border: "1px solid rgba(15,23,42,0.08)" }}>
-            {logoUrl ? (
-              <img src={logoUrl} alt="Brand logo" style={{ width: 72, height: 72, borderRadius: 18, objectFit: "cover", border: "2px solid #D4AF37", boxShadow: "0 2px 8px rgba(0,0,0,0.1)" }} />
-            ) : (
-              <div style={{ width: 72, height: 72, borderRadius: 18, background: "linear-gradient(135deg, #064E3B, #022C22)", color: "#FCD34D", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 24, border: "2px solid #D4AF37" }}>
-                🕌
-              </div>
-            )}
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 240 }}>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <label className="btn btn-primary btn-sm" style={{ cursor: "pointer" }}>
-                  <ImagePlus size={15} /> {uploading ? "Uploading..." : logoUrl ? "Change Icon" : "Upload Icon"}
-                  <input type="file" accept="image/*" hidden disabled={uploading} onChange={handleLogoUpload} />
-                </label>
-                {logoUrl && (
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    style={{ color: "#DC2626", borderColor: "#FCA5A5" }}
-                    onClick={() => {
-                      setLogoUrl(null);
-                      onNotify("Icon removed! Save Branding to restore default platform emblem.");
-                    }}
-                  >
-                    <Trash2 size={14} /> Delete / Reset Icon
-                  </button>
-                )}
-              </div>
-              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <input
-                  type="text"
-                  placeholder="Or paste direct Image URL / Drive Link"
-                  value={logoUrl || ""}
-                  onChange={(e) => {
-                    const raw = e.target.value.trim();
-                    if (!raw) {
-                      setLogoUrl(null);
-                    } else if (extractDriveFileId(raw)) {
-                      setLogoUrl(toDriveDownloadUrl(raw) || raw);
-                    } else {
-                      setLogoUrl(raw);
-                    }
-                  }}
-                  style={{ fontSize: 12, padding: "5px 8px", borderRadius: 8, border: "1px solid #CBD5E1", width: "100%" }}
-                />
-              </div>
-              <span style={{ fontSize: 11, color: "#64748B" }}>
-                Yeh icon/logo tamam Android App, Web App aur Admin Panels par default show hoga. Delete karne par default emblem restore ho jaye ga.
-              </span>
-            </div>
-          </div>
+          <IconSlotCard
+            title="1. Android Mobile App Icon"
+            subtitle="Android app ke Home header, Login screen aur Guest profile mein show hoga."
+            badgeActive="✓ Custom Mobile Icon"
+            badgeFallback="Uses Master Logo"
+            value={mobileIconUrl}
+            fallbackValue={logoUrl}
+            uploading={uploadingSlot === "mobileIconUrl"}
+            onUpload={(f) => handleSlotUpload("mobileIconUrl", f)}
+            onChangeUrl={setMobileIconUrl}
+            onClear={() => setMobileIconUrl(null)}
+            previewShape="circle"
+            note="Note: Android app ke andar tamam brand icons live update hote hain; mobile home screen (APK launcher) icon badalne ke liye APK rebuild karna parta hai."
+          />
+
+          <IconSlotCard
+            title="2. Web App & Admin Panels Icon"
+            subtitle="Public Web App, Super Admin aur Area Admin ke headers aur About page par show hoga."
+            badgeActive="✓ Custom Web Icon"
+            badgeFallback="Uses Master Logo"
+            value={webAppIconUrl}
+            fallbackValue={logoUrl}
+            uploading={uploadingSlot === "webAppIconUrl"}
+            onUpload={(f) => handleSlotUpload("webAppIconUrl", f)}
+            onChangeUrl={setWebAppIconUrl}
+            onClear={() => setWebAppIconUrl(null)}
+            previewShape="squircle"
+          />
+
+          <IconSlotCard
+            title="3. Browser Tab Icon (Favicon)"
+            subtitle="Chrome / Edge / Safari browser tab aur bookmarks mein app ke naam ke sath show hoga."
+            badgeActive="✓ Custom Favicon"
+            badgeFallback="Uses Web / Master Icon"
+            value={faviconUrl}
+            fallbackValue={webAppIconUrl || logoUrl}
+            uploading={uploadingSlot === "faviconUrl"}
+            onUpload={(f) => handleSlotUpload("faviconUrl", f)}
+            onChangeUrl={setFaviconUrl}
+            onClear={() => setFaviconUrl(null)}
+            previewShape="favicon"
+            note="Square PNG/JPG (128x128 recommended) sab se saaf browser tab par nazar aata hai."
+          />
+
+          <IconSlotCard
+            title="Master Default Logo (Fallback)"
+            subtitle="Agar upar wala koi icon khali ho to yeh default logo automatically use hoga."
+            badgeActive="✓ Master Logo Set"
+            badgeFallback="Standard Emblem"
+            value={logoUrl}
+            fallbackValue={null}
+            uploading={uploadingSlot === "logoUrl"}
+            onUpload={(f) => handleSlotUpload("logoUrl", f)}
+            onChangeUrl={setLogoUrl}
+            onClear={() => setLogoUrl(null)}
+            onApplyToAll={() => applyIconToAllThree(logoUrl)}
+            previewShape="squircle"
+          />
+
+          <hr style={{ border: 0, borderTop: "1px solid rgba(15,23,42,0.08)", margin: "4px 0" }} />
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
             <label className="field">
@@ -341,8 +570,8 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-            <button type="submit" className="btn btn-primary" disabled={saving || uploading}>
-              <Save size={16} /> {saving ? "Saving..." : "Save Branding & Links"}
+            <button type="submit" className="btn btn-primary" disabled={saving || uploadingSlot !== null}>
+              <Save size={16} /> {saving ? "Saving..." : "Save Branding & All Icons"}
             </button>
             <button type="button" className="btn btn-outline" disabled={saving} onClick={handleReset}>
               <RotateCcw size={15} /> Reset Defaults
@@ -350,92 +579,161 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
           </div>
         </form>
 
-        {/* Live Brand & Shareable Download Card Preview */}
-        <div className="card" style={{ padding: 18, display: "grid", gap: 14 }}>
-          <h3 style={{ margin: 0 }}>Live Preview &amp; Download Card</h3>
-          <div
-            style={{
-              background: "linear-gradient(140deg, #042F24 0%, #064E3B 55%, #0B5E42 100%)",
-              color: "#fff",
-              borderRadius: 18,
-              padding: 20,
-              border: "1px solid rgba(212,175,55,0.45)",
-              display: "grid",
-              gap: 12,
-              textAlign: "center",
-              justifyItems: "center",
-            }}
-          >
-            {logoUrl ? (
-              <img src={logoUrl} alt="Preview logo" style={{ width: 72, height: 72, borderRadius: 18, objectFit: "cover", border: "2px solid #FCD34D" }} />
-            ) : (
-              <div style={{ width: 72, height: 72, borderRadius: 18, background: "rgba(252,211,77,0.18)", border: "2px solid #FCD34D", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 24, color: "#FCD34D" }}>
-                GI
-              </div>
-            )}
-            <div>
-              <div style={{ fontSize: 20, fontWeight: 800 }}>{appName || "Ghousiya Islamic"}</div>
-              <div style={{ fontSize: 12, color: "rgba(255,255,255,0.82)", marginTop: 3 }}>
-                {tagline || "Islamic Community & Masjid Management"}
+        {/* Live Previews */}
+        <div style={{ display: "grid", gap: 14 }}>
+          {/* Simulated Browser Tab Preview */}
+          <div className="card" style={{ padding: 14, display: "grid", gap: 10 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#475569", display: "flex", alignItems: "center", gap: 6 }}>
+              <AppWindow size={15} /> Browser Tab Preview (Favicon)
+            </div>
+            <div style={{ background: "#E2E8F0", padding: "8px 10px 0", borderRadius: 10 }}>
+              <div
+                style={{
+                  background: "#fff",
+                  borderRadius: "8px 8px 0 0",
+                  padding: "7px 12px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  maxWidth: "100%",
+                  boxShadow: "0 -1px 4px rgba(15,23,42,0.08)",
+                }}
+              >
+                {previewFavicon ? (
+                  <img src={previewFavicon} alt="Favicon preview" style={{ width: 16, height: 16, borderRadius: 3, objectFit: "cover" }} />
+                ) : (
+                  <span style={{ width: 16, height: 16, borderRadius: 3, background: "#064E3B", color: "#FCD34D", display: "grid", placeItems: "center", fontSize: 9, fontWeight: 800 }}>
+                    G
+                  </span>
+                )}
+                <span style={{ fontSize: 12, fontWeight: 600, color: "#0F172A", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {appName || "Ghousiya Islamic"} – Web App
+                </span>
               </div>
             </div>
+          </div>
 
-            {activeDownloadLink ? (
-              <>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ background: "#F59E0B", color: "#042F24", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6, border: "none", cursor: "pointer" }}
-                  onClick={() => {
-                    const isPlayStore = activeDownloadLink.includes("play.google.com") && !extractDriveFileId(activeDownloadLink);
-                    if (isPlayStore) {
-                      window.open(activeDownloadLink, "_blank", "noopener,noreferrer");
-                      return;
-                    }
-                    const a = document.createElement("a");
-                    a.href = activeDownloadLink;
-                    a.setAttribute("download", "Ghousiya-Islamic.apk");
-                    a.rel = "noopener noreferrer";
-                    a.style.display = "none";
-                    document.body.appendChild(a);
-                    a.click();
-                    a.remove();
-                    onNotify("Direct Android App download started!");
-                  }}
-                >
-                  <Download size={16} /> Download Android App
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  style={{ color: "#fff", borderColor: "rgba(255,255,255,0.35)" }}
-                  onClick={() => copyText(webAppUrl.trim().startsWith("https://") ? `${webAppUrl.trim().replace(/\/+$/, "")}/?download=apk` : activeDownloadLink, "Download Link")}
-                >
-                  <Copy size={13} /> Copy Download Link
-                </button>
-              </>
-            ) : (
-              <div style={{ fontSize: 12, color: "#FCD34D" }}>
-                Paste an Android APK or Play Store URL to activate the Download button.
+          {/* Web Header Preview */}
+          <div className="card" style={{ padding: 14, display: "grid", gap: 10 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#475569", display: "flex", alignItems: "center", gap: 6 }}>
+              <Globe size={15} /> Web App Header Preview
+            </div>
+            <div
+              style={{
+                background: "#064E3B",
+                color: "#fff",
+                borderRadius: 12,
+                padding: "10px 14px",
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              {previewWebIcon ? (
+                <img src={previewWebIcon} alt="Web icon preview" style={{ width: 34, height: 34, borderRadius: 9, objectFit: "cover", border: "1.5px solid #FCD34D" }} />
+              ) : (
+                <div style={{ width: 34, height: 34, borderRadius: 9, background: "rgba(252,211,77,0.2)", border: "1.5px solid #FCD34D", display: "grid", placeItems: "center", fontWeight: 800, color: "#FCD34D", fontSize: 12 }}>
+                  GI
+                </div>
+              )}
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.2 }}>{appName || "Ghousiya Islamic"}</div>
+                <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.78)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {tagline || "Islamic Community & Masjid Management"}
+                </div>
               </div>
-            )}
+            </div>
+          </div>
 
-            {webAppUrl.trim().startsWith("https://") && (
-              <a
-                href={webAppUrl.trim()}
-                target="_blank"
-                rel="noreferrer"
-                style={{ fontSize: 12, color: "#FCD34D", display: "inline-flex", alignItems: "center", gap: 4, textDecoration: "none" }}
-              >
-                <Globe size={13} /> Open Web App <ExternalLink size={12} />
-              </a>
+          {/* Android App & Download Card Preview */}
+          <div className="card" style={{ padding: 18, display: "grid", gap: 14 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#475569", display: "flex", alignItems: "center", gap: 6 }}>
+              <Smartphone size={15} /> Android App Icon &amp; Download Card
+            </div>
+            <div
+              style={{
+                background: "linear-gradient(140deg, #042F24 0%, #064E3B 55%, #0B5E42 100%)",
+                color: "#fff",
+                borderRadius: 18,
+                padding: 20,
+                border: "1px solid rgba(212,175,55,0.45)",
+                display: "grid",
+                gap: 12,
+                textAlign: "center",
+                justifyItems: "center",
+              }}
+            >
+              {previewMobileIcon ? (
+                <img src={previewMobileIcon} alt="Mobile icon preview" style={{ width: 74, height: 74, borderRadius: "999px", objectFit: "cover", border: "2px solid #FCD34D" }} />
+              ) : (
+                <div style={{ width: 74, height: 74, borderRadius: "999px", background: "rgba(252,211,77,0.18)", border: "2px solid #FCD34D", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 24, color: "#FCD34D" }}>
+                  GI
+                </div>
+              )}
+              <div>
+                <div style={{ fontSize: 20, fontWeight: 800 }}>{appName || "Ghousiya Islamic"}</div>
+                <div style={{ fontSize: 12, color: "rgba(255,255,255,0.82)", marginTop: 3 }}>
+                  {tagline || "Islamic Community & Masjid Management"}
+                </div>
+              </div>
+
+              {activeDownloadLink ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ background: "#F59E0B", color: "#042F24", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6, border: "none", cursor: "pointer" }}
+                    onClick={() => {
+                      const isPlayStore = activeDownloadLink.includes("play.google.com") && !extractDriveFileId(activeDownloadLink);
+                      if (isPlayStore) {
+                        window.open(activeDownloadLink, "_blank", "noopener,noreferrer");
+                        return;
+                      }
+                      const a = document.createElement("a");
+                      a.href = activeDownloadLink;
+                      a.setAttribute("download", "Ghousiya-Islamic.apk");
+                      a.rel = "noopener noreferrer";
+                      a.style.display = "none";
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      onNotify("Direct Android App download started!");
+                    }}
+                  >
+                    <Download size={16} /> Download Android App
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    style={{ color: "#fff", borderColor: "rgba(255,255,255,0.35)" }}
+                    onClick={() => copyText(webAppUrl.trim().startsWith("https://") ? `${webAppUrl.trim().replace(/\/+$/, "")}/?download=apk` : activeDownloadLink, "Download Link")}
+                  >
+                    <Copy size={13} /> Copy Download Link
+                  </button>
+                </>
+              ) : (
+                <div style={{ fontSize: 12, color: "#FCD34D" }}>
+                  Paste an Android APK or Play Store URL to activate the Download button.
+                </div>
+              )}
+
+              {webAppUrl.trim().startsWith("https://") && (
+                <a
+                  href={webAppUrl.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: 12, color: "#FCD34D", display: "inline-flex", alignItems: "center", gap: 4, textDecoration: "none" }}
+                >
+                  <Globe size={13} /> Open Web App <ExternalLink size={12} />
+                </a>
+              )}
+            </div>
+            {announcementBarText.trim() && (
+              <div style={{ padding: "8px 12px", borderRadius: 10, background: "#FEF3C7", color: "#92400E", fontSize: 12, fontWeight: 600 }}>
+                Live Bar: {announcementBarText}
+              </div>
             )}
           </div>
-          {announcementBarText.trim() && (
-            <div style={{ padding: "8px 12px", borderRadius: 10, background: "#FEF3C7", color: "#92400E", fontSize: 12, fontWeight: 600 }}>
-              Live Bar: {announcementBarText}
-            </div>
-          )}
         </div>
       </div>
 

@@ -33,6 +33,9 @@ import {
   MessageSquare,
   Palette,
   Shield,
+  ShieldPlus,
+  SlidersHorizontal,
+  Sparkles,
   UserCheck,
   Users,
   X,
@@ -47,12 +50,16 @@ import { AreasView } from "./components/AreasView";
 import { BannersView } from "./components/BannersView";
 import { BrandingView } from "./components/BrandingView";
 import { CommunityView } from "./components/CommunityView";
+import { DefaultsManagerView } from "./components/DefaultsManagerView";
+import { FeatureBuilderView } from "./components/FeatureBuilderView";
 import { IslamicLibraryManager } from "./components/IslamicLibraryManager";
 import { ApprovalsView, MasjidsView } from "./components/MasjidsAndApprovalsView";
 import { HijriCalendarView, NotificationsView, QuranManagementView } from "./components/NotificationsAndQuranView";
 import { AuditView, RamadanView } from "./components/RamadanSettingsAuditView";
+import { SuperAdminsView } from "./components/SuperAdminsView";
 import { ThemeTemplatesView } from "./components/ThemeTemplatesView";
 import { UsersView } from "./components/UsersView";
+import { applyCachedBrowserIcons, cacheAndApplyBrowserIcons, resolveWebAppIcon } from "./utils/brandIcons";
 import { applyThemeTemplate, resolvePanelThemeId } from "./utils/themeTemplates";
 import type {
   AppUpdateSettings,
@@ -62,6 +69,9 @@ import type {
   BrandingSettings,
   CommunityGroupRecord,
   CommunityRecord,
+  CustomPageRecord,
+  DefaultPrayerSchedule,
+  FeatureControlsSettings,
   GlobalHijriSettings,
   GlobalNotificationSettings,
   IslamicLibraryItem,
@@ -73,8 +83,10 @@ import type {
   QuranSourceSettings,
   RamadanCalendar,
   RamadanCalendarVersion,
+  SuperAdminRecord,
   SuperTab,
   SystemNotificationRecord,
+  TasbeehZikrItem,
   TimingRequest,
   UserProfileRecord,
 } from "./types";
@@ -83,6 +95,9 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
 const SESSION_KEY = "ghousiya_sa_session_start";
 const LANG_KEY = "ghousiya_sa_lang";
+const ICON_CACHE_PREFIX = "ghousiya_sa";
+
+applyCachedBrowserIcons(ICON_CACHE_PREFIX);
 const SA_THEME_KEY = "ghousiya_sa_theme_id";
 
 applyThemeTemplate(typeof window !== "undefined" ? localStorage.getItem(SA_THEME_KEY) : null);
@@ -106,6 +121,7 @@ export default function App() {
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
 
+  const [superAdmins, setSuperAdmins] = useState<SuperAdminRecord[]>([]);
   const [users, setUsers] = useState<UserProfileRecord[]>([]);
   const [areaAdmins, setAreaAdmins] = useState<AreaAdminRecord[]>([]);
   const [areas, setAreas] = useState<AreaItem[]>([]);
@@ -121,6 +137,10 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [analyticsDocs, setAnalyticsDocs] = useState<PlatformAnalyticsRecord[]>([]);
   const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
+  const [defaultSchedules, setDefaultSchedules] = useState<DefaultPrayerSchedule[]>([]);
+  const [tasbeehZikrs, setTasbeehZikrs] = useState<TasbeehZikrItem[]>([]);
+  const [customPages, setCustomPages] = useState<CustomPageRecord[]>([]);
+  const [featureControls, setFeatureControls] = useState<FeatureControlsSettings>({});
   const [branding, setBranding] = useState<BrandingSettings>({});
   const [appUpdateSettings, setAppUpdateSettings] = useState<AppUpdateSettings>({});
   const [hijriSettings, setHijriSettings] = useState<GlobalHijriSettings>({ globalOffset: 0, maxPersonalOffset: 2 });
@@ -166,6 +186,10 @@ export default function App() {
       localStorage.setItem(SA_THEME_KEY, resolved);
     }
   }, [branding.themeTemplateId, branding.superAdminThemeId]);
+
+  useEffect(() => {
+    cacheAndApplyBrowserIcons(ICON_CACHE_PREFIX, branding);
+  }, [branding.faviconUrl, branding.webAppIconUrl, branding.logoUrl]);
 
   const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
 
@@ -214,9 +238,11 @@ export default function App() {
             }
           }
           if (!verified) {
-            if (current.email?.toLowerCase() === SUPER_ADMIN_EMAIL && !current.emailVerified) {
+            if (!current.emailVerified && current.email) {
               await sendEmailVerification(current).catch(() => {});
-              setAuthMessage(`Email verification link sent to ${SUPER_ADMIN_EMAIL}. Verify your email first, then sign in again.`);
+              setAuthMessage(
+                `Email verification link sent to ${current.email}. Verify your email first, then sign in again.`
+              );
             } else {
               setAuthError(`Access denied. Server-verified Super Admin role required (${SUPER_ADMIN_EMAIL}).`);
             }
@@ -333,9 +359,38 @@ export default function App() {
           s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<IslamicLibraryItem, "id">) }))
         );
       }),
+      onSnapshot(collection(db, "default_prayer_times"), (s) => {
+        const list = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DefaultPrayerSchedule, "id">) }));
+        list.sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || (a.order ?? 0) - (b.order ?? 0));
+        setDefaultSchedules(list);
+      }),
+      onSnapshot(collection(db, "tasbeeh_zikrs"), (s) => {
+        const list = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TasbeehZikrItem, "id">) }));
+        list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        setTasbeehZikrs(list);
+      }),
+      onSnapshot(collection(db, "admins"), (s) => {
+        setSuperAdmins(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SuperAdminRecord, "id">) })));
+      }),
+      onSnapshot(collection(db, "custom_pages"), (s) => {
+        const list = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CustomPageRecord, "id">) }));
+        list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        setCustomPages(list);
+      }),
+      onSnapshot(doc(db, "app_settings", "feature_controls"), (snap) => {
+        setFeatureControls(snap.exists() ? (snap.data() as FeatureControlsSettings) : {});
+      }),
     ];
     return () => unsubs.forEach((u) => u());
   }, [user]);
+
+  const primaryDefaultSchedule = useMemo(
+    () =>
+      defaultSchedules.find((s) => s.active && s.isDefault) ||
+      defaultSchedules.find((s) => s.active) ||
+      null,
+    [defaultSchedules]
+  );
 
   const analyticsSummary = useMemo(
     () => analyticsDocs.find((d) => d.id === "summary") || null,
@@ -494,6 +549,8 @@ export default function App() {
     { id: "overview", label: t.navOverview, icon: <LayoutDashboard size={18} /> },
     { id: "analytics", label: lang === "ur" ? "ڈاؤنلوڈز اور وزٹس" : "Downloads & Visits", icon: <BarChart3 size={18} /> },
     { id: "home_page", label: lang === "ur" ? "ہوم پیج" : "Home Page", icon: <Home size={18} /> },
+    { id: "feature_builder", label: lang === "ur" ? "فیچرز اور کسٹم پیجز" : "Features & Pages", icon: <Sparkles size={18} /> },
+    { id: "super_admins", label: lang === "ur" ? "سپر ایڈمنز" : "Super Admins", icon: <ShieldPlus size={18} /> },
     { id: "users", label: t.navUsers, icon: <UserCheck size={18} /> },
     { id: "area_admins", label: t.navAreaAdmins, icon: <Users size={18} />, badge: pendingAdminApps },
     { id: "areas", label: t.navAreas, icon: <MapPin size={18} /> },
@@ -506,6 +563,7 @@ export default function App() {
     { id: "community", label: t.navCommunity, icon: <MessageSquare size={18} /> },
     { id: "quran", label: t.navQuran, icon: <BookOpenCheck size={18} /> },
     { id: "duas", label: lang === "ur" ? "مسنون دعائیں" : "Masnoon Duain", icon: <Heart size={18} /> },
+    { id: "defaults", label: lang === "ur" ? "ڈیفالٹ (نماز و تسبیح)" : "Defaults (Namaz & Zikr)", icon: <SlidersHorizontal size={18} /> },
     { id: "themes", label: lang === "ur" ? "تھیم ٹیمپلیٹس (12)" : "Themes (12)", icon: <LayoutTemplate size={18} /> },
     { id: "branding", label: t.navBranding, icon: <Palette size={18} /> },
     { id: "app_update", label: lang === "ur" ? "ایپ اپ ڈیٹ" : "App Update", icon: <ArrowUpCircle size={18} /> },
@@ -514,7 +572,7 @@ export default function App() {
 
   const brandName = branding.appName?.trim() || t.brandTitle;
   const brandTagline = branding.tagline?.trim() || t.panelTitle;
-  const brandLogo = branding.logoUrl?.trim() && (branding.logoUrl.startsWith("https://") || branding.logoUrl.startsWith("data:image/")) ? branding.logoUrl.trim() : null;
+  const brandLogo = resolveWebAppIcon(branding);
 
   return (
     <>
@@ -700,6 +758,29 @@ export default function App() {
             />
           )}
 
+          {tab === "feature_builder" && (
+            <FeatureBuilderView
+              featureControls={featureControls}
+              customPages={customPages}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              lang={lang}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === "super_admins" && (
+            <SuperAdminsView
+              superAdmins={superAdmins}
+              users={users}
+              areaAdmins={areaAdmins}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              lang={lang}
+              onNotify={notify}
+            />
+          )}
+
           {tab === "users" && (
             <UsersView users={users} areas={areas} submissions={submissions} timingRequests={timingRequests} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
           )}
@@ -709,6 +790,7 @@ export default function App() {
               areaAdmins={areaAdmins}
               auditLogs={auditLogs}
               areas={areas}
+              customPages={customPages}
               actorUid={user.uid}
               actorEmail={user.email || SUPER_ADMIN_EMAIL}
               onNotify={notify}
@@ -731,11 +813,27 @@ export default function App() {
           )}
 
           {tab === "masjids" && (
-            <MasjidsView masjids={masjids} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+            <MasjidsView
+              masjids={masjids}
+              areas={areas}
+              defaultSchedule={primaryDefaultSchedule}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+            />
           )}
 
           {tab === "approvals" && (
-            <ApprovalsView submissions={submissions} timingRequests={timingRequests} masjids={masjids} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} />
+            <ApprovalsView
+              submissions={submissions}
+              timingRequests={timingRequests}
+              masjids={masjids}
+              areas={areas}
+              defaultSchedule={primaryDefaultSchedule}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+            />
           )}
 
           {tab === "ramadan" && (
@@ -785,6 +883,17 @@ export default function App() {
               actorUid={user.uid}
               actorEmail={user.email || SUPER_ADMIN_EMAIL}
               lang={lang}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === "defaults" && (
+            <DefaultsManagerView
+              schedules={defaultSchedules}
+              zikrs={tasbeehZikrs}
+              lang={lang}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
               onNotify={notify}
             />
           )}

@@ -84,6 +84,7 @@ data class UserProfile(
     val language: String = "en",
     val role: String = "user",
     val status: String = "active",
+    val fcmToken: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -319,17 +320,26 @@ data class BrandingSettings(
     val appName: String? = null,
     val tagline: String? = null,
     val logoUrl: String? = null,
+    val mobileIconUrl: String? = null,
+    val webAppIconUrl: String? = null,
+    val faviconUrl: String? = null,
     val supportEmail: String? = null,
     val supportPhone: String? = null,
     val websiteUrl: String? = null,
     val androidApkUrl: String? = null,
     val playStoreUrl: String? = null,
     val webAppUrl: String? = null,
+    val termsUrl: String? = null,
+    val privacyUrl: String? = null,
     val announcementBarText: String? = null,
     val themeTemplateId: String? = null,
     val androidThemeId: String? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun resolvedMobileIconUrl(): String? =
+        mobileIconUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -346,6 +356,46 @@ data class HomeSection(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class DefaultPrayerSchedule(
+    @DocumentId val id: String = "",
+    val titleEn: String = "",
+    val titleUr: String? = null,
+    val fajr: String = "05:15",
+    val zuhr: String = "13:15",
+    val asr: String = "16:45",
+    val maghrib: String = "18:05",
+    val isha: String = "19:45",
+    val jummah: String? = null,
+    val isDefault: Boolean = false,
+    val order: Int = 0,
+    val active: Boolean = true,
+    val updatedBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun localizedTitle(isUrdu: Boolean): String =
+        if (isUrdu && !titleUr.isNullOrBlank()) titleUr else titleEn
+}
+
+@Keep
+@IgnoreExtraProperties
+data class TasbeehZikrItem(
+    @DocumentId val id: String = "",
+    val titleEn: String = "",
+    val titleUr: String? = null,
+    val arabicText: String = "",
+    val defaultTarget: Int = 33,
+    val order: Int = 0,
+    val active: Boolean = true,
+    val updatedBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun localizedTitle(isUrdu: Boolean): String =
+        if (isUrdu && !titleUr.isNullOrBlank()) titleUr else titleEn
+}
 @Keep
 @IgnoreExtraProperties
 data class AppUpdateSettings(
@@ -380,4 +430,79 @@ data class IslamicLibraryItem(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class FeatureControlsSettings(
+    val enableMasjidDirectory: Boolean = true,
+    val enableMasjidSubmission: Boolean = true,
+    val enableTimingRequests: Boolean = true,
+    val enableQuran: Boolean = true,
+    val enableMasnoonDuas: Boolean = true,
+    val enableQibla: Boolean = true,
+    val enableTasbeeh: Boolean = true,
+    val enableHijriCalendar: Boolean = true,
+    val enableRamadanCalendar: Boolean = true,
+    val enableCommunity: Boolean = true,
+    val enableWebApkDownload: Boolean = true,
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessageEn: String? = null,
+    val maintenanceMessageUr: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomPageItem(
+    val titleEn: String = "",
+    val titleUr: String? = null,
+    val bodyEn: String? = null,
+    val bodyUr: String? = null,
+    val linkUrl: String? = null
+) {
+    fun localizedTitle(isUrdu: Boolean): String =
+        if (isUrdu && !titleUr.isNullOrBlank()) titleUr else titleEn
+
+    fun localizedBody(isUrdu: Boolean): String? =
+        if (isUrdu && !bodyUr.isNullOrBlank()) bodyUr else bodyEn?.takeIf { it.isNotBlank() }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CustomPage(
+    @DocumentId val id: String = "",
+    val titleEn: String = "",
+    val titleUr: String? = null,
+    val subtitleEn: String? = null,
+    val subtitleUr: String? = null,
+    val contentEn: String = "",
+    val contentUr: String? = null,
+    val pageType: String = "info_page",
+    val icon: String = "sparkles",
+    val target: String = "all",
+    val showInQuickServices: Boolean = true,
+    val requiresAdminControl: Boolean = false,
+    val imageUrl: String? = null,
+    val actionUrl: String? = null,
+    val actionLabelEn: String? = null,
+    val actionLabelUr: String? = null,
+    val items: List<CustomPageItem> = emptyList(),
+    val order: Int = 0,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun localizedTitle(isUrdu: Boolean): String =
+        if (isUrdu && !titleUr.isNullOrBlank()) titleUr else titleEn
+
+    fun localizedSubtitle(isUrdu: Boolean): String? =
+        if (isUrdu && !subtitleUr.isNullOrBlank()) subtitleUr else subtitleEn?.takeIf { it.isNotBlank() }
+
+    fun localizedContent(isUrdu: Boolean): String =
+        if (isUrdu && !contentUr.isNullOrBlank()) contentUr else contentEn
+
+    fun localizedActionLabel(isUrdu: Boolean): String? =
+        if (isUrdu && !actionLabelUr.isNullOrBlank()) actionLabelUr else actionLabelEn?.takeIf { it.isNotBlank() }
+}
+
 

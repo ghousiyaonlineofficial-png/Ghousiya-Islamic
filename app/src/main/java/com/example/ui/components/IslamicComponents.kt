@@ -81,7 +81,7 @@ fun BrandLogoImage(
     contentDescription: String = "Ghousiya Islamic emblem"
 ) {
     val cleanUrl = logoUrl?.trim()?.takeIf {
-        it.startsWith("https://") || it.startsWith("http://") || it.startsWith("data:image/")
+        it.startsWith("https://") || it.startsWith("data:image/")
     }
     val fallback = painterResource(R.drawable.img_app_icon_fg)
     val model: Any = cleanUrl ?: R.drawable.img_app_icon_fg
@@ -299,15 +299,10 @@ fun ErrorBanner(
     }
 }
 
-fun openExternalMaps(context: Context, latitude: Double, longitude: Double, label: String) {
-    val encodedLabel = Uri.encode(label)
-    val uri = Uri.parse("geo:$latitude,$longitude?q=$latitude,$longitude($encodedLabel)")
-    val intent = Intent(Intent.ACTION_VIEW, uri)
+fun openExternalMaps(context: Context, latitude: Double, longitude: Double, @Suppress("UNUSED_PARAMETER") label: String) {
+    val osmUri = Uri.parse("https://www.openstreetmap.org/?mlat=$latitude&mlon=$longitude#map=16/$latitude/$longitude")
     runCatching {
-        context.startActivity(intent)
-    }.onFailure {
-        val webUri = Uri.parse("https://www.openstreetmap.org/?mlat=$latitude&mlon=$longitude#map=16/$latitude/$longitude")
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+        context.startActivity(Intent(Intent.ACTION_VIEW, osmUri))
     }
 }
 
@@ -409,14 +404,34 @@ fun MasjidLeafletMapView(
     }
 
     val areasJson = remember(highlightedAreas) {
+        val districtIds = setOf(
+            "karachi_central", "karachi_east", "karachi_south",
+            "karachi_west", "korangi", "malir", "keamari"
+        )
+        val townIds = setOf(
+            "gulberg_town", "liaquatabad_town", "nazimabad_town",
+            "gulshan_e_iqbal_town", "jamshed_town", "sohrab_goth_town",
+            "safoora_town", "jinnah_town", "saddar_town", "lyari_town",
+            "orangi_town", "mominabad_town", "manghopir_town", "korangi_town",
+            "landhi_town", "shah_faisal_town", "model_colony_town", "malir_town",
+            "gadap_town", "ibrahim_hyderi_town", "keamari_town", "baldia_town", "site_town"
+        )
         JSONArray().apply {
             highlightedAreas.forEach { a ->
+                val normId = a.id.trim().lowercase()
+                val boundaryType = when {
+                    normId in districtIds -> "district"
+                    normId in townIds -> "town"
+                    else -> "area"
+                }
                 put(
                     JSONObject().apply {
                         put("id", a.id)
                         put("label", if (a.nameUr.isNotBlank() && a.nameUr != a.nameEn) "${a.nameEn} (${a.nameUr})" else a.nameEn)
                         put("lat", a.latitude)
                         put("lng", a.longitude)
+                        put("boundaryType", boundaryType)
+                        put("active", a.active)
                         if (!a.boundaryGeoJson.isNullOrBlank()) {
                             put("boundaryGeoJson", a.boundaryGeoJson)
                         }

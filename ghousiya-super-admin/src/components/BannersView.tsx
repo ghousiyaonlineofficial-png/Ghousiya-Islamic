@@ -415,11 +415,11 @@ export function BannersView({ banners, actorUid, actorEmail, onNotify }: Banners
                         <div>
                           <div style={{ fontWeight: 700 }}>{b.title}</div>
                           {b.subtitle && <div style={{ fontSize: "0.8rem", color: "var(--muted)" }}>{b.subtitle}</div>}
-                          {b.linkUrl && (
+                          {b.linkUrl && b.linkUrl.trim().startsWith("https://") && (
                             <a
-                              href={b.linkUrl}
+                              href={b.linkUrl.trim()}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               style={{ fontSize: "0.75rem", display: "inline-flex", alignItems: "center", gap: 4, color: "var(--emerald-700)" }}
                             >
                               <ExternalLink size={12} /> {b.ctaText || b.linkUrl}

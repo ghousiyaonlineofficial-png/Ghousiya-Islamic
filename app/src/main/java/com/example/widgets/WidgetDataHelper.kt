@@ -56,7 +56,7 @@ object WidgetDataHelper {
     ) {
         getPrefs(context).edit().apply {
             if (masjidName.isNotBlank()) putString(KEY_MASJID_NAME, masjidName)
-            if (masjidAddress.isNotBlank()) putString(KEY_MASJID_ADDRESS, masjidAddress)
+            putString(KEY_MASJID_ADDRESS, masjidAddress)
             if (fajr.isNotBlank()) putString(KEY_FAJR, fajr)
             if (zuhr.isNotBlank()) putString(KEY_ZUHR, zuhr)
             if (asr.isNotBlank()) putString(KEY_ASR, asr)
@@ -82,17 +82,17 @@ object WidgetDataHelper {
         val isUrdu = prefs.getString(KEY_LANGUAGE, "en") == "ur"
 
         val masjidName = prefs.getString(KEY_MASJID_NAME, null)?.ifBlank { null }
-            ?: if (isUrdu) "جامع مسجد غوثیہ" else "Ghousiya Central Mosque"
+            ?: if (isUrdu) "غوثیہ اسلامک اوقاتِ نماز" else "Ghousiya Islamic Prayer Times"
 
         val masjidAddress = prefs.getString(KEY_MASJID_ADDRESS, null)?.ifBlank { null }
-            ?: if (isUrdu) "لیاقت بازار، ایم اے جناح روڈ، کراچی" else "Liaquat Bazar, Karachi, Pakistan"
+            ?: if (isUrdu) "ایپ میں اپنی مسجد منتخب کریں" else "Select your Masjid in app"
 
         // Default timings if not yet configured
-        val fajrRaw = prefs.getString(KEY_FAJR, "05:45")?.ifBlank { "05:45" } ?: "05:45"
-        val zuhrRaw = prefs.getString(KEY_ZUHR, "12:30")?.ifBlank { "12:30" } ?: "12:30"
-        val asrRaw = prefs.getString(KEY_ASR, "16:15")?.ifBlank { "16:15" } ?: "16:15"
-        val maghribRaw = prefs.getString(KEY_MAGHRIB, "17:52")?.ifBlank { "17:52" } ?: "17:52"
-        val ishaRaw = prefs.getString(KEY_ISHA, "19:15")?.ifBlank { "19:15" } ?: "19:15"
+        val fajrRaw = prefs.getString(KEY_FAJR, "05:15")?.ifBlank { "05:15" } ?: "05:15"
+        val zuhrRaw = prefs.getString(KEY_ZUHR, "13:15")?.ifBlank { "13:15" } ?: "13:15"
+        val asrRaw = prefs.getString(KEY_ASR, "16:45")?.ifBlank { "16:45" } ?: "16:45"
+        val maghribRaw = prefs.getString(KEY_MAGHRIB, "18:05")?.ifBlank { "18:05" } ?: "18:05"
+        val ishaRaw = prefs.getString(KEY_ISHA, "19:45")?.ifBlank { "19:45" } ?: "19:45"
 
         val globalOffset = prefs.getInt(KEY_GLOBAL_OFFSET, 0)
         val personalOffset = prefs.getInt(KEY_PERSONAL_OFFSET, 0)
@@ -161,6 +161,12 @@ object WidgetDataHelper {
     fun resetCalendarMonthOffset(context: Context, appWidgetId: Int) {
         getPrefs(context).edit().remove(KEY_CAL_OFFSET_PREFIX + appWidgetId).apply()
     }
+
+    fun getGlobalHijriOffset(context: Context): Int =
+        getPrefs(context).getInt(KEY_GLOBAL_OFFSET, 0)
+
+    fun getPersonalHijriOffset(context: Context): Int =
+        getPrefs(context).getInt(KEY_PERSONAL_OFFSET, 0)
 
     fun getTotalHijriOffset(context: Context): Int {
         val prefs = getPrefs(context)

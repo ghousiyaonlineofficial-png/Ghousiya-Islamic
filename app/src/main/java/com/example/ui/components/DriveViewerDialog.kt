@@ -64,12 +64,31 @@ fun safeHttpsUrl(rawUrl: String?): String? {
 
 fun toDrivePreviewUrl(rawUrl: String): String? {
     val safe = safeHttpsUrl(rawUrl) ?: return null
+    if (safe.contains("drive.google.com/drive/folders") || safe.contains("docs.google.com/forms")) {
+        return safe
+    }
     val id = extractDriveFileId(safe)
-    return if (id != null) "https://drive.google.com/file/d/$id/preview" else safe
+    if (id != null) {
+        return when {
+            safe.contains("docs.google.com/document") -> "https://docs.google.com/document/d/$id/preview"
+            safe.contains("docs.google.com/spreadsheets") -> "https://docs.google.com/spreadsheets/d/$id/preview"
+            safe.contains("docs.google.com/presentation") -> "https://docs.google.com/presentation/d/$id/preview"
+            else -> "https://drive.google.com/file/d/$id/preview"
+        }
+    }
+    val pathWithoutQuery = safe.substringBefore('?').substringBefore('#').lowercase()
+    return if (pathWithoutQuery.endsWith(".pdf")) {
+        "https://docs.google.com/gview?embedded=true&url=${java.net.URLEncoder.encode(safe, "UTF-8")}"
+    } else {
+        safe
+    }
 }
 
 fun toDriveDownloadUrl(rawUrl: String): String? {
     val safe = safeHttpsUrl(rawUrl) ?: return null
+    if (safe.contains("docs.google.com/") || safe.contains("drive.google.com/drive/folders")) {
+        return safe
+    }
     val id = extractDriveFileId(safe)
     return if (id != null) "https://drive.google.com/uc?export=download&id=$id" else safe
 }
@@ -100,8 +119,12 @@ fun DriveViewerDialog(
     val downloadUrl = remember(driveUrl) { toDriveDownloadUrl(driveUrl) }
     var isLoading by remember { mutableStateOf(true) }
 
+    androidx.compose.runtime.LaunchedEffect(previewUrl) {
+        if (previewUrl == null) {
+            onDismiss()
+        }
+    }
     if (previewUrl == null) {
-        onDismiss()
         return
     }
 

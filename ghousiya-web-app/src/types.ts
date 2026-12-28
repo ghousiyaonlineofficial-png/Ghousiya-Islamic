@@ -1,12 +1,28 @@
 import type { Timestamp } from "firebase/firestore";
 
 export type Language = "en" | "ur";
-export type WebTab = "home" | "masjids" | "quran" | "duas" | "tools" | "ramadan" | "community" | "announcements" | "about" | "terms";
+export type WebTab =
+  | "home"
+  | "masjids"
+  | "quran"
+  | "duas"
+  | "qibla"
+  | "tasbeeh"
+  | "hijri"
+  | "ramadan"
+  | "community"
+  | "announcements"
+  | "about"
+  | "terms"
+  | "custom_page";
 
 export interface BrandingSettings {
   appName?: string;
   tagline?: string | null;
   logoUrl?: string | null;
+  mobileIconUrl?: string | null;
+  webAppIconUrl?: string | null;
+  faviconUrl?: string | null;
   supportEmail?: string | null;
   supportPhone?: string | null;
   websiteUrl?: string | null;
@@ -124,6 +140,7 @@ export interface CommunityRecord {
   name: string;
   description?: string | null;
   iconUrl?: string | null;
+  adminUids?: string[];
   active: boolean;
 }
 
@@ -133,6 +150,7 @@ export interface CommunityGroupRecord {
   name: string;
   description?: string | null;
   groupType: "announcement" | "chat";
+  adminUids?: string[];
   adminsOnly: boolean;
   lastMessageText?: string | null;
   active: boolean;
@@ -185,3 +203,115 @@ export interface IslamicLibraryItem {
   active: boolean;
   createdAt?: Timestamp | null;
 }
+
+export interface DefaultPrayerSchedule {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  fajr: string;
+  zuhr: string;
+  asr: string;
+  maghrib: string;
+  isha: string;
+  jummah?: string | null;
+  isDefault: boolean;
+  order: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
+}
+
+export interface TasbeehZikrItem {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  arabicText: string;
+  defaultTarget: number;
+  order: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
+}
+
+export interface FeatureControlsSettings {
+  enableMasjidDirectory?: boolean;
+  enableMasjidSubmission?: boolean;
+  enableTimingRequests?: boolean;
+  enableQuran?: boolean;
+  enableMasnoonDuas?: boolean;
+  enableQibla?: boolean;
+  enableTasbeeh?: boolean;
+  enableHijriCalendar?: boolean;
+  enableRamadanCalendar?: boolean;
+  enableCommunity?: boolean;
+  enableWebApkDownload?: boolean;
+  maintenanceMode?: boolean;
+  maintenanceMessageEn?: string | null;
+  maintenanceMessageUr?: string | null;
+}
+
+export const DEFAULT_FEATURE_CONTROLS: Required<
+  Pick<
+    FeatureControlsSettings,
+    | "enableMasjidDirectory"
+    | "enableMasjidSubmission"
+    | "enableTimingRequests"
+    | "enableQuran"
+    | "enableMasnoonDuas"
+    | "enableQibla"
+    | "enableTasbeeh"
+    | "enableHijriCalendar"
+    | "enableRamadanCalendar"
+    | "enableCommunity"
+    | "enableWebApkDownload"
+    | "maintenanceMode"
+  >
+> & { maintenanceMessageEn: string; maintenanceMessageUr: string } = {
+  enableMasjidDirectory: true,
+  enableMasjidSubmission: true,
+  enableTimingRequests: true,
+  enableQuran: true,
+  enableMasnoonDuas: true,
+  enableQibla: true,
+  enableTasbeeh: true,
+  enableHijriCalendar: true,
+  enableRamadanCalendar: true,
+  enableCommunity: true,
+  enableWebApkDownload: true,
+  maintenanceMode: false,
+  maintenanceMessageEn: "",
+  maintenanceMessageUr: "",
+};
+
+export type CustomPageType = "info_page" | "feature_cards" | "checklist" | "external_link";
+export type CustomPageTarget = "all" | "users" | "area_admins" | "web" | "android";
+
+export interface CustomPageItem {
+  titleEn: string;
+  titleUr?: string | null;
+  bodyEn?: string | null;
+  bodyUr?: string | null;
+  linkUrl?: string | null;
+}
+
+export interface CustomPageRecord {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  subtitleEn?: string | null;
+  subtitleUr?: string | null;
+  contentEn: string;
+  contentUr?: string | null;
+  pageType: CustomPageType;
+  icon: string;
+  target: CustomPageTarget;
+  showInQuickServices?: boolean;
+  requiresAdminControl?: boolean;
+  imageUrl?: string | null;
+  actionUrl?: string | null;
+  actionLabelEn?: string | null;
+  actionLabelUr?: string | null;
+  items?: CustomPageItem[] | null;
+  order: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
+}
+

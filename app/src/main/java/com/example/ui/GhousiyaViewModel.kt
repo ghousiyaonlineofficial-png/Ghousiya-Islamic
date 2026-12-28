@@ -13,6 +13,9 @@ import com.example.data.BrandingSettings
 import com.example.data.Community
 import com.example.data.CommunityGroup
 import com.example.data.CommunityMessage
+import com.example.data.CustomPage
+import com.example.data.DefaultPrayerSchedule
+import com.example.data.FeatureControlsSettings
 import com.example.data.GhousiyaRepository
 import com.example.data.GlobalHijriSettings
 import com.example.data.GlobalNotificationSettings
@@ -27,6 +30,7 @@ import com.example.data.QuranRepository
 import com.example.data.QuranSurah
 import com.example.data.RamadanCalendar
 import com.example.data.SystemNotification
+import com.example.data.TasbeehZikrItem
 import com.example.data.TimingRequest
 import com.example.data.UiState
 import com.example.data.UserPreferencesDataStore
@@ -50,6 +54,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
 class GhousiyaViewModel(
@@ -215,8 +220,89 @@ class GhousiyaViewModel(
                 initialValue = emptyList()
             )
 
+    val aboutSections: StateFlow<List<HomeSection>> =
+        repository.observeAboutSections(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val termsSections: StateFlow<List<HomeSection>> =
+        repository.observeTermsSections(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
     val islamicLibrary: StateFlow<List<IslamicLibraryItem>> =
         repository.observeIslamicLibrary(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val featureControls: StateFlow<FeatureControlsSettings> =
+        repository.observeFeatureControls(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(FeatureControlsSettings())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = FeatureControlsSettings()
+            )
+
+    val customPages: StateFlow<List<CustomPage>> =
+        repository.observeCustomPages(currentUserId)
+            .map { pages ->
+                pages.filter { it.active && (it.target == "all" || it.target == "users" || it.target == "android") }
+            }
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val defaultPrayerSchedules: StateFlow<List<DefaultPrayerSchedule>> =
+        repository.observeDefaultPrayerSchedules(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val tasbeehZikrs: StateFlow<List<TasbeehZikrItem>> =
+        repository.observeTasbeehZikrs(currentUserId)
             .catch { error ->
                 val fsErr = findFirestoreException(error)
                 if (fsErr == null && error is CancellationException) throw error
@@ -293,7 +379,7 @@ class GhousiyaViewModel(
                 if (!resolvedTheme.isNullOrBlank()) {
                     prefsStore.setSuperAdminThemeId(resolvedTheme)
                 }
-                val logo = branding.logoUrl?.trim() ?: ""
+                val logo = branding.resolvedMobileIconUrl().orEmpty()
                 prefsStore.setCachedBrandLogoUrl(logo)
             }
         }
@@ -336,24 +422,41 @@ class GhousiyaViewModel(
         }
 
         viewModelScope.launch {
-            try {
-                val prefs = prefsStore.getSnapshot()
-                if (prefs.selectedMasjidName.isNotBlank()) {
-                    com.example.widgets.WidgetDataHelper.savePrayerTimings(
-                        context = appContext,
-                        masjidName = prefs.selectedMasjidName,
-                        masjidAddress = "",
-                        fajr = prefs.fajrTime,
-                        zuhr = prefs.zuhrTime,
-                        asr = prefs.asrTime,
-                        maghrib = prefs.maghribTime,
-                        isha = prefs.ishaTime
-                    )
-                }
-                com.example.widgets.WidgetDataHelper.saveLanguage(appContext, prefs.language)
-                com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(appContext)
-                com.example.widgets.GhousiyaCalendarWidgetProvider.updateAllWidgets(appContext)
-            } catch (_: Exception) {}
+            combine(localPrefs, defaultPrayerSchedules) { prefs, defaults ->
+                prefs to defaults
+            }.collect { (prefs, defaults) ->
+                try {
+                    val activeDefault = defaults.firstOrNull { it.active && it.isDefault }
+                        ?: defaults.firstOrNull { it.active }
+                    val isUrdu = prefs.language == "ur"
+                    if (prefs.selectedMasjidName.isNotBlank()) {
+                        com.example.widgets.WidgetDataHelper.savePrayerTimings(
+                            context = appContext,
+                            masjidName = prefs.selectedMasjidName,
+                            masjidAddress = prefs.selectedMasjidAddress,
+                            fajr = prefs.fajrTime,
+                            zuhr = prefs.zuhrTime,
+                            asr = prefs.asrTime,
+                            maghrib = prefs.maghribTime,
+                            isha = prefs.ishaTime
+                        )
+                    } else if (activeDefault != null) {
+                        com.example.widgets.WidgetDataHelper.savePrayerTimings(
+                            context = appContext,
+                            masjidName = activeDefault.localizedTitle(isUrdu),
+                            masjidAddress = if (isUrdu) "ڈیفالٹ اوقاتِ نماز" else "Default Prayer Schedule",
+                            fajr = activeDefault.fajr,
+                            zuhr = activeDefault.zuhr,
+                            asr = activeDefault.asr,
+                            maghrib = activeDefault.maghrib,
+                            isha = activeDefault.isha
+                        )
+                    }
+                    com.example.widgets.WidgetDataHelper.saveLanguage(appContext, prefs.language)
+                    com.example.widgets.GhousiyaPrayerWidgetProvider.updateAllWidgets(appContext)
+                    com.example.widgets.GhousiyaCalendarWidgetProvider.updateAllWidgets(appContext)
+                } catch (_: Exception) {}
+            }
         }
 
         // Auto-notify in tray when Super Admin publishes a newer App Update
@@ -472,11 +575,15 @@ class GhousiyaViewModel(
     fun ensureProfile(user: FirebaseUser) {
         viewModelScope.launch {
             val lang = prefsStore.getSnapshot().language
+            val fcmToken = runCatching {
+                com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
+            }.getOrNull()
             repository.ensureUserProfile(
                 displayName = user.displayName ?: "Community Member",
                 email = user.email,
                 language = lang,
-                photoUrl = user.photoUrl?.toString()
+                photoUrl = user.photoUrl?.toString(),
+                fcmToken = fcmToken
             )
         }
     }
@@ -503,22 +610,36 @@ class GhousiyaViewModel(
         }
     }
 
-    fun incrementTasbeeh() {
+    fun selectTasbeehZikr(zikrId: String) {
         viewModelScope.launch {
-            val current = prefsStore.getSnapshot().tasbeehCount
-            prefsStore.setTasbeehCount(current + 1)
+            prefsStore.setSelectedTasbeehZikr(zikrId)
         }
     }
 
-    fun resetTasbeeh() {
+    fun incrementTasbeeh(zikrId: String = "default") {
         viewModelScope.launch {
-            prefsStore.setTasbeehCount(0)
+            val snap = prefsStore.getSnapshot()
+            val current = snap.tasbeehCounts[zikrId]
+                ?: if (zikrId == "default") snap.tasbeehCount else 0
+            prefsStore.setTasbeehCountFor(zikrId, current + 1)
+        }
+    }
+
+    fun resetTasbeeh(zikrId: String = "default") {
+        viewModelScope.launch {
+            prefsStore.setTasbeehCountFor(zikrId, 0)
         }
     }
 
     fun setPersonalHijriOffset(offset: Int) {
         viewModelScope.launch {
             prefsStore.setPersonalHijriOffset(offset)
+        }
+    }
+
+    fun toggleCustomPageCheck(pageId: String, index: Int) {
+        viewModelScope.launch {
+            prefsStore.toggleCustomPageCheck(pageId, index)
         }
     }
 

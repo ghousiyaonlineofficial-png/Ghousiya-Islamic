@@ -2,12 +2,39 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { ImagePlus, LocateFixed, Search, X } from "lucide-react";
 import { db } from "../firebase";
-import type { AreaItem } from "../types";
+import type { AreaItem, DefaultPrayerSchedule } from "../types";
 import { uploadWebImage } from "../utils/cloudinary";
+import { isPointInsideArea } from "../utils/geoValidation";
+
+const NOMINATIM_CACHE = new Map<string, unknown>();
+const NOMINATIM_MIN_INTERVAL_MS = 1150;
+let lastNominatimCallMs = 0;
+
+async function fetchNominatimCached<T>(url: string): Promise<T | null> {
+  if (NOMINATIM_CACHE.has(url)) {
+    return NOMINATIM_CACHE.get(url) as T;
+  }
+  const now = Date.now();
+  const wait = NOMINATIM_MIN_INTERVAL_MS - (now - lastNominatimCallMs);
+  if (wait > 0) {
+    await new Promise((resolve) => window.setTimeout(resolve, wait));
+  }
+  lastNominatimCallMs = Date.now();
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const data = (await res.json()) as T;
+  if (NOMINATIM_CACHE.size > 100) {
+    const firstKey = NOMINATIM_CACHE.keys().next().value;
+    if (firstKey) NOMINATIM_CACHE.delete(firstKey);
+  }
+  NOMINATIM_CACHE.set(url, data);
+  return data;
+}
 
 interface SubmitMasjidModalProps {
   userId: string;
   areas: AreaItem[];
+  defaultSchedule?: DefaultPrayerSchedule | null;
   ur: boolean;
   onClose: () => void;
   onSubmitted: (msg: string) => void;
@@ -15,23 +42,34 @@ interface SubmitMasjidModalProps {
 
 const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
-export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: SubmitMasjidModalProps) {
+export function SubmitMasjidModal({ userId, areas, defaultSchedule, ur, onClose, onSubmitted }: SubmitMasjidModalProps) {
   const [name, setName] = useState("");
   const [areaId, setAreaId] = useState(areas[0]?.id || "");
+  const [customAreaName, setCustomAreaName] = useState("");
   const [address, setAddress] = useState("");
   const [lat, setLat] = useState(areas[0]?.latitude || 24.8607);
   const [lng, setLng] = useState(areas[0]?.longitude || 67.0011);
-  const [fajr, setFajr] = useState("05:15");
-  const [zuhr, setZuhr] = useState("13:15");
-  const [asr, setAsr] = useState("16:45");
-  const [maghrib, setMaghrib] = useState("18:10");
-  const [isha, setIsha] = useState("19:45");
-  const [jummah, setJummah] = useState("13:30");
+  const [fajr, setFajr] = useState(defaultSchedule?.fajr || "05:15");
+  const [zuhr, setZuhr] = useState(defaultSchedule?.zuhr || "13:15");
+  const [asr, setAsr] = useState(defaultSchedule?.asr || "16:45");
+  const [maghrib, setMaghrib] = useState(defaultSchedule?.maghrib || "18:05");
+  const [isha, setIsha] = useState(defaultSchedule?.isha || "19:45");
+  const [jummah, setJummah] = useState(defaultSchedule?.jummah || "13:30");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [geocoding, setGeocoding] = useState(false);
+
+  useEffect(() => {
+    if (areas.length > 0 && (!areaId || !areas.some((a) => a.id === areaId))) {
+      setAreaId(areas[0].id);
+      if (typeof areas[0].latitude === "number" && typeof areas[0].longitude === "number") {
+        setLat(areas[0].latitude);
+        setLng(areas[0].longitude);
+      }
+    }
+  }, [areas, areaId]);
 
   const mapBoxRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<{ setView: (c: [number, number], z: number) => unknown; remove: () => void } | null>(null);
@@ -54,14 +92,12 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
   const reverseGeocodeAndFill = async (la: number, ln: number) => {
     setGeocoding(true);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${la.toFixed(6)}&lon=${ln.toFixed(6)}&zoom=17&addressdetails=1`
-      );
-      if (!res.ok) return;
-      const data = (await res.json()) as {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${la.toFixed(4)}&lon=${ln.toFixed(4)}&zoom=17&addressdetails=1`;
+      const data = await fetchNominatimCached<{
         display_name?: string;
         address?: Record<string, string | undefined>;
-      };
+      }>(url);
+      if (!data) return;
       if (data.display_name) {
         lastAutoAddressRef.current = data.display_name.trim();
         setAddress(data.display_name.trim());
@@ -101,11 +137,9 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
     if (q.length < 3) return;
     setGeocoding(true);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`
-      );
-      if (!res.ok) return;
-      const list = (await res.json()) as { lat?: string; lon?: string }[];
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`;
+      const list = await fetchNominatimCached<{ lat?: string; lon?: string }[]>(url);
+      if (!list) return;
       const first = list[0];
       const la = first?.lat ? parseFloat(first.lat) : NaN;
       const ln = first?.lon ? parseFloat(first.lon) : NaN;
@@ -190,16 +224,30 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
   };
 
   const detectGps = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      const la = parseFloat(pos.coords.latitude.toFixed(6));
-      const ln = parseFloat(pos.coords.longitude.toFixed(6));
-      setLat(la);
-      setLng(ln);
-      markerRef.current?.setLatLng([la, ln]);
-      mapRef.current?.setView([la, ln], 15);
-      void reverseGeocodeAndFill(la, ln);
-    });
+    if (!navigator.geolocation) {
+      setError(ur ? "آپ کے براؤزر میں GPS لوکیشن دستیاب نہیں ہے۔" : "Geolocation is not supported in this browser.");
+      return;
+    }
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const la = parseFloat(pos.coords.latitude.toFixed(6));
+        const ln = parseFloat(pos.coords.longitude.toFixed(6));
+        setLat(la);
+        setLng(ln);
+        markerRef.current?.setLatLng([la, ln]);
+        mapRef.current?.setView([la, ln], 15);
+        void reverseGeocodeAndFill(la, ln);
+      },
+      () => {
+        setError(
+          ur
+            ? "GPS لوکیشن نہیں مل سکی۔ برائے مہربانی لوکیشن کی اجازت دیں یا نقشے پر پن لگائیں۔"
+            : "Could not access GPS location. Please allow location permission or tap the map to place the pin."
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -220,23 +268,41 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!db) return;
-    const area = areas.find((a) => a.id === areaId);
-    if (!area) {
-      setError(ur ? "برائے مہربانی علاقہ منتخب کریں۔" : "Please select an area.");
+    const area = areas.find((a) => a.id === areaId) || null;
+    const cleanCustomArea = customAreaName.trim();
+    if (!area && (!cleanCustomArea || cleanCustomArea.length < 2)) {
+      setError(ur ? "برائے مہربانی علاقہ منتخب کریں یا درج کریں۔" : "Please select or enter an area.");
       return;
     }
     if ([fajr, zuhr, asr, maghrib, isha].some((t) => t && !TIME_RE.test(t.trim())) || (jummah && !TIME_RE.test(jummah.trim()))) {
       setError(ur ? "نماز کے اوقات HH:MM (24 گھنٹے) میں لکھیں۔" : "Please enter prayer times in 24h HH:MM format.");
       return;
     }
+    if (area && !isPointInsideArea(Number(lat), Number(lng), area)) {
+      setError(
+        ur
+          ? `مسجد کا پن منتخب کردہ علاقے (${area.nameUr || area.nameEn}) کی حدود کے اندر ہونا ضروری ہے۔`
+          : `The masjid pin must be inside the selected area boundary (${area.nameEn}).`
+      );
+      return;
+    }
+    const resolvedAreaId = area
+      ? area.id
+      : cleanCustomArea
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .slice(0, 64) || "general";
+    const resolvedAreaName = area ? area.nameEn : cleanCustomArea.slice(0, 120);
+
     setSaving(true);
     setError(null);
     try {
       await addDoc(collection(db, "masjid_submissions"), {
         userId,
         name: name.trim(),
-        areaId: area.id,
-        areaName: area.nameEn,
+        areaId: resolvedAreaId,
+        areaName: resolvedAreaName,
         address: address.trim(),
         latitude: Number(lat),
         longitude: Number(lng),
@@ -270,11 +336,23 @@ export function SubmitMasjidModal({ userId, areas, ur, onClose, onSubmitted }: S
         {error && <div style={{ color: "#b91c1c", background: "#fef2f2", padding: "8px 12px", borderRadius: 10, marginBottom: 12, fontSize: "0.86rem" }}>{error}</div>}
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <input className="input" placeholder={ur ? "مسجد کا نام" : "Masjid Name"} value={name} onChange={(e) => setName(e.target.value)} minLength={2} maxLength={120} required />
-          <select className="select" value={areaId} onChange={(e) => handleAreaChange(e.target.value)} required>
-            {areas.map((a) => (
-              <option key={a.id} value={a.id}>{ur ? a.nameUr || a.nameEn : a.nameEn} ({a.city})</option>
-            ))}
-          </select>
+          {areas.length > 0 ? (
+            <select className="select" value={areaId} onChange={(e) => handleAreaChange(e.target.value)} required>
+              {areas.map((a) => (
+                <option key={a.id} value={a.id}>{ur ? a.nameUr || a.nameEn : a.nameEn} ({a.city})</option>
+              ))}
+            </select>
+          ) : (
+            <input
+              className="input"
+              placeholder={ur ? "علاقے / شہر کا نام درج کریں" : "Enter Area / City Name"}
+              value={customAreaName}
+              onChange={(e) => setCustomAreaName(e.target.value)}
+              minLength={2}
+              maxLength={120}
+              required
+            />
+          )}
           <div style={{ display: "flex", gap: 6 }}>
             <input
               className="input"

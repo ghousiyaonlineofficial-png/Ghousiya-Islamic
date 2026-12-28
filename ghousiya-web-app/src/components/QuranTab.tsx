@@ -1,7 +1,25 @@
-import { useMemo, useState } from "react";
-import { BookOpen, Download, ExternalLink, Eye, FileText, Search, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, Bookmark, BookOpen, Download, ExternalLink, Eye, FileText, Minus, Plus, Search, X } from "lucide-react";
 import type { IslamicLibraryItem } from "../types";
 import { toDriveDownloadUrl, toDrivePreviewUrl } from "../utils/driveUrl";
+
+interface SurahSummary {
+  number: number;
+  name: string;
+  englishName: string;
+  englishNameTranslation: string;
+  numberOfAyahs: number;
+  revelationType: string;
+}
+
+interface AyahItem {
+  number: number;
+  numberInSurah: number;
+  text: string;
+  juz: number;
+}
+
+const BOOKMARK_KEY = "ghousiya_web_quran_bookmark";
 
 export function QuranTab({
   ur,
@@ -10,9 +28,108 @@ export function QuranTab({
   ur: boolean;
   libraryItems?: IslamicLibraryItem[];
 }) {
+  const [section, setSection] = useState<"library" | "surahs">("library");
   const [driveFilter, setDriveFilter] = useState<"all" | "quran_arabic" | "quran_translation">("all");
   const [driveSearch, setDriveSearch] = useState("");
   const [previewItem, setPreviewItem] = useState<IslamicLibraryItem | null>(null);
+
+  // Built-in 114 Surah Quran Reader state
+  const [surahs, setSurahs] = useState<SurahSummary[]>(() => {
+    try {
+      const cached = localStorage.getItem("ghousiya_web_surahs_list");
+      return cached ? (JSON.parse(cached) as SurahSummary[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [surahSearch, setSurahSearch] = useState("");
+  const [selectedSurah, setSelectedSurah] = useState<SurahSummary | null>(null);
+  const [ayahs, setAyahs] = useState<AyahItem[]>([]);
+  const [loadingSurahs, setLoadingSurahs] = useState(false);
+  const [loadingAyahs, setLoadingAyahs] = useState(false);
+  const [readerError, setReaderError] = useState<string | null>(null);
+  const [fontSize, setFontSize] = useState<number>(26);
+  const [bookmark, setBookmark] = useState<{ surahNumber: number; surahName: string; ayah: number } | null>(() => {
+    try {
+      const raw = localStorage.getItem(BOOKMARK_KEY);
+      return raw ? (JSON.parse(raw) as { surahNumber: number; surahName: string; ayah: number }) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    if (section !== "surahs" || surahs.length > 0) return;
+    let cancelled = false;
+    setLoadingSurahs(true);
+    setReaderError(null);
+    fetch("https://api.alquran.cloud/v1/surah")
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load Surah list.");
+        return res.json();
+      })
+      .then((json: { data?: SurahSummary[] }) => {
+        if (cancelled) return;
+        const list = Array.isArray(json.data) ? json.data : [];
+        setSurahs(list);
+        try {
+          localStorage.setItem("ghousiya_web_surahs_list", JSON.stringify(list));
+        } catch {
+          // ignore storage quota errors
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setReaderError(err instanceof Error ? err.message : "Failed to load Quran.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSurahs(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section, surahs.length]);
+
+  const openSurah = async (surah: SurahSummary) => {
+    setSelectedSurah(surah);
+    setReaderError(null);
+    const cacheKey = `ghousiya_web_surah_${surah.number}`;
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        setAyahs(JSON.parse(cached) as AyahItem[]);
+        return;
+      }
+    } catch {
+      // ignore cache errors
+    }
+    setLoadingAyahs(true);
+    try {
+      const res = await fetch(`https://api.alquran.cloud/v1/surah/${surah.number}/quran-uthmani`);
+      if (!res.ok) throw new Error("Failed to load Surah text.");
+      const json = (await res.json()) as { data?: { ayahs?: AyahItem[] } };
+      const list = Array.isArray(json.data?.ayahs) ? json.data.ayahs : [];
+      setAyahs(list);
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(list));
+      } catch {
+        // ignore storage quota errors
+      }
+    } catch (err: unknown) {
+      setReaderError(err instanceof Error ? err.message : "Could not load Surah text.");
+    } finally {
+      setLoadingAyahs(false);
+    }
+  };
+
+  const saveBookmark = (surah: SurahSummary, ayahNumber: number) => {
+    const next = { surahNumber: surah.number, surahName: surah.englishName, ayah: ayahNumber };
+    setBookmark(next);
+    try {
+      localStorage.setItem(BOOKMARK_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const filteredDriveItems = useMemo(() => {
     const q = driveSearch.trim().toLowerCase();
@@ -30,6 +147,18 @@ export function QuranTab({
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }, [libraryItems, driveFilter, driveSearch]);
 
+  const filteredSurahs = useMemo(() => {
+    const q = surahSearch.trim().toLowerCase();
+    if (!q) return surahs;
+    return surahs.filter(
+      (s) =>
+        s.englishName.toLowerCase().includes(q) ||
+        s.name.includes(q) ||
+        s.englishNameTranslation.toLowerCase().includes(q) ||
+        String(s.number) === q
+    );
+  }, [surahs, surahSearch]);
+
   const modalPreviewUrl = previewItem ? toDrivePreviewUrl(previewItem.driveUrl) : null;
   const modalDownloadUrl = previewItem ? toDriveDownloadUrl(previewItem.driveUrl) : null;
 
@@ -37,88 +166,270 @@ export function QuranTab({
     <>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
         <h2 className="section-title" style={{ margin: 0 }}>
-          <BookOpen size={20} /> {ur ? "القرآن الکریم" : "Al-Quran Library"}
+          <BookOpen size={20} /> {ur ? "القرآن الکریم" : "Al-Quran"}
         </h2>
-        <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)" }}>
-          {ur ? `کل فائلیں: ${filteredDriveItems.length}` : `${filteredDriveItems.length} Uploaded`}
-        </span>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${section === "library" ? "btn-emerald" : "btn-outline"}`}
+            onClick={() => setSection("library")}
+          >
+            {ur ? `کتب و فائلیں (${filteredDriveItems.length})` : `Uploaded Library (${filteredDriveItems.length})`}
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${section === "surahs" ? "btn-emerald" : "btn-outline"}`}
+            onClick={() => setSection("surahs")}
+          >
+            {ur ? "مکمل قرآن (114 سورتیں)" : "Read 114 Surahs"}
+          </button>
+        </div>
       </div>
 
-      <div className="toolbar">
-        <div style={{ position: "relative", flex: 2, minWidth: 220, display: "flex", alignItems: "center" }}>
-          <Search size={16} style={{ position: "absolute", left: ur ? "auto" : 12, right: ur ? 12 : "auto", color: "var(--muted)" }} />
-          <input
-            type="text"
-            className="input"
-            style={{ paddingLeft: ur ? 14 : 36, paddingRight: ur ? 36 : 14, width: "100%" }}
-            placeholder={ur ? "قرآن فائل یا ترجمہ تلاش کریں..." : "Search Quran Arabic or Translation..."}
-            value={driveSearch}
-            onChange={(e) => setDriveSearch(e.target.value)}
-          />
-        </div>
-        <select
-          className="select"
-          value={driveFilter}
-          onChange={(e) => setDriveFilter(e.target.value as "all" | "quran_arabic" | "quran_translation")}
-        >
-          <option value="all">{ur ? "سب (عربی اور ترجمہ)" : "All (Arabic & Translation)"}</option>
-          <option value="quran_arabic">{ur ? "صرف عربی قرآن" : "Quran Arabic Only"}</option>
-          <option value="quran_translation">{ur ? "قرآن مع ترجمہ" : "Quran with Translation"}</option>
-        </select>
-      </div>
+      {section === "surahs" ? (
+        selectedSurah ? (
+          <div className="card" style={{ display: "grid", gap: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setSelectedSurah(null);
+                  setAyahs([]);
+                }}
+              >
+                <ArrowLeft size={14} /> {ur ? "سورتوں کی فہرست" : "All Surahs"}
+              </button>
+              <div style={{ textAlign: "center" }}>
+                <strong style={{ fontSize: "1.15rem", color: "var(--emerald-900)" }}>
+                  {selectedSurah.name} — {selectedSurah.englishName}
+                </strong>
+                <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                  {selectedSurah.numberOfAyahs} Ayahs • {selectedSurah.revelationType}
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setFontSize((f) => Math.max(18, f - 2))}
+                  aria-label="Decrease Arabic font size"
+                >
+                  <Minus size={14} />
+                </button>
+                <span style={{ fontSize: "0.8rem", minWidth: 36, textAlign: "center" }}>{fontSize}px</span>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setFontSize((f) => Math.min(40, f + 2))}
+                  aria-label="Increase Arabic font size"
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
+            </div>
 
-      {filteredDriveItems.length === 0 ? (
-        <div className="card empty-state">
-          {ur
-            ? "سپر ایڈمن کی جانب سے شامل کردہ قرآن عربی یا ترجمہ کی فائلیں یہاں نظر آئیں گی۔"
-            : "Only Quran Arabic & Translation files uploaded by Super Admin will appear here."}
-        </div>
-      ) : (
-        <div className="grid-3">
-          {filteredDriveItems.map((item) => {
-            const title = ur && item.titleUr?.trim() ? item.titleUr : item.titleEn;
-            const subTitle = ur && item.titleUr?.trim() ? item.titleEn : item.titleUr;
-            const itemPreview = toDrivePreviewUrl(item.driveUrl);
-            const itemDownload = toDriveDownloadUrl(item.driveUrl);
-            const catLabel =
-              item.category === "quran_arabic"
-                ? ur ? "قرآن عربی" : "Quran Arabic"
-                : ur ? "قرآن مع ترجمہ" : "Quran Translation";
-
-            return (
-              <article key={item.id} className="card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+            {readerError && <div style={{ color: "#b91c1c" }}>{readerError}</div>}
+            {loadingAyahs ? (
+              <div className="empty-state">{ur ? "سورہ لوڈ ہو رہی ہے..." : "Loading Surah..."}</div>
+            ) : (
+              <div style={{ display: "grid", gap: 10 }}>
+                {ayahs.map((ayah) => {
+                  const isBookmarked =
+                    bookmark?.surahNumber === selectedSurah.number && bookmark?.ayah === ayah.numberInSurah;
+                  return (
+                    <div
+                      key={ayah.number}
+                      style={{
+                        padding: "14px 16px",
+                        borderRadius: 12,
+                        border: "1px solid var(--border)",
+                        background: isBookmarked ? "var(--gold-100)" : "var(--bg)",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                        <span className="pill pill-emerald" style={{ fontSize: "0.74rem" }}>
+                          {selectedSurah.number}:{ayah.numberInSurah} • Juz {ayah.juz}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => saveBookmark(selectedSurah, ayah.numberInSurah)}
+                        >
+                          <Bookmark size={13} /> {isBookmarked ? (ur ? "محفوظ" : "Saved") : ur ? "بک مارک" : "Bookmark"}
+                        </button>
+                      </div>
+                      <div
+                        dir="rtl"
+                        style={{
+                          fontSize: `${fontSize}px`,
+                          lineHeight: 1.9,
+                          textAlign: "right",
+                          color: "var(--emerald-950)",
+                        }}
+                      >
+                        {ayah.text}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {bookmark && (
+              <div
+                className="card"
+                style={{
+                  marginBottom: 14,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 10,
+                  background: "var(--gold-100)",
+                }}
+              >
                 <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                    <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem" }}>
-                      <FileText size={12} style={{ marginInlineEnd: 4 }} /> {catLabel}
+                  <Bookmark size={15} style={{ verticalAlign: "middle", marginInlineEnd: 6 }} />
+                  <strong>{ur ? "آخری تلاوت:" : "Last Bookmark:"}</strong> {bookmark.surahName} — Ayah {bookmark.ayah}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-emerald btn-sm"
+                  onClick={() => {
+                    const match = surahs.find((s) => s.number === bookmark.surahNumber);
+                    if (match) void openSurah(match);
+                  }}
+                >
+                  {ur ? "تلاوت جاری رکھیں" : "Resume"}
+                </button>
+              </div>
+            )}
+
+            <div className="toolbar">
+              <div style={{ position: "relative", flex: 1, minWidth: 220, display: "flex", alignItems: "center" }}>
+                <Search size={16} style={{ position: "absolute", left: ur ? "auto" : 12, right: ur ? 12 : "auto", color: "var(--muted)" }} />
+                <input
+                  type="text"
+                  className="input"
+                  style={{ paddingLeft: ur ? 14 : 36, paddingRight: ur ? 36 : 14, width: "100%" }}
+                  placeholder={ur ? "سورہ تلاش کریں (نام یا نمبر)..." : "Search Surah by name or number..."}
+                  value={surahSearch}
+                  onChange={(e) => setSurahSearch(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {readerError && <div className="card" style={{ color: "#b91c1c" }}>{readerError}</div>}
+            {loadingSurahs ? (
+              <div className="card empty-state">{ur ? "قرآن فہرست لوڈ ہو رہی ہے..." : "Loading 114 Surahs..."}</div>
+            ) : (
+              <div className="grid-3">
+                {filteredSurahs.map((s) => (
+                  <button
+                    key={s.number}
+                    type="button"
+                    className="card"
+                    onClick={() => void openSurah(s)}
+                    style={{ textAlign: "left", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}
+                  >
+                    <div>
+                      <div style={{ fontSize: "0.74rem", color: "var(--muted)" }}>
+                        #{s.number} • {s.numberOfAyahs} Ayahs
+                      </div>
+                      <strong style={{ color: "var(--emerald-900)" }}>{s.englishName}</strong>
+                      <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{s.englishNameTranslation}</div>
+                    </div>
+                    <span dir="rtl" style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--emerald-800)" }}>
+                      {s.name}
                     </span>
-                    <span style={{ fontSize: "0.74rem", color: "var(--muted)" }}>{item.fileType.toUpperCase()}</span>
-                  </div>
-                  <h3 style={{ margin: "4px 0", color: "var(--emerald-900)", fontSize: "1.05rem" }}>{title}</h3>
-                  {subTitle ? <div style={{ fontSize: "0.84rem", color: "var(--muted)" }}>{subTitle}</div> : null}
-                  {item.description ? <p style={{ margin: "6px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>{item.description}</p> : null}
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
-                  {itemPreview && (
-                    <button type="button" className="btn btn-emerald btn-sm" onClick={() => setPreviewItem(item)}>
-                      <Eye size={14} /> {ur ? "پڑھیں" : "Read"}
-                    </button>
-                  )}
-                  {itemDownload && (
-                    <a href={itemDownload} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
-                      <Download size={14} /> {ur ? "ڈاؤنلوڈ" : "Download"}
-                    </a>
-                  )}
-                  {itemPreview && (
-                    <a href={itemPreview} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
-                      <ExternalLink size={13} /> Drive
-                    </a>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )
+      ) : (
+        <>
+          <div className="toolbar">
+            <div style={{ position: "relative", flex: 2, minWidth: 220, display: "flex", alignItems: "center" }}>
+              <Search size={16} style={{ position: "absolute", left: ur ? "auto" : 12, right: ur ? 12 : "auto", color: "var(--muted)" }} />
+              <input
+                type="text"
+                className="input"
+                style={{ paddingLeft: ur ? 14 : 36, paddingRight: ur ? 36 : 14, width: "100%" }}
+                placeholder={ur ? "قرآن فائل یا ترجمہ تلاش کریں..." : "Search Quran Arabic or Translation..."}
+                value={driveSearch}
+                onChange={(e) => setDriveSearch(e.target.value)}
+              />
+            </div>
+            <select
+              className="select"
+              value={driveFilter}
+              onChange={(e) => setDriveFilter(e.target.value as "all" | "quran_arabic" | "quran_translation")}
+            >
+              <option value="all">{ur ? "سب (عربی اور ترجمہ)" : "All (Arabic & Translation)"}</option>
+              <option value="quran_arabic">{ur ? "صرف عربی قرآن" : "Quran Arabic Only"}</option>
+              <option value="quran_translation">{ur ? "قرآن مع ترجمہ" : "Quran with Translation"}</option>
+            </select>
+          </div>
+
+          {filteredDriveItems.length === 0 ? (
+            <div className="card empty-state">
+              {ur
+                ? "سپر ایڈمن کی جانب سے شامل کردہ قرآن عربی یا ترجمہ کی فائلیں یہاں نظر آئیں گی۔ آپ اوپر 'مکمل قرآن (114 سورتیں)' بھی کھول سکتے ہیں۔"
+                : "Quran Arabic & Translation files uploaded by Super Admin will appear here. You can also switch to 'Read 114 Surahs' above."}
+            </div>
+          ) : (
+            <div className="grid-3">
+              {filteredDriveItems.map((item) => {
+                const title = ur && item.titleUr?.trim() ? item.titleUr : item.titleEn;
+                const subTitle = ur && item.titleUr?.trim() ? item.titleEn : item.titleUr;
+                const itemPreview = toDrivePreviewUrl(item.driveUrl);
+                const itemDownload = toDriveDownloadUrl(item.driveUrl);
+                const catLabel =
+                  item.category === "quran_arabic"
+                    ? ur ? "قرآن عربی" : "Quran Arabic"
+                    : ur ? "قرآن مع ترجمہ" : "Quran Translation";
+
+                return (
+                  <article key={item.id} className="card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                        <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem" }}>
+                          <FileText size={12} style={{ marginInlineEnd: 4 }} /> {catLabel}
+                        </span>
+                        <span style={{ fontSize: "0.74rem", color: "var(--muted)" }}>{item.fileType.toUpperCase()}</span>
+                      </div>
+                      <h3 style={{ margin: "4px 0", color: "var(--emerald-900)", fontSize: "1.05rem" }}>{title}</h3>
+                      {subTitle ? <div style={{ fontSize: "0.84rem", color: "var(--muted)" }}>{subTitle}</div> : null}
+                      {item.description ? <p style={{ margin: "6px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>{item.description}</p> : null}
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                      {itemPreview && (
+                        <button type="button" className="btn btn-emerald btn-sm" onClick={() => setPreviewItem(item)}>
+                          <Eye size={14} /> {ur ? "پڑھیں" : "Read"}
+                        </button>
+                      )}
+                      {itemDownload && (
+                        <a href={itemDownload} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
+                          <Download size={14} /> {ur ? "ڈاؤنلوڈ" : "Download"}
+                        </a>
+                      )}
+                      {itemPreview && (
+                        <a href={itemPreview} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
+                          <ExternalLink size={13} /> Drive
+                        </a>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {previewItem && modalPreviewUrl && (

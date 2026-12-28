@@ -11,6 +11,7 @@ import {
   AreaAdminRecord,
   AreaItem,
   AuditLogEntry,
+  CustomPageRecord,
   DEFAULT_PERMISSIONS,
   PERMISSION_DEFINITIONS,
 } from "../types";
@@ -19,6 +20,7 @@ interface Props {
   areaAdmins: AreaAdminRecord[];
   auditLogs: AuditLogEntry[];
   areas: AreaItem[];
+  customPages?: CustomPageRecord[];
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -30,6 +32,7 @@ export function AreaAdminsView({
   areaAdmins,
   auditLogs,
   areas,
+  customPages = [],
   actorUid,
   actorEmail,
   onNotify,
@@ -50,8 +53,10 @@ export function AreaAdminsView({
   const [preApprove, setPreApprove] = useState(false);
   const [manualUid, setManualUid] = useState("");
   const [showSparkUidField, setShowSparkUidField] = useState(false);
-  // Strictly default ALL 7 permissions to FALSE unless explicitly enabled by Super Admin
+  // Strictly default ALL permissions to FALSE unless explicitly enabled by Super Admin
   const [perms, setPerms] = useState<AreaAdminPermissions>({ ...DEFAULT_PERMISSIONS });
+  const [customControls, setCustomControls] = useState<string[]>([]);
+  const [customTagInput, setCustomTagInput] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [inviteResult, setInviteResult] = useState<{
@@ -74,6 +79,8 @@ export function AreaAdminsView({
     setManualUid("");
     setShowSparkUidField(false);
     setPerms({ ...DEFAULT_PERMISSIONS });
+    setCustomControls([]);
+    setCustomTagInput("");
   };
 
   const handleSelectArea = (selectedId: string) => {
@@ -120,7 +127,11 @@ export function AreaAdminsView({
       canViewReports: admin.canViewReports === true,
       canViewActivityHistory: admin.canViewActivityHistory === true,
       canSharePoster: admin.canSharePoster === true,
+      canPublishAreaNotices: admin.canPublishAreaNotices === true,
+      canManageAreaLibrary: admin.canManageAreaLibrary === true,
+      canModerateCommunity: admin.canModerateCommunity === true,
     });
+    setCustomControls(Array.isArray(admin.customControls) ? admin.customControls : []);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -150,6 +161,7 @@ export function AreaAdminsView({
               activationDate: activationDate || null,
               status,
               ...perms,
+              customControls,
             });
             handled = true;
           } catch (err) {
@@ -158,7 +170,7 @@ export function AreaAdminsView({
         }
         if (!handled) {
           if (!db) throw new Error("Firestore client is not configured.");
-          await updateDoc(doc(db, "area_admins", editing.userId), {
+          const updateRecord: Record<string, unknown> = {
             displayName: displayName.trim(),
             country: country.trim(),
             city: city.trim(),
@@ -167,8 +179,20 @@ export function AreaAdminsView({
             activationDate: activationDate || null,
             status,
             ...perms,
+            customControls,
             updatedAt: serverTimestamp(),
-          });
+          };
+          if (status === "active") {
+            updateRecord.activated = true;
+            updateRecord.superAdminApproved = true;
+            if (!editing.superAdminApproved) {
+              updateRecord.approvedBy = actorEmail;
+              updateRecord.approvedAt = serverTimestamp();
+            }
+          } else if (status === "pending_approval") {
+            updateRecord.superAdminApproved = false;
+          }
+          await updateDoc(doc(db, "area_admins", editing.userId), updateRecord);
           await addDoc(collection(db, "audit_logs"), {
             actorUid,
             actorRole: "super_admin",
@@ -179,7 +203,7 @@ export function AreaAdminsView({
             areaId: cleanAreaId,
             summary: `Updated Area Admin account for ${editing.email}`,
             previousValues: { status: editing.status, areaId: editing.areaId },
-            newValues: { status, areaId: cleanAreaId, ...perms },
+            newValues: { status, areaId: cleanAreaId, ...perms, customControls },
             createdAt: serverTimestamp(),
           });
         }
@@ -213,6 +237,7 @@ export function AreaAdminsView({
               activationDate: activationDate || null,
               superAdminApproved: preApprove,
               ...perms,
+              customControls,
             });
 
             setInviteResult({
@@ -260,6 +285,7 @@ export function AreaAdminsView({
             invitedBy: actorUid,
             invitationStatus: "accepted",
             ...perms,
+            customControls,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           };
@@ -277,7 +303,7 @@ export function AreaAdminsView({
             targetId: cleanUid,
             areaId: cleanAreaId,
             summary: `Linked Area Admin ${targetEmail} for ${areaName.trim()}`,
-            newValues: { status: nextStatus, areaId: cleanAreaId, ...perms },
+            newValues: { status: nextStatus, areaId: cleanAreaId, ...perms, customControls },
             createdAt: serverTimestamp(),
           });
           if (auth) {
@@ -310,6 +336,10 @@ export function AreaAdminsView({
         canViewReports: patch.canViewReports ?? admin.canViewReports,
         canViewActivityHistory: patch.canViewActivityHistory ?? admin.canViewActivityHistory,
         canSharePoster: patch.canSharePoster ?? (admin.canSharePoster === true),
+        canPublishAreaNotices: patch.canPublishAreaNotices ?? (admin.canPublishAreaNotices === true),
+        canManageAreaLibrary: patch.canManageAreaLibrary ?? (admin.canManageAreaLibrary === true),
+        canModerateCommunity: patch.canModerateCommunity ?? (admin.canModerateCommunity === true),
+        customControls: Array.isArray(admin.customControls) ? admin.customControls : [],
       };
       let handled = false;
       if (functions) {
@@ -323,10 +353,21 @@ export function AreaAdminsView({
       }
       if (!handled) {
         if (!db) throw new Error("Firestore client unavailable.");
-        await updateDoc(doc(db, "area_admins", admin.userId), {
+        const sparkPatch: Record<string, unknown> = {
           ...payload,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (patch.status === "active") {
+          sparkPatch.activated = true;
+          sparkPatch.superAdminApproved = true;
+          if (!admin.superAdminApproved) {
+            sparkPatch.approvedBy = actorEmail;
+            sparkPatch.approvedAt = serverTimestamp();
+          }
+        } else if (patch.status === "pending_approval") {
+          sparkPatch.superAdminApproved = false;
+        }
+        await updateDoc(doc(db, "area_admins", admin.userId), sparkPatch);
         await addDoc(collection(db, "audit_logs"), {
           actorUid,
           actorRole: "super_admin",
@@ -569,7 +610,7 @@ export function AreaAdminsView({
             </div>
             <div className="field">
               <label>Area ID (slug)</label>
-              <input value={areaId} onChange={(e) => setAreaId(e.target.value)} placeholder="lahore_model_town" required />
+              <input value={areaId} onChange={(e) => setAreaId(e.target.value)} placeholder="karachi_east" required />
             </div>
             <div className="field">
               <label>Assigned Area Name</label>
@@ -637,7 +678,7 @@ export function AreaAdminsView({
               >
                 <input
                   type="checkbox"
-                  checked={perms[p.key]}
+                  checked={perms[p.key] === true}
                   onChange={(e) => setPerms((prev) => ({ ...prev, [p.key]: e.target.checked }))}
                   style={{ marginTop: 3 }}
                 />
@@ -647,6 +688,81 @@ export function AreaAdminsView({
                 </span>
               </label>
             ))}
+          </div>
+
+          <div style={{ marginTop: 16, padding: 12, borderRadius: 10, border: "1px solid var(--border)", background: "#fafdfb" }}>
+            <h4 style={{ margin: "0 0 8px", fontSize: "0.9rem", color: "var(--emerald-900)" }}>
+              Custom Controls &amp; Dynamic Module Access
+            </h4>
+            {customPages.filter((p) => p.active && (p.target === "area_admins" || p.target === "all" || p.requiresAdminControl)).length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                {customPages
+                  .filter((p) => p.active && (p.target === "area_admins" || p.target === "all" || p.requiresAdminControl))
+                  .map((p) => {
+                    const activeCtrl = customControls.includes(p.id);
+                    return (
+                      <label
+                        key={p.id}
+                        className="check-label"
+                        style={{
+                          padding: "6px 10px",
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                          background: activeCtrl ? "var(--emerald-50)" : "#fff",
+                          fontSize: "0.82rem",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={activeCtrl}
+                          onChange={(e) =>
+                            setCustomControls((prev) =>
+                              e.target.checked ? [...prev, p.id] : prev.filter((c) => c !== p.id)
+                            )
+                          }
+                        />
+                        {p.titleEn}
+                      </label>
+                    );
+                  })}
+              </div>
+            )}
+            <div className="actions-row">
+              <input
+                value={customTagInput}
+                onChange={(e) => setCustomTagInput(e.target.value)}
+                placeholder="Add custom control tag (e.g. eid_events_manager)"
+                style={{ flex: 1, minWidth: 220 }}
+              />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  const clean = customTagInput.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60);
+                  if (!clean) return;
+                  setCustomControls((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+                  setCustomTagInput("");
+                }}
+              >
+                Add Control Tag
+              </button>
+            </div>
+            {customControls.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                {customControls.map((tag) => (
+                  <span key={tag} className="pill pill-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    {tag}
+                    <button
+                      type="button"
+                      style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, color: "#991b1b", fontWeight: 700 }}
+                      onClick={() => setCustomControls((prev) => prev.filter((c) => c !== tag))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {!editing && (
@@ -705,7 +821,7 @@ export function AreaAdminsView({
                   <th>Admin &amp; Login</th>
                   <th>Assigned Area</th>
                   <th>Lifecycle Status</th>
-                  <th>7 Live Permissions</th>
+                  <th>Live Permissions &amp; Controls</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -751,6 +867,13 @@ export function AreaAdminsView({
                           </label>
                         ))}
                       </div>
+                      {Array.isArray(admin.customControls) && admin.customControls.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+                          {admin.customControls.map((c) => (
+                            <span key={c} className="pill pill-neutral" style={{ fontSize: "0.7rem" }}>{c}</span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div className="actions-row" style={{ flexDirection: "column", alignItems: "stretch" }}>

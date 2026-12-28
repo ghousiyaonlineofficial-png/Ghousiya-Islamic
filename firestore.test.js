@@ -6,18 +6,16 @@ const {
   assertSucceeds,
   initializeTestEnvironment,
 } = require("@firebase/rules-unit-testing");
-const {
-  doc,
-  getDoc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  collection,
-  getDocs,
-  query,
-  where,
-  serverTimestamp,
-} = require("firebase/firestore");
+const doc = (db, col, id) => db.collection(col).doc(id);
+const collection = (db, col) => db.collection(col);
+const getDoc = (ref) => ref.get();
+const setDoc = (ref, data) => ref.set(data);
+const updateDoc = (ref, data) => ref.update(data);
+const deleteDoc = (ref) => ref.delete();
+const getDocs = (q) => q.get();
+const query = (colRef, ...constraints) => constraints.reduce((q, fn) => fn(q), colRef);
+const where = (field, op, val) => (q) => q.where(field, op, val);
+const serverTimestamp = () => new Date(Date.now() - 1000);
 
 const PROJECT_ID = "demo-no-project";
 const RULES = fs.readFileSync("firestore.rules", "utf8");
@@ -778,3 +776,355 @@ test("photoUrl and imageUrl validation on users, submissions, masjids, and notif
     await env.cleanup();
   }
 });
+
+test("Suspended users are blocked from submitting masjids, timing requests, and community messages", async () => {
+  const env = await createEnv();
+  try {
+    await env.clearFirestore();
+    const superDb = env
+      .authenticatedContext("super1", { email: SUPER_EMAIL, email_verified: true })
+      .firestore();
+    const userDb = env
+      .authenticatedContext("u_susp", { email: "susp@example.com", email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(userDb, "users", "u_susp"), {
+        userId: "u_susp",
+        displayName: "Suspended User",
+        email: "susp@example.com",
+        language: "en",
+        role: "user",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(superDb, "communities", "comm1"), {
+        name: "Ghousiya Official",
+        adminUids: ["super1"],
+        active: true,
+        sortOrder: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(superDb, "community_groups", "grp1"), {
+        communityId: "comm1",
+        name: "General Chat",
+        groupType: "chat",
+        adminsOnly: false,
+        adminUids: ["super1"],
+        active: true,
+        sortOrder: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Suspend the user
+    await assertSucceeds(
+      updateDoc(doc(superDb, "users", "u_susp"), {
+        status: "suspended",
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(userDb, "masjid_submissions", "sub_susp"), {
+        userId: "u_susp",
+        name: "Blocked Masjid",
+        areaId: "area_1",
+        areaName: "Model Town",
+        address: "Street 1 Lahore",
+        latitude: 31.48,
+        longitude: 74.32,
+        status: "pending",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(userDb, "timing_requests", "tr_susp"), {
+        userId: "u_susp",
+        masjidId: "m1",
+        masjidName: "Jamia",
+        areaId: "area_1",
+        fajr: "05:15",
+        zuhr: "13:15",
+        asr: "16:45",
+        maghrib: "18:05",
+        isha: "19:45",
+        status: "pending",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(userDb, "community_messages", "msg_susp"), {
+        communityId: "comm1",
+        groupId: "grp1",
+        senderUid: "u_susp",
+        senderName: "Suspended User",
+        senderRole: "member",
+        text: "Should be blocked",
+        deleted: false,
+        pinned: false,
+        createdAt: serverTimestamp(),
+      })
+    );
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("Super Admin custom_pages CRUD, feature_controls public read, and active/suspended Super Admin enforcement", async () => {
+  const env = await createEnv();
+  try {
+    await env.clearFirestore();
+    const ownerDb = env
+      .authenticatedContext("super1", { email: SUPER_EMAIL, email_verified: true })
+      .firestore();
+    const anonDb = env.unauthenticatedContext().firestore();
+    const userDb = env.authenticatedContext("u1", { email: "u1@example.com", email_verified: true }).firestore();
+
+    // Seed delegated active Super Admin with role claim + active status
+    await assertSucceeds(
+      setDoc(doc(ownerDb, "admins", "sa2"), {
+        userId: "sa2",
+        email: "sa2@example.com",
+        displayName: "Delegated Super Admin",
+        role: "super_admin",
+        status: "active",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    const sa2Db = env
+      .authenticatedContext("sa2", { email: "sa2@example.com", email_verified: true, role: "super_admin" })
+      .firestore();
+
+    // Delegated Super Admin can manage app_settings/feature_controls
+    await assertSucceeds(
+      setDoc(doc(sa2Db, "app_settings", "feature_controls"), {
+        enableMasjidDirectory: true,
+        enableMasjidSubmission: false,
+        enableTimingRequests: true,
+        enableQuran: true,
+        enableMasnoonDuas: true,
+        enableQibla: true,
+        enableTasbeeh: true,
+        enableHijriCalendar: true,
+        enableRamadanCalendar: true,
+        enableCommunity: false,
+        enableWebApkDownload: true,
+        maintenanceMode: false,
+        maintenanceMessageEn: "",
+        maintenanceMessageUr: "",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(getDoc(doc(anonDb, "app_settings", "feature_controls")));
+    await assertFails(
+      setDoc(doc(userDb, "app_settings", "feature_controls"), {
+        enableQuran: false,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Delegated Super Admin can create/update/delete custom_pages; invalid pageType/http actionUrl fails
+    await assertSucceeds(
+      setDoc(doc(sa2Db, "custom_pages", "wuzu_guide"), {
+        titleEn: "Complete Wuzu Guide",
+        titleUr: "مکمل وضو کا طریقہ",
+        subtitleEn: "Step by step",
+        contentEn: "Begin with Bismillah and wash hands three times.",
+        pageType: "checklist",
+        icon: "book",
+        target: "all",
+        showInQuickServices: true,
+        requiresAdminControl: false,
+        actionUrl: "https://example.com/wuzu",
+        items: [{ titleEn: "Wash Hands", titleUr: "ہاتھ دھوئیں", bodyEn: "Three times" }],
+        order: 1,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(sa2Db, "custom_pages", "draft_page"), {
+        titleEn: "Hidden Draft",
+        contentEn: "Internal preview",
+        pageType: "info_page",
+        icon: "star",
+        target: "users",
+        order: 2,
+        active: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(getDoc(doc(anonDb, "custom_pages", "wuzu_guide")));
+    await assertFails(getDoc(doc(anonDb, "custom_pages", "draft_page")));
+    await assertFails(
+      setDoc(doc(userDb, "custom_pages", "user_hack"), {
+        titleEn: "Hack Page",
+        contentEn: "Unauthorized",
+        pageType: "info_page",
+        icon: "star",
+        target: "all",
+        order: 1,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(sa2Db, "custom_pages", "bad_url"), {
+        titleEn: "Bad Link",
+        contentEn: "Insecure url",
+        pageType: "external_link",
+        icon: "link",
+        target: "all",
+        actionUrl: "http://insecure.example.com",
+        order: 3,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Suspended delegated Super Admin immediately loses access despite token claim
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, "admins", "sa2"), {
+        status: "suspended",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(sa2Db, "custom_pages", "wuzu_guide"), {
+        titleEn: "Should Fail When Suspended",
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(sa2Db, "app_settings", "feature_controls"), {
+        maintenanceMode: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("Area Admin extra controls: canPublishAreaNotices, canManageAreaLibrary, and customControls", async () => {
+  const env = await createEnv();
+  try {
+    await env.clearFirestore();
+    const superDb = env
+      .authenticatedContext("super1", { email: SUPER_EMAIL, email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(superDb, "area_admins", "aa_extra"), {
+        userId: "aa_extra",
+        email: "aa_extra@example.com",
+        displayName: "Zeeshan",
+        country: "Pakistan",
+        city: "Karachi",
+        areaId: "gulshan_e_iqbal_town",
+        areaName: "Gulshan-e-Iqbal Town",
+        status: "active",
+        activated: true,
+        superAdminApproved: true,
+        ...DEFAULT_PERMS,
+        canPublishAreaNotices: true,
+        canManageAreaLibrary: false,
+        canModerateCommunity: true,
+        customControls: ["wuzu_guide"],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const aaDb = env
+      .authenticatedContext("aa_extra", { email: "aa_extra@example.com", email_verified: true })
+      .firestore();
+
+    // canPublishAreaNotices allows area notification strictly for own areaId
+    await assertSucceeds(
+      setDoc(doc(aaDb, "system_notifications", "n_area_ok"), {
+        title: "Jummah Bayan",
+        body: "Special bayan at 1:00 PM in Gulshan",
+        audience: "area",
+        category: "prayer",
+        areaId: "gulshan_e_iqbal_town",
+        areaName: "Gulshan-e-Iqbal Town",
+        deliveryStatus: "published",
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(aaDb, "system_notifications", "n_area_other"), {
+        title: "Other Area",
+        body: "Should be blocked",
+        audience: "area",
+        category: "general",
+        areaId: "saddar_town",
+        areaName: "Saddar Town",
+        deliveryStatus: "published",
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(aaDb, "system_notifications", "n_all_denied"), {
+        title: "Global",
+        body: "Should be blocked",
+        audience: "all",
+        category: "general",
+        deliveryStatus: "published",
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // canManageAreaLibrary is initially false -> denied; after grant -> allowed create/update, delete stays Super Admin only
+    await assertFails(
+      setDoc(doc(aaDb, "islamic_library", "lib_1"), {
+        category: "masnoon_duain",
+        titleEn: "Safar Dua",
+        driveUrl: "https://drive.google.com/file/d/abc123/view",
+        fileType: "link",
+        order: 1,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(superDb, "area_admins", "aa_extra"), {
+        canManageAreaLibrary: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(aaDb, "islamic_library", "lib_1"), {
+        category: "masnoon_duain",
+        titleEn: "Safar Dua",
+        driveUrl: "https://drive.google.com/file/d/abc123/view",
+        fileType: "link",
+        order: 1,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(deleteDoc(doc(aaDb, "islamic_library", "lib_1")));
+  } finally {
+    await env.cleanup();
+  }
+});
+
+

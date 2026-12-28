@@ -27,6 +27,7 @@ export function DashboardOverview({
   timingRequests,
   ramadanCalendars,
   recentLogs,
+  onNotify,
   t,
 }: {
   profile: AreaAdminProfile;
@@ -36,6 +37,7 @@ export function DashboardOverview({
   timingRequests: TimingRequest[];
   ramadanCalendars: RamadanCalendar[];
   recentLogs: AreaActivityLog[];
+  onNotify?: (msg: string, isError?: boolean) => void;
   t: Strings;
 }) {
   const pendingSubs = submissions.filter((s) => s.status === "pending").length;
@@ -89,6 +91,7 @@ export function DashboardOverview({
             height="280px"
             centerLat={assignedArea.latitude}
             centerLng={assignedArea.longitude}
+            onNotify={onNotify}
             areaBoundaries={[
               {
                 id: assignedArea.id,
@@ -168,6 +171,7 @@ export function NewMasjidsModule({
   noteById,
   onNoteChange,
   onReview,
+  onNotify,
   t,
 }: {
   submissions: MasjidSubmission[];
@@ -178,6 +182,7 @@ export function NewMasjidsModule({
   noteById: Record<string, string>;
   onNoteChange: (id: string, value: string) => void;
   onReview: (id: string, decision: "approved" | "rejected") => void;
+  onNotify?: (msg: string, isError?: boolean) => void;
   t: Strings;
 }) {
   const [search, setSearch] = useState("");
@@ -230,6 +235,7 @@ export function NewMasjidsModule({
           <FreeOsmMap
             mode="overview"
             height="260px"
+            onNotify={onNotify}
             areaBoundaries={
               assignedArea
                 ? [

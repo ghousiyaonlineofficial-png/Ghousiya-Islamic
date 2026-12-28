@@ -2,8 +2,6 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
@@ -87,6 +85,7 @@ import com.example.ui.components.ErrorBanner
 import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.components.MasjidLeafletMapView
 import com.example.ui.components.SmartImage
+import com.example.ui.components.openExternalMaps
 import com.example.ui.i18n.LocalAppStrings
 import com.example.utils.LocationHelper
 import com.example.utils.TimeUtils
@@ -97,8 +96,10 @@ import kotlinx.coroutines.launch
 fun MasjidsScreen(
     masjidsState: UiState<List<Masjid>>,
     areasState: UiState<List<AreaItem>> = UiState.Success(emptyList()),
+    allowSubmission: Boolean = true,
     onSelectMasjid: (Masjid) -> Unit,
     onSubmitNewMasjid: () -> Unit,
+    onTrackDirections: () -> Unit = {},
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -160,14 +161,16 @@ fun MasjidsScreen(
     Scaffold(
         topBar = { GhousiyaTopBar(title = strings.nearbyMasjids, onBack = onBack) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onSubmitNewMasjid,
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text(strings.submitMasjid) },
-                containerColor = MaterialTheme.colorScheme.secondary,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.testTag("submit_masjid_fab")
-            )
+            if (allowSubmission) {
+                ExtendedFloatingActionButton(
+                    onClick = onSubmitNewMasjid,
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text(strings.submitMasjid) },
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.testTag("submit_masjid_fab")
+                )
+            }
         }
     ) { padding ->
         Column(
@@ -353,8 +356,8 @@ fun MasjidsScreen(
                                 icon = Icons.Default.Mosque,
                                 title = strings.noApprovedMasjids,
                                 message = strings.noApprovedMasjidsTip,
-                                actionLabel = strings.submitMasjid,
-                                onAction = onSubmitNewMasjid
+                                actionLabel = if (allowSubmission) strings.submitMasjid else null,
+                                onAction = if (allowSubmission) onSubmitNewMasjid else null
                             )
                         }
                     } else {
@@ -375,12 +378,8 @@ fun MasjidsScreen(
                                     distKm = distKm,
                                     onClick = { onSelectMasjid(masjid) },
                                     onDirections = {
-                                        runCatching {
-                                            val uri = Uri.parse(
-                                                "https://www.google.com/maps/search/?api=1&query=${masjid.latitude},${masjid.longitude}"
-                                            )
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                        }
+                                        onTrackDirections()
+                                        openExternalMaps(context, masjid.latitude, masjid.longitude, masjid.name)
                                     }
                                 )
                             }

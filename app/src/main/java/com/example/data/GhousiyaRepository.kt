@@ -64,7 +64,8 @@ class GhousiyaRepository(
         displayName: String,
         email: String?,
         language: String,
-        photoUrl: String? = null
+        photoUrl: String? = null,
+        fcmToken: String? = null
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -78,17 +79,29 @@ class GhousiyaRepository(
                 val cleanPhoto = photoUrl?.trim()?.takeIf {
                     it.startsWith("https://") && it.length <= 2000 || it.startsWith("data:image/") && it.length <= 280_000
                 }
+                val cleanFcm = fcmToken?.trim()?.take(400)?.takeIf { it.isNotBlank() }
                 val payload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "displayName" to safeName,
                     "email" to email?.take(160),
                     "photoUrl" to cleanPhoto,
+                    "fcmToken" to cleanFcm,
                     "language" to safeLang,
                     "role" to "user",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 ref.set(payload).await()
+            } else if (!fcmToken.isNullOrBlank()) {
+                val cleanFcm = fcmToken.trim().take(400)
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "fcmToken" to cleanFcm,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -147,11 +160,38 @@ class GhousiyaRepository(
             val safeLang = if (language == "ur") "ur" else "en"
             val ref = db.collection("users").document(uid)
             path = ref.path
-            ref.update(
+            ref.set(
                 mapOf(
+                    "userId" to uid,
                     "language" to safeLang,
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
+                ),
+                SetOptions.merge()
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFcmToken(token: String): Result<Unit> {
+        var path = "users/unknown"
+        return try {
+            val uid = requireUserId()
+            val cleanToken = token.trim().take(400)
+            if (cleanToken.isEmpty()) return Result.success(Unit)
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "fcmToken" to cleanToken,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
             ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -190,6 +230,49 @@ class GhousiyaRepository(
                             )
                         }.sortedBy { it.nameEn.lowercase() }
                     }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- Default Prayer Time Schedules (Super Admin CRUD; public read when active == true) ---
+    fun observeDefaultPrayerSchedules(userId: String?): Flow<List<DefaultPrayerSchedule>> = flow {
+        val path = "default_prayer_times"
+        emitAll(
+            db.collection("default_prayer_times")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        DefaultPrayerSchedule::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<DefaultPrayerSchedule> { it.isDefault }
+                            .thenBy { it.order }
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- Tasbeeh / Zikr Presets (Super Admin CRUD; public read when active == true) ---
+    fun observeTasbeehZikrs(userId: String?): Flow<List<TasbeehZikrItem>> = flow {
+        val path = "tasbeeh_zikrs"
+        emitAll(
+            db.collection("tasbeeh_zikrs")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        TasbeehZikrItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.order }
                 }
                 .catch { error ->
                     logStreamErrorIfActive(error, OperationType.LIST, path, userId)
@@ -559,10 +642,17 @@ class GhousiyaRepository(
     }
 
     // --- Home Page Custom Sections (Super Admin CRUD; public read when active == true) ---
-    fun observeHomeSections(userId: String?): Flow<List<HomeSection>> = flow {
-        val path = "home_sections"
+    fun observeHomeSections(userId: String?): Flow<List<HomeSection>> = observeInfoSections("home_sections", userId)
+
+    // --- About Us Sections (Super Admin CRUD; public read when active == true) ---
+    fun observeAboutSections(userId: String?): Flow<List<HomeSection>> = observeInfoSections("about_sections", userId)
+
+    // --- Terms & Conditions Sections (Super Admin CRUD; public read when active == true) ---
+    fun observeTermsSections(userId: String?): Flow<List<HomeSection>> = observeInfoSections("terms_sections", userId)
+
+    private fun observeInfoSections(collectionPath: String, userId: String?): Flow<List<HomeSection>> = flow {
         emitAll(
-            db.collection("home_sections")
+            db.collection(collectionPath)
                 .whereEqualTo("active", true)
                 .snapshots()
                 .map { snapshot ->
@@ -572,7 +662,7 @@ class GhousiyaRepository(
                     ).sortedBy { it.order }
                 }
                 .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    logStreamErrorIfActive(error, OperationType.LIST, collectionPath, userId)
                     throw error
                 }
         )
@@ -588,6 +678,49 @@ class GhousiyaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(
                         IslamicLibraryItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.order }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    // --- Super Admin Dynamic Feature Toggles & Custom Pages ---
+    fun observeFeatureControls(userId: String?): Flow<FeatureControlsSettings> = flow {
+        val path = "app_settings/feature_controls"
+        emitAll(
+            db.collection("app_settings").document("feature_controls")
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            FeatureControlsSettings::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: FeatureControlsSettings()
+                    } else {
+                        FeatureControlsSettings()
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeCustomPages(userId: String?): Flow<List<CustomPage>> = flow {
+        val path = "custom_pages"
+        emitAll(
+            db.collection("custom_pages")
+                .whereEqualTo("active", true)
+                .whereEqualTo("requiresAdminControl", false)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CustomPage::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedBy { it.order }
                 }
@@ -678,8 +811,22 @@ class GhousiyaRepository(
             }
             require(cleanText.isNotEmpty() || cleanImage != null) { "Message cannot be empty." }
 
+            val user = auth.currentUser
+            val isBootstrappedSuperAdmin = user != null &&
+                user.email?.lowercase(Locale.ROOT) == "ghousiyaonlineofficial@gmail.com" &&
+                user.isEmailVerified
+            val hasSuperAdminClaim = if (!isBootstrappedSuperAdmin && user != null) {
+                runCatching {
+                    user.getIdToken(false).await().claims["role"] == "super_admin"
+                }.getOrDefault(false)
+            } else false
+            val isSuperAdmin = isBootstrappedSuperAdmin || hasSuperAdminClaim
             val isAdmin = uid in community.adminUids || uid in group.adminUids
-            val senderRole = if (isAdmin) "community_admin" else "member"
+            val senderRole = when {
+                isSuperAdmin -> "super_admin"
+                isAdmin -> "community_admin"
+                else -> "member"
+            }
             val safeName = senderName.trim().ifBlank { "Community Member" }.take(80)
             val safePhoto = senderPhotoUrl?.trim()?.takeIf {
                 (it.startsWith("https://") && it.length <= 2000) ||

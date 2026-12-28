@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { addDoc, collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { addDoc, collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { BarChart3, Edit3, ExternalLink, History, Image as ImageIcon, Save, Share2 } from "lucide-react";
 import { auth, db, functions, isFunctionUnavailableError } from "./firebase";
@@ -7,6 +7,7 @@ import type { Strings } from "./i18n";
 import type { AreaActivityLog, AreaItem, AreaReportData, Masjid } from "./types";
 import { FreeOsmMap } from "./components/FreeOsmMap";
 import { MasjidPosterModal } from "./components/MasjidPosterModal";
+import { isPointInsideArea, isPredefinedTown } from "./utils/geoValidation";
 import { uploadImage } from "./utils/imageUpload";
 
 function tsToIso(val: unknown): string | null {
@@ -75,6 +76,19 @@ export function MasjidDetailsModule({
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    const nextLat = Number(lat);
+    const nextLng = Number(lng);
+    if (Number.isNaN(nextLat) || Number.isNaN(nextLng) || nextLat < -90 || nextLat > 90 || nextLng < -180 || nextLng > 180) {
+      onNotify("Latitude/longitude values are out of range.", true);
+      return;
+    }
+    if (!isPointInsideArea(nextLat, nextLng, assignedArea)) {
+      onNotify(
+        `Masjid pin must stay inside your assigned area boundary (${assignedArea?.nameEn || editing.areaName}).`,
+        true
+      );
+      return;
+    }
     setBusy(true);
     try {
       let handled = false;
@@ -85,8 +99,8 @@ export function MasjidDetailsModule({
             masjidId: editing.id,
             name: name.trim(),
             address: address.trim(),
-            latitude: Number(lat),
-            longitude: Number(lng),
+            latitude: nextLat,
+            longitude: nextLng,
             photoUrl: photoUrl || null,
           });
           handled = true;
@@ -189,9 +203,10 @@ export function MasjidDetailsModule({
                 <label>Update Location on Free OpenStreetMap</label>
                 <FreeOsmMap
                   mode="pick"
-                  pickedLat={Number(lat) || assignedArea?.latitude || 31.5204}
-                  pickedLng={Number(lng) || assignedArea?.longitude || 74.3587}
+                  pickedLat={Number(lat) || assignedArea?.latitude || 24.8607}
+                  pickedLng={Number(lng) || assignedArea?.longitude || 67.0011}
                   height="220px"
+                  onNotify={onNotify}
                   areaBoundaries={
                     assignedArea
                       ? [
@@ -246,6 +261,7 @@ export function MasjidDetailsModule({
             <FreeOsmMap
               mode="overview"
               height="260px"
+              onNotify={onNotify}
               areaBoundaries={
                 assignedArea
                   ? [
@@ -404,8 +420,20 @@ export function AreaInfoModule({
     );
   }
 
+  const isLockedTown = isPredefinedTown(area.id);
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
+    if (isLockedTown) {
+      onNotify("Predefined Karachi Town details and coordinates are locked by system policy.", true);
+      return;
+    }
+    const nextLat = Number(lat);
+    const nextLng = Number(lng);
+    if (Number.isNaN(nextLat) || Number.isNaN(nextLng) || !isPointInsideArea(nextLat, nextLng, area)) {
+      onNotify(`Pin location must stay inside the assigned boundary (${area.nameEn}).`, true);
+      return;
+    }
     setBusy(true);
     try {
       let handled = false;
@@ -468,27 +496,31 @@ export function AreaInfoModule({
           <div className="grid-2">
             <div className="field">
               <label>{t.areaNameEn}</label>
-              <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} required />
+              <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} disabled={isLockedTown} required />
             </div>
             <div className="field">
               <label>{t.areaNameUr}</label>
-              <input value={nameUr} onChange={(e) => setNameUr(e.target.value)} dir="rtl" required />
+              <input value={nameUr} onChange={(e) => setNameUr(e.target.value)} disabled={isLockedTown} dir="rtl" required />
             </div>
             <div className="field">
               <label>{t.latitude}</label>
-              <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} required />
+              <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} disabled={isLockedTown} required />
             </div>
             <div className="field">
               <label>{t.longitude}</label>
-              <input type="number" step="any" value={lng} onChange={(e) => setLng(e.target.value)} required />
+              <input type="number" step="any" value={lng} onChange={(e) => setLng(e.target.value)} disabled={isLockedTown} required />
             </div>
             <div className="field" style={{ gridColumn: "span 2" }}>
-              <label>{t.assignedArea} Map Highlight (Read-only boundary set by Super Admin)</label>
+              <label>
+                {t.assignedArea} Map Highlight (Read-only boundary set by Super Admin)
+                {isLockedTown ? " — Locked Karachi Town (View Only)" : ""}
+              </label>
               <FreeOsmMap
-                mode="pick"
+                mode={isLockedTown ? "overview" : "pick"}
                 pickedLat={Number(lat) || area.latitude}
                 pickedLng={Number(lng) || area.longitude}
                 height="260px"
+                onNotify={onNotify}
                 areaBoundaries={[
                   {
                     id: area.id,
@@ -503,15 +535,18 @@ export function AreaInfoModule({
                   },
                 ]}
                 onLocationPicked={(newLat, newLng) => {
+                  if (isLockedTown) return;
                   setLat(String(newLat));
                   setLng(String(newLng));
                 }}
               />
             </div>
           </div>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            <Save size={15} /> {t.saveAreaInfo}
-          </button>
+          {!isLockedTown && (
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              <Save size={15} /> {t.saveAreaInfo}
+            </button>
+          )}
         </form>
       </div>
 
@@ -895,11 +930,11 @@ export function ActivityHistoryModule({
       }
       try {
         const snap = await getDocs(
-          query(collection(currentDb, "audit_logs"), where("areaId", "==", areaId), orderBy("createdAt", "desc"), limit(100))
+          query(collection(currentDb, "audit_logs"), where("areaId", "==", areaId))
         );
         if (!cancelled) {
-          setLogs(
-            snap.docs.map((d) => {
+          const rows: AreaActivityLog[] = snap.docs
+            .map((d) => {
               const data = d.data();
               return {
                 id: d.id,
@@ -913,7 +948,9 @@ export function ActivityHistoryModule({
                 createdAt: tsToIso(data.createdAt),
               };
             })
-          );
+            .sort((a, b) => (b.createdAt ? Date.parse(b.createdAt) : 0) - (a.createdAt ? Date.parse(a.createdAt) : 0))
+            .slice(0, 100);
+          setLogs(rows);
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load activity history.");

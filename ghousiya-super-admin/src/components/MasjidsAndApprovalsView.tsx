@@ -3,7 +3,7 @@ import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc, writeBa
 import { httpsCallable } from "firebase/functions";
 import { Check, Edit3, Image as ImageIcon, Plus, Save, Share2, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
-import type { AreaItem, Masjid, MasjidSubmission, TimingRequest } from "../types";
+import type { AreaItem, DefaultPrayerSchedule, Masjid, MasjidSubmission, TimingRequest } from "../types";
 import { FreeOsmMap } from "./FreeOsmMap";
 import { MasjidPosterModal } from "./MasjidPosterModal";
 import { uploadImage } from "../utils/imageUpload";
@@ -13,26 +13,27 @@ const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 interface MasjidsProps {
   masjids: Masjid[];
   areas: AreaItem[];
+  defaultSchedule?: DefaultPrayerSchedule | null;
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: MasjidsProps) {
+export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEmail, onNotify }: MasjidsProps) {
   const [name, setName] = useState("");
   const [areaId, setAreaId] = useState("");
   const [areaName, setAreaName] = useState("");
   const [address, setAddress] = useState("");
-  const [lat, setLat] = useState("31.5204");
-  const [lng, setLng] = useState("74.3587");
+  const [lat, setLat] = useState("24.8607");
+  const [lng, setLng] = useState("67.0011");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoUploading, setPhotoUploading] = useState(false);
-  const [fajr, setFajr] = useState("05:15");
-  const [zuhr, setZuhr] = useState("13:15");
-  const [asr, setAsr] = useState("16:45");
-  const [maghrib, setMaghrib] = useState("18:05");
-  const [isha, setIsha] = useState("19:45");
-  const [jummah, setJummah] = useState("13:30");
+  const [fajr, setFajr] = useState(defaultSchedule?.fajr || "05:15");
+  const [zuhr, setZuhr] = useState(defaultSchedule?.zuhr || "13:15");
+  const [asr, setAsr] = useState(defaultSchedule?.asr || "16:45");
+  const [maghrib, setMaghrib] = useState(defaultSchedule?.maghrib || "18:05");
+  const [isha, setIsha] = useState(defaultSchedule?.isha || "19:45");
+  const [jummah, setJummah] = useState(defaultSchedule?.jummah || "13:30");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
@@ -50,7 +51,12 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
     setEditingId(null);
     setName("");
     setAddress("");
-    setJummah("13:30");
+    setFajr(defaultSchedule?.fajr || "05:15");
+    setZuhr(defaultSchedule?.zuhr || "13:15");
+    setAsr(defaultSchedule?.asr || "16:45");
+    setMaghrib(defaultSchedule?.maghrib || "18:05");
+    setIsha(defaultSchedule?.isha || "19:45");
+    setJummah(defaultSchedule?.jummah || "13:30");
     setPhotoUrl(null);
   };
 
@@ -282,9 +288,10 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
               <label>Pin Location on Free OpenStreetMap</label>
               <FreeOsmMap
                 mode="pick"
-                pickedLat={Number(lat) || 31.5204}
-                pickedLng={Number(lng) || 74.3587}
+                pickedLat={Number(lat) || 24.8607}
+                pickedLng={Number(lng) || 67.0011}
                 height="240px"
+                onNotify={onNotify}
                 onLocationPicked={(newLat, newLng) => {
                   setLat(String(newLat));
                   setLng(String(newLng));
@@ -340,6 +347,7 @@ export function MasjidsView({ masjids, areas, actorUid, actorEmail, onNotify }: 
             <FreeOsmMap
               mode="overview"
               height="260px"
+              onNotify={onNotify}
               markers={filteredMasjids.map((m) => ({
                 id: m.id,
                 lat: m.latitude,
@@ -455,12 +463,13 @@ interface ApprovalsProps {
   timingRequests: TimingRequest[];
   masjids: Masjid[];
   areas: AreaItem[];
+  defaultSchedule?: DefaultPrayerSchedule | null;
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function ApprovalsView({ submissions, timingRequests, masjids, areas, actorUid, actorEmail, onNotify }: ApprovalsProps) {
+export function ApprovalsView({ submissions, timingRequests, masjids, areas, defaultSchedule, actorUid, actorEmail, onNotify }: ApprovalsProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
@@ -558,7 +567,8 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, act
 
     setBusyId(editingSub.id);
     try {
-      await updateDoc(doc(db, "masjid_submissions", editingSub.id), {
+      const batch = writeBatch(db);
+      const subPatch = {
         name: cleanName.slice(0, 120),
         areaId: cleanAreaId.slice(0, 128),
         areaName: subAreaName.trim().slice(0, 120),
@@ -575,8 +585,44 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, act
         reviewNote: subReviewNote.trim() ? subReviewNote.trim().slice(0, 300) : null,
         reviewedBy: actorUid,
         updatedAt: serverTimestamp(),
-      });
-      await addDoc(collection(db, "audit_logs"), {
+      };
+      batch.update(doc(db, "masjid_submissions", editingSub.id), subPatch);
+
+      if (subStatus === "approved" && editingSub.status !== "approved") {
+        const newMasjid: Record<string, unknown> = {
+          name: subPatch.name,
+          areaId: subPatch.areaId,
+          areaName: subPatch.areaName,
+          address: subPatch.address,
+          latitude,
+          longitude,
+          fajr: cleanTime(subPatch.fajr, defaultSchedule?.fajr || "05:15"),
+          zuhr: cleanTime(subPatch.zuhr, defaultSchedule?.zuhr || "13:15"),
+          asr: cleanTime(subPatch.asr, defaultSchedule?.asr || "16:45"),
+          maghrib: cleanTime(subPatch.maghrib, defaultSchedule?.maghrib || "18:05"),
+          isha: cleanTime(subPatch.isha, defaultSchedule?.isha || "19:45"),
+          status: "approved",
+          submittedBy: editingSub.userId,
+          approvedBy: actorUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        const fallbackJummah =
+          defaultSchedule?.jummah && TIME_REGEX.test(defaultSchedule.jummah.trim())
+            ? defaultSchedule.jummah.trim()
+            : null;
+        if (subPatch.jummah && TIME_REGEX.test(subPatch.jummah)) {
+          newMasjid.jummah = subPatch.jummah;
+        } else if (fallbackJummah) {
+          newMasjid.jummah = fallbackJummah;
+        }
+        if (editingSub.photoUrl) {
+          newMasjid.photoUrl = editingSub.photoUrl;
+        }
+        batch.set(doc(collection(db, "masjids")), newMasjid);
+      }
+
+      batch.set(doc(collection(db, "audit_logs")), {
         actorUid,
         actorRole: "super_admin",
         actorEmail,
@@ -589,7 +635,12 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, act
         newValues: { name: cleanName, status: subStatus, address: cleanAddr },
         createdAt: serverTimestamp(),
       });
-      onNotify(`Masjid submission "${cleanName}" updated.`);
+      await batch.commit();
+      onNotify(
+        subStatus === "approved" && editingSub.status !== "approved"
+          ? `Masjid submission "${cleanName}" updated & published to live directory.`
+          : `Masjid submission "${cleanName}" updated.`
+      );
       setEditingSub(null);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to update submission.", true);
@@ -657,7 +708,8 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, act
 
     setBusyId(editingReq.id);
     try {
-      await updateDoc(doc(db, "timing_requests", editingReq.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "timing_requests", editingReq.id), {
         masjidName: reqMasjidName.trim().slice(0, 120),
         fajr: reqFajr.trim(),
         zuhr: reqZuhr.trim(),
@@ -670,7 +722,25 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, act
         reviewedBy: actorUid,
         updatedAt: serverTimestamp(),
       });
-      await addDoc(collection(db, "audit_logs"), {
+      if (reqStatus === "approved") {
+        if (!masjidMap.has(editingReq.masjidId)) {
+          throw new Error("Target masjid no longer exists in approved masjids.");
+        }
+        const updateMasjid: Record<string, unknown> = {
+          fajr: reqFajr.trim(),
+          zuhr: reqZuhr.trim(),
+          asr: reqAsr.trim(),
+          maghrib: reqMaghrib.trim(),
+          isha: reqIsha.trim(),
+          approvedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        };
+        if (reqJummah.trim()) {
+          updateMasjid.jummah = reqJummah.trim();
+        }
+        batch.update(doc(db, "masjids", editingReq.masjidId), updateMasjid);
+      }
+      batch.set(doc(collection(db, "audit_logs")), {
         actorUid,
         actorRole: "super_admin",
         actorEmail,
@@ -683,7 +753,12 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, act
         newValues: { status: reqStatus, fajr: reqFajr.trim(), zuhr: reqZuhr.trim() },
         createdAt: serverTimestamp(),
       });
-      onNotify(`Timing request for "${reqMasjidName.trim()}" updated.`);
+      await batch.commit();
+      onNotify(
+        reqStatus === "approved"
+          ? `Timing request for "${reqMasjidName.trim()}" updated & applied to live masjid timings.`
+          : `Timing request for "${reqMasjidName.trim()}" updated.`
+      );
       setEditingReq(null);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to update timing request.", true);
@@ -750,19 +825,22 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, act
             address: sub.address,
             latitude: sub.latitude,
             longitude: sub.longitude,
-            fajr: cleanTime(sub.fajr, "05:30"),
-            zuhr: cleanTime(sub.zuhr, "13:15"),
-            asr: cleanTime(sub.asr, "16:45"),
-            maghrib: cleanTime(sub.maghrib, "18:05"),
-            isha: cleanTime(sub.isha, "19:45"),
+            fajr: cleanTime(sub.fajr, defaultSchedule?.fajr || "05:15"),
+            zuhr: cleanTime(sub.zuhr, defaultSchedule?.zuhr || "13:15"),
+            asr: cleanTime(sub.asr, defaultSchedule?.asr || "16:45"),
+            maghrib: cleanTime(sub.maghrib, defaultSchedule?.maghrib || "18:05"),
+            isha: cleanTime(sub.isha, defaultSchedule?.isha || "19:45"),
             status: "approved",
             submittedBy: sub.userId,
             approvedBy: actorUid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           };
+          const fallbackJummah = defaultSchedule?.jummah && TIME_REGEX.test(defaultSchedule.jummah.trim()) ? defaultSchedule.jummah.trim() : null;
           if (sub.jummah && TIME_REGEX.test(sub.jummah.trim())) {
             newMasjid.jummah = sub.jummah.trim();
+          } else if (fallbackJummah) {
+            newMasjid.jummah = fallbackJummah;
           }
           if (sub.photoUrl) {
             newMasjid.photoUrl = sub.photoUrl;

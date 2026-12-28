@@ -11,10 +11,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
@@ -22,6 +26,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -30,6 +36,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,13 +70,16 @@ import com.example.data.UserPreferencesDataStore
 import com.example.data.isFirebaseConfigured
 import com.example.ui.GhousiyaViewModel
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.components.isForceUpdateRequired
 import com.example.ui.components.isUpdateAvailable
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityScreen
+import com.example.ui.screens.CustomPageScreen
 import com.example.ui.screens.HijriCalendarScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InfoSectionsScreen
 import com.example.ui.screens.MasjidDetailScreen
 import com.example.ui.screens.MasjidsScreen
 import com.example.ui.screens.MasnoonDuasScreen
@@ -104,11 +114,15 @@ object Routes {
     const val MY_REQUESTS = "my_requests"
     const val SUBMIT_MASJID = "submit_masjid"
     const val COMMUNITY = "community"
+    const val ABOUT = "about"
+    const val TERMS = "terms"
     const val MASJID_DETAIL = "masjid_detail/{masjidId}"
     const val SUBMIT_TIMING = "submit_timing/{masjidId}"
+    const val CUSTOM_PAGE = "custom_page/{pageId}"
 
     fun masjidDetail(id: String) = "masjid_detail/$id"
     fun submitTiming(id: String) = "submit_timing/$id"
+    fun customPage(id: String) = "custom_page/$id"
 }
 
 private data class BottomNavTab(
@@ -118,11 +132,17 @@ private data class BottomNavTab(
     val tag: String
 )
 
+data class LaunchIntentAction(
+    val revision: Int = 0,
+    val openNotifications: Boolean = false,
+    val openUpdatePrompt: Boolean = false,
+    val targetRoute: String? = null
+)
+
 @Composable
 fun GhousiyaAppRoot(
-    startOnNotifications: Boolean = false,
-    openUpdatePrompt: Boolean = false,
-    targetRoute: String? = null
+    launchAction: LaunchIntentAction = LaunchIntentAction(),
+    onConsumeLaunchAction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefsStore = remember(context) { UserPreferencesDataStore(context.applicationContext) }
@@ -157,9 +177,8 @@ fun GhousiyaAppRoot(
             key(user?.uid ?: "guest") {
                 GhousiyaMainContent(
                     firebaseUser = user,
-                    startOnNotifications = startOnNotifications,
-                    openUpdatePrompt = openUpdatePrompt,
-                    targetRoute = targetRoute,
+                    launchAction = launchAction,
+                    onConsumeLaunchAction = onConsumeLaunchAction,
                     pendingPostAuthRoute = if (user != null) pendingPostAuthRoute else null,
                     onConsumePendingRoute = { pendingPostAuthRoute = null },
                     onRequireLogin = { targetRoute, reason ->
@@ -177,6 +196,7 @@ fun GhousiyaAppRoot(
             if (authPromptVisible && user == null) {
                 AuthScreen(
                     isUrdu = isUrdu,
+                    logoUrl = preAuthPrefs.cachedBrandLogoUrl.takeIf { it.isNotBlank() },
                     promptMessage = authPromptMessage,
                     onToggleLanguage = {
                         scope.launch { prefsStore.setLanguage(if (isUrdu) "en" else "ur") }
@@ -200,9 +220,8 @@ fun GhousiyaAppRoot(
 @Composable
 private fun GhousiyaMainContent(
     firebaseUser: FirebaseUser?,
-    startOnNotifications: Boolean = false,
-    openUpdatePrompt: Boolean = false,
-    targetRoute: String? = null,
+    launchAction: LaunchIntentAction = LaunchIntentAction(),
+    onConsumeLaunchAction: () -> Unit = {},
     pendingPostAuthRoute: String? = null,
     onConsumePendingRoute: () -> Unit = {},
     onRequireLogin: (targetRoute: String?, reason: String) -> Unit,
@@ -256,24 +275,23 @@ private fun GhousiyaMainContent(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    LaunchedEffect(startOnNotifications) {
-        if (startOnNotifications) {
-            navController.navigate(Routes.NOTIFICATIONS)
-        }
-    }
-
-    LaunchedEffect(openUpdatePrompt) {
-        if (openUpdatePrompt) {
-            vm.reopenUpdatePrompt()
-        }
-    }
-
-    LaunchedEffect(targetRoute) {
-        if (!targetRoute.isNullOrBlank()) {
-            navController.navigate(targetRoute) {
+    LaunchedEffect(launchAction.revision) {
+        if (launchAction.revision <= 0) return@LaunchedEffect
+        if (launchAction.openNotifications) {
+            navController.navigate(Routes.NOTIFICATIONS) {
                 launchSingleTop = true
             }
         }
+        if (launchAction.openUpdatePrompt) {
+            vm.reopenUpdatePrompt()
+        }
+        val route = launchAction.targetRoute
+        if (!route.isNullOrBlank()) {
+            navController.navigate(route) {
+                launchSingleTop = true
+            }
+        }
+        onConsumeLaunchAction()
     }
 
     LaunchedEffect(firebaseUser?.uid, pendingPostAuthRoute) {
@@ -295,7 +313,17 @@ private fun GhousiyaMainContent(
     val systemNotificationsState by vm.systemNotifications.collectAsStateWithLifecycle()
     val liveBanners by vm.liveBanners.collectAsStateWithLifecycle()
     val homeSections by vm.homeSections.collectAsStateWithLifecycle()
+    val aboutSections by vm.aboutSections.collectAsStateWithLifecycle()
+    val termsSections by vm.termsSections.collectAsStateWithLifecycle()
     val islamicLibrary by vm.islamicLibrary.collectAsStateWithLifecycle()
+    val featureControls by vm.featureControls.collectAsStateWithLifecycle()
+    val customPages by vm.customPages.collectAsStateWithLifecycle()
+    val defaultPrayerSchedules by vm.defaultPrayerSchedules.collectAsStateWithLifecycle()
+    val tasbeehZikrs by vm.tasbeehZikrs.collectAsStateWithLifecycle()
+    val primaryDefaultSchedule = remember(defaultPrayerSchedules) {
+        defaultPrayerSchedules.firstOrNull { it.active && it.isDefault }
+            ?: defaultPrayerSchedules.firstOrNull { it.active }
+    }
     val brandingSettings by vm.brandingSettings.collectAsStateWithLifecycle()
     val appUpdateSettings by vm.appUpdateSettings.collectAsStateWithLifecycle()
     val dismissedUpdateVersion by vm.dismissedUpdateVersionCode.collectAsStateWithLifecycle()
@@ -306,19 +334,27 @@ private fun GhousiyaMainContent(
     val communitiesState by vm.communities.collectAsStateWithLifecycle()
     val communityGroupsState by vm.communityGroups.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadAnnouncementCount.collectAsStateWithLifecycle()
+    val isAccountSuspended = firebaseUser != null &&
+        ((userProfileState as? UiState.Success)?.data?.status?.let { it != "active" } == true)
 
     val toggleLanguage = {
         vm.setLanguage(if (localPrefs.language == "ur") "en" else "ur")
     }
 
-    val topLevelTabs = remember(strings) {
-        listOf(
-            BottomNavTab(Routes.HOME, strings.navHome, Icons.Default.Home, "tab_home"),
-            BottomNavTab(Routes.MASJIDS, strings.navMasjids, Icons.Default.Mosque, "tab_masjids"),
-            BottomNavTab(Routes.QURAN, strings.navQuran, Icons.Default.MenuBook, "tab_quran"),
-            BottomNavTab(Routes.QIBLA, strings.navQibla, Icons.Default.Explore, "tab_qibla"),
-            BottomNavTab(Routes.PROFILE, strings.navProfile, Icons.Default.Person, "tab_profile")
-        )
+    val topLevelTabs = remember(strings, featureControls) {
+        buildList {
+            add(BottomNavTab(Routes.HOME, strings.navHome, Icons.Default.Home, "tab_home"))
+            if (featureControls.enableMasjidDirectory) {
+                add(BottomNavTab(Routes.MASJIDS, strings.navMasjids, Icons.Default.Mosque, "tab_masjids"))
+            }
+            if (featureControls.enableQuran) {
+                add(BottomNavTab(Routes.QURAN, strings.navQuran, Icons.Default.MenuBook, "tab_quran"))
+            }
+            if (featureControls.enableQibla) {
+                add(BottomNavTab(Routes.QIBLA, strings.navQibla, Icons.Default.Explore, "tab_qibla"))
+            }
+            add(BottomNavTab(Routes.PROFILE, strings.navProfile, Icons.Default.Person, "tab_profile"))
+        }
     }
 
     val showChrome = currentRoute in topLevelTabs.map { it.route }
@@ -371,6 +407,9 @@ private fun GhousiyaMainContent(
                         unreadAnnouncementCount = unreadCount,
                         banners = liveBanners,
                         homeSections = homeSections,
+                        defaultPrayerSchedules = defaultPrayerSchedules,
+                        featureControls = featureControls,
+                        customPages = customPages,
                         branding = brandingSettings,
                         appUpdateSettings = appUpdateSettings,
                         onOpenUpdateDialog = { vm.reopenUpdatePrompt() },
@@ -401,7 +440,8 @@ private fun GhousiyaMainContent(
                         },
                         onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                         onOpenCommunity = { navController.navigate(Routes.COMMUNITY) },
-                        onOpenMasnoonDuas = { navController.navigate(Routes.MASNOON_DUAS) }
+                        onOpenMasnoonDuas = { navController.navigate(Routes.MASNOON_DUAS) },
+                        onOpenCustomPage = { pageId -> navController.navigate(Routes.customPage(pageId)) }
                     )
                 }
 
@@ -418,6 +458,7 @@ private fun GhousiyaMainContent(
                         currentUserId = currentUserId,
                         currentUserName = senderName,
                         currentUserPhotoUrl = senderPhoto,
+                        isAccountSuspended = isAccountSuspended,
                         observeMessages = { groupId -> vm.observeGroupMessages(groupId) },
                         onSendMessage = { comm, grp, name, photo, text, img ->
                             vm.sendCommunityMessage(comm, grp, name, photo, text, img)
@@ -440,6 +481,7 @@ private fun GhousiyaMainContent(
                     MasjidsScreen(
                         masjidsState = masjidsState,
                         areasState = areasState,
+                        allowSubmission = featureControls.enableMasjidSubmission,
                         onSelectMasjid = { navController.navigate(Routes.masjidDetail(it.id)) },
                         onSubmitNewMasjid = {
                             if (firebaseUser != null) {
@@ -451,16 +493,30 @@ private fun GhousiyaMainContent(
                                     else "Please sign in with Google to add a new masjid."
                                 )
                             }
-                        }
+                        },
+                        onTrackDirections = { vm.trackFeatureEvent("directionsClicks") }
                     )
                 }
 
                 composable(Routes.QURAN) {
                     LaunchedEffect(Unit) { vm.trackFeatureEvent("quranViews") }
+                    val surahs by vm.surahs.collectAsStateWithLifecycle()
+                    val paras by vm.paras.collectAsStateWithLifecycle()
+                    val quranLoading by vm.quranLoading.collectAsStateWithLifecycle()
                     QuranScreen(
                         driveItems = islamicLibrary.filter {
                             it.category == "quran_arabic" || it.category == "quran_translation"
-                        }
+                        },
+                        surahs = surahs,
+                        paras = paras,
+                        quranLoading = quranLoading,
+                        lastReadSurah = localPrefs.lastReadSurah,
+                        lastReadAyah = localPrefs.lastReadAyah,
+                        quranFontSizeSp = localPrefs.quranFontSizeSp,
+                        onLoadQuran = { vm.loadQuranIfNeeded() },
+                        onSaveBookmark = { s, a -> vm.saveQuranBookmark(s, a) },
+                        onChangeFontSize = { sz -> vm.setQuranFontSize(sz) },
+                        onBack = { navController.popBackStack() }
                     )
                 }
 
@@ -481,6 +537,7 @@ private fun GhousiyaMainContent(
                             isUrdu = strings.isUrdu,
                             branding = brandingSettings,
                             appUpdateSettings = appUpdateSettings,
+                            allowShareDownload = featureControls.enableWebApkDownload,
                             onCheckForUpdates = { vm.reopenUpdatePrompt() },
                             onSignInClick = {
                                 onRequireLogin(
@@ -490,7 +547,9 @@ private fun GhousiyaMainContent(
                                 )
                             },
                             onToggleLanguage = toggleLanguage,
-                            onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) }
+                            onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                            onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                            onOpenTerms = { navController.navigate(Routes.TERMS) }
                         )
                     } else {
                         ProfileScreen(
@@ -501,6 +560,7 @@ private fun GhousiyaMainContent(
                             currentLanguage = localPrefs.language,
                             branding = brandingSettings,
                             appUpdateSettings = appUpdateSettings,
+                            allowShareDownload = featureControls.enableWebApkDownload,
                             onCheckForUpdates = { vm.reopenUpdatePrompt() },
                             onToggleLanguage = toggleLanguage,
                             onSaveProfile = { name, phone, areaId, areaName, lang, photoUrl, photoChanged ->
@@ -508,6 +568,8 @@ private fun GhousiyaMainContent(
                             },
                             onOpenMyRequests = { navController.navigate(Routes.MY_REQUESTS) },
                             onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                            onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                            onOpenTerms = { navController.navigate(Routes.TERMS) },
                             onSignedOut = onSignedOut
                         )
                     }
@@ -515,9 +577,13 @@ private fun GhousiyaMainContent(
 
                 composable(Routes.TASBEEH) {
                     TasbeehScreen(
-                        count = localPrefs.tasbeehCount,
-                        onIncrement = { vm.incrementTasbeeh() },
-                        onReset = { vm.resetTasbeeh() },
+                        fallbackCount = localPrefs.tasbeehCount,
+                        selectedZikrId = localPrefs.tasbeehSelectedId,
+                        countsByZikr = localPrefs.tasbeehCounts,
+                        zikrs = tasbeehZikrs,
+                        onSelectZikr = { vm.selectTasbeehZikr(it) },
+                        onIncrement = { vm.incrementTasbeeh(it) },
+                        onReset = { vm.resetTasbeeh(it) },
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -544,6 +610,7 @@ private fun GhousiyaMainContent(
                         prefs = localPrefs,
                         globalSettings = globalNotif,
                         systemNotificationsState = systemNotificationsState,
+                        enableMasjidDirectory = featureControls.enableMasjidDirectory,
                         onTogglePrayer = { p, enabled -> vm.setPrayerNotification(p, enabled) },
                         onToggleAnnouncements = { enabled -> vm.setAnnouncementsEnabled(enabled) },
                         onToggleRingtone = { enabled -> vm.setRingtoneEnabled(enabled) },
@@ -568,6 +635,8 @@ private fun GhousiyaMainContent(
                 composable(Routes.SUBMIT_MASJID) {
                     SubmitMasjidScreen(
                         areasState = areasState,
+                        defaultSchedule = primaryDefaultSchedule,
+                        isAccountSuspended = isAccountSuspended,
                         onSubmit = { name, areaId, areaName, address, lat, lng, f, z, a, m, i, j, photoUrl ->
                             vm.submitNewMasjid(name, areaId, areaName, address, lat, lng, f, z, a, m, i, j, photoUrl)
                         },
@@ -590,6 +659,7 @@ private fun GhousiyaMainContent(
                             masjid = masjid,
                             isSelectedForNotifications = localPrefs.selectedMasjidId == masjid.id,
                             pendingRequestForMasjid = pendingReq,
+                            allowTimingRequests = featureControls.enableTimingRequests,
                             onEnableNotifications = { vm.selectMasjidForNotifications(masjid) },
                             onRequestTimingChange = {
                                 if (firebaseUser != null) {
@@ -606,7 +676,11 @@ private fun GhousiyaMainContent(
                             onBack = { navController.popBackStack() }
                         )
                     } else {
-                        Box(Modifier.fillMaxSize())
+                        MasjidUnavailableScreen(
+                            isLoading = masjidsState is UiState.Loading,
+                            isUrdu = strings.isUrdu,
+                            onBack = { navController.popBackStack() }
+                        )
                     }
                 }
 
@@ -617,6 +691,7 @@ private fun GhousiyaMainContent(
                     if (masjid != null) {
                         SubmitTimingRequestScreen(
                             masjid = masjid,
+                            isAccountSuspended = isAccountSuspended,
                             onSubmit = { m, f, z, a, mg, i, j ->
                                 vm.submitTimingRequest(m, f, z, a, mg, i, j)
                             },
@@ -627,8 +702,52 @@ private fun GhousiyaMainContent(
                             onBack = { navController.popBackStack() }
                         )
                     } else {
-                        Box(Modifier.fillMaxSize())
+                        MasjidUnavailableScreen(
+                            isLoading = masjidsState is UiState.Loading,
+                            isUrdu = strings.isUrdu,
+                            onBack = { navController.popBackStack() }
+                        )
                     }
+                }
+                composable(Routes.ABOUT) {
+                    InfoSectionsScreen(
+                        title = if (strings.isUrdu) "ہمارے بارے میں" else "About Us",
+                        subtitle = brandingSettings.tagline?.takeIf { it.isNotBlank() },
+                        sections = aboutSections,
+                        isUrdu = strings.isUrdu,
+                        showNumbers = false,
+                        externalUrl = brandingSettings.websiteUrl,
+                        externalLabel = if (strings.isUrdu) "آفیشل ویب سائٹ کھولیں" else "Visit Official Website",
+                        emptyMessage = if (strings.isUrdu) "ہمارے بارے میں معلومات جلد شامل کی جائیں گی۔" else "About Us details will appear here once published.",
+                        testTagPrefix = "about",
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.TERMS) {
+                    InfoSectionsScreen(
+                        title = if (strings.isUrdu) "شرائط و ضوابط" else "Terms & Conditions",
+                        subtitle = if (strings.isUrdu) "آفیشل قواعد اور استعمال کی پالیسیاں" else "Official terms, guidelines, and policies",
+                        sections = termsSections,
+                        isUrdu = strings.isUrdu,
+                        showNumbers = true,
+                        externalUrl = brandingSettings.termsUrl ?: brandingSettings.privacyUrl,
+                        externalLabel = if (strings.isUrdu) "مکمل دستاویز کھولیں" else "Open Terms Document",
+                        emptyMessage = if (strings.isUrdu) "شرائط و ضوابط جلد شائع کیے جائیں گے۔" else "Terms & Conditions will appear here once published.",
+                        testTagPrefix = "terms",
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.CUSTOM_PAGE) { entry ->
+                    val pageId = entry.arguments?.getString("pageId") ?: ""
+                    val page = customPages.firstOrNull { it.id == pageId }
+                    CustomPageScreen(
+                        page = page,
+                        checkedKeys = localPrefs.customPageChecks,
+                        onToggleCheck = { idx -> vm.toggleCustomPageCheck(pageId, idx) },
+                        onBack = { navController.popBackStack() }
+                    )
                 }
             }
         }
@@ -679,5 +798,60 @@ private fun GhousiyaMainContent(
             )
         }
     }
+    }
+}
+
+@Composable
+private fun MasjidUnavailableScreen(
+    isLoading: Boolean,
+    isUrdu: Boolean,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            GhousiyaTopBar(
+                title = if (isUrdu) "مسجد کی تفصیل" else "Masjid Details",
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isLoading) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator()
+                    Text(
+                        text = if (isUrdu) "مسجد کی معلومات لوڈ ہو رہی ہیں..." else "Loading masjid details...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = if (isUrdu) "یہ مسجد دستیاب نہیں ہے یا ہٹا دی گئی ہے۔" else "Masjid not found or no longer available.",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("masjid_not_found_back_button")
+                    ) {
+                        Text(if (isUrdu) "واپس جائیں" else "Go Back")
+                    }
+                }
+            }
+        }
     }
 }

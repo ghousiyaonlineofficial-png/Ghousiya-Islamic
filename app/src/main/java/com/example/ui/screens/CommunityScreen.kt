@@ -106,6 +106,7 @@ fun CommunityScreen(
     currentUserId: String?,
     currentUserName: String,
     currentUserPhotoUrl: String?,
+    isAccountSuspended: Boolean = false,
     observeMessages: (String) -> Flow<List<CommunityMessage>>,
     onSendMessage: suspend (Community, CommunityGroup, String, String?, String, String?) -> Result<Unit>,
     onTogglePin: suspend (String, Boolean) -> Result<Unit>,
@@ -136,6 +137,7 @@ fun CommunityScreen(
             currentUserId = currentUserId,
             currentUserName = currentUserName,
             currentUserPhotoUrl = currentUserPhotoUrl,
+            isAccountSuspended = isAccountSuspended,
             isUrdu = isUrdu,
             observeMessages = observeMessages,
             onSendMessage = onSendMessage,
@@ -160,7 +162,7 @@ fun CommunityScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.horizontalGradient(listOf(Emerald950, Emerald900, Emerald800))
+                    Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimaryContainer))
                 )
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 10.dp)
@@ -220,13 +222,13 @@ fun CommunityScreen(
                             Box(
                                 modifier = Modifier
                                     .size(72.dp)
-                                    .background(Emerald100, CircleShape),
+                                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Groups,
                                     contentDescription = null,
-                                    tint = Emerald800,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(36.dp)
                                 )
                             }
@@ -286,13 +288,13 @@ fun CommunityScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .size(50.dp)
-                                                    .background(Emerald900, RoundedCornerShape(14.dp)),
+                                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Groups,
                                                     contentDescription = community.name,
-                                                    tint = Gold400,
+                                                    tint = MaterialTheme.colorScheme.secondary,
                                                     modifier = Modifier.size(28.dp)
                                                 )
                                             }
@@ -311,7 +313,7 @@ fun CommunityScreen(
                                                 )
                                                 if (isCommAdmin) {
                                                     Surface(
-                                                        color = Gold100,
+                                                        color = MaterialTheme.colorScheme.secondaryContainer,
                                                         shape = RoundedCornerShape(50)
                                                     ) {
                                                         Row(
@@ -322,13 +324,13 @@ fun CommunityScreen(
                                                             Icon(
                                                                 imageVector = Icons.Default.VerifiedUser,
                                                                 contentDescription = null,
-                                                                tint = Gold700,
+                                                                tint = MaterialTheme.colorScheme.secondary,
                                                                 modifier = Modifier.size(11.dp)
                                                             )
                                                             Text(
                                                                 text = "ADMIN",
                                                                 style = MaterialTheme.typography.labelSmall,
-                                                                color = Gold700,
+                                                                color = MaterialTheme.colorScheme.secondary,
                                                                 fontWeight = FontWeight.Bold
                                                             )
                                                         }
@@ -345,7 +347,7 @@ fun CommunityScreen(
                                                 )
                                             }
                                         }
-                                        if (isCommAdmin) {
+                                        if (isCommAdmin && !isAccountSuspended) {
                                             IconButton(
                                                 onClick = { createGroupTarget = community },
                                                 modifier = Modifier.testTag("community_add_group_button")
@@ -353,7 +355,7 @@ fun CommunityScreen(
                                                 Icon(
                                                     imageVector = Icons.Default.Add,
                                                     contentDescription = if (isUrdu) "نیا گروپ" else "New group",
-                                                    tint = Emerald800
+                                                    tint = MaterialTheme.colorScheme.primary
                                                 )
                                             }
                                         }
@@ -375,7 +377,7 @@ fun CommunityScreen(
                                                     modifier = Modifier
                                                         .size(44.dp)
                                                         .background(
-                                                            if (isAnnouncement) Gold100 else Emerald100,
+                                                            if (isAnnouncement) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
                                                             RoundedCornerShape(12.dp)
                                                         ),
                                                     contentAlignment = Alignment.Center
@@ -383,7 +385,7 @@ fun CommunityScreen(
                                                     Icon(
                                                         imageVector = if (isAnnouncement) Icons.Default.Campaign else Icons.Default.Forum,
                                                         contentDescription = group.name,
-                                                        tint = if (isAnnouncement) Gold700 else Emerald800,
+                                                        tint = if (isAnnouncement) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier.size(22.dp)
                                                     )
                                                 }
@@ -510,6 +512,7 @@ private fun CommunityChatView(
     currentUserId: String?,
     currentUserName: String,
     currentUserPhotoUrl: String?,
+    isAccountSuspended: Boolean = false,
     isUrdu: Boolean,
     observeMessages: (String) -> Flow<List<CommunityMessage>>,
     onSendMessage: suspend (Community, CommunityGroup, String, String?, String, String?) -> Result<Unit>,
@@ -831,6 +834,26 @@ private fun CommunityChatView(
                     ) {
                         Text(if (isUrdu) "لاگ ان" else "Sign In")
                     }
+                }
+            }
+        } else if (isAccountSuspended) {
+            Surface(color = Color(0xFFFEE2E2), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFF991B1B), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isUrdu) "آپ کا اکاؤنٹ فی الحال معطل ہے۔ آپ کمیونٹی میں میسج نہیں بھیج سکتے۔"
+                        else "Your account is currently suspended. Sending community messages is disabled.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF991B1B),
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         } else if (!canPost) {

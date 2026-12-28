@@ -23,7 +23,7 @@ export function AboutTab({ ur, brandName, brandTagline, branding, sections }: Ab
   const websiteUrl = safeHttps(branding.websiteUrl);
   const termsUrl = safeHttps(branding.termsUrl);
   const privacyUrl = safeHttps(branding.privacyUrl);
-  const logoUrl = safeImage(branding.logoUrl);
+  const logoUrl = safeImage(branding.webAppIconUrl) || safeImage(branding.logoUrl);
 
   return (
     <div style={{ display: "grid", gap: 18 }}>
@@ -92,7 +92,7 @@ export function AboutTab({ ur, brandName, brandTagline, branding, sections }: Ab
             {branding.supportPhone && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.92rem" }}>
                 <Phone size={16} style={{ color: "var(--emerald-800)" }} />
-                <span>{branding.supportPhone}</span>
+                <a href={`tel:${branding.supportPhone.replace(/[^+\d]/g, "")}`}>{branding.supportPhone}</a>
               </div>
             )}
             {websiteUrl && (

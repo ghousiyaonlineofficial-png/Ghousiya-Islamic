@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SubmitTimingRequestScreen(
     masjid: Masjid,
+    isAccountSuspended: Boolean = false,
     onSubmit: suspend (
         masjid: Masjid, fajr: String, zuhr: String, asr: String,
         maghrib: String, isha: String, jummah: String?
@@ -110,6 +111,18 @@ fun SubmitTimingRequestScreen(
                 }
             }
 
+            if (isAccountSuspended) {
+                item {
+                    ErrorBanner(
+                        message = if (strings.isUrdu) {
+                            "آپ کا اکاؤنٹ فی الحال معطل ہے۔ آپ اوقات کی تبدیلی کی درخواست نہیں بھیج سکتے۔"
+                        } else {
+                            "Your account is currently suspended. Timing change requests are disabled."
+                        }
+                    )
+                }
+            }
+
             if (errorMsg != null) {
                 item { ErrorBanner(message = errorMsg!!) }
             }
@@ -144,13 +157,14 @@ fun SubmitTimingRequestScreen(
                                 Toast.makeText(context, strings.submissionSentSuccess, Toast.LENGTH_LONG).show()
                                 onSubmitted()
                             } else {
-                                errorMsg = result.exceptionOrNull()?.localizedMessage ?: "Failed to submit request."
+                                errorMsg = result.exceptionOrNull()?.localizedMessage
+                                    ?: if (strings.isUrdu) "درخواست جمع نہیں ہو سکی۔" else "Failed to submit request."
                             }
                         }
                     },
-                    enabled = !isSubmitting,
+                    enabled = !isSubmitting && !isAccountSuspended,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)

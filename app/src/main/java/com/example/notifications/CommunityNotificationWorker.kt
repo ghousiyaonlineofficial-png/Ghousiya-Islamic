@@ -109,6 +109,38 @@ class CommunityNotificationWorker(
                 }
             }
 
+            // 3) Check community messages if community msg notifications are enabled
+            if (prefs.communityMsgNotifEnabled && prefs.globalNotifAllowed) {
+                runCatching {
+                    val groupsSnap = db.collection("community_groups")
+                        .whereEqualTo("active", true)
+                        .orderBy("lastMessageAt", Query.Direction.DESCENDING)
+                        .limit(5)
+                        .get()
+                        .await()
+                    for (doc in groupsSnap.documents) {
+                        val g = doc.toObject(com.example.data.CommunityGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        val lastSec = g?.lastMessageAt?.seconds ?: 0L
+                        if (g != null && lastSec > prefs.lastSeenCommunityMsgSec && !g.lastMessageText.isNullOrBlank()) {
+                            val myName = currentUser?.displayName ?: ""
+                            val fromSelf = myName.isNotBlank() && g.lastMessageSender.equals(myName, ignoreCase = true)
+                            val key = "${g.id}_$lastSec"
+                            if (!fromSelf && key != prefs.lastPushedCommunityMsgKey) {
+                                PushNotificationHelper.showCommunityMessageNotification(
+                                    context = applicationContext,
+                                    id = key,
+                                    groupName = g.name,
+                                    senderName = g.lastMessageSender?.takeIf { it.isNotBlank() } ?: "Member",
+                                    text = g.lastMessageText.orEmpty()
+                                )
+                                prefsStore.setLastPushedCommunityMessage(key, lastSec)
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
             Result.success()
         } catch (_: Exception) {
             Result.retry()

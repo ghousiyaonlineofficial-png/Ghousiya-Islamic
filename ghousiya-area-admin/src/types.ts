@@ -30,6 +30,10 @@ export interface AreaAdminProfile {
   canViewReports: boolean;
   canViewActivityHistory: boolean;
   canSharePoster?: boolean;
+  canPublishAreaNotices?: boolean;
+  canManageAreaLibrary?: boolean;
+  canModerateCommunity?: boolean;
+  customControls?: string[] | null;
 }
 
 export interface Masjid {
@@ -135,6 +139,23 @@ export interface RamadanCalendar {
   updatedAt?: Timestamp | null;
 }
 
+export interface DefaultPrayerSchedule {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  fajr: string;
+  zuhr: string;
+  asr: string;
+  maghrib: string;
+  isha: string;
+  jummah?: string | null;
+  isDefault: boolean;
+  order: number;
+  active: boolean;
+  updatedBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
 export interface RamadanCalendarVersion {
   id: string;
   calendarId: string;
@@ -235,6 +256,9 @@ export type AreaTab =
   | "area_info"
   | "reports"
   | "activity"
+  | "area_notices"
+  | "area_library"
+  | "custom_page"
   | "community";
 
 export type CommunitySenderRole = "super_admin" | "community_admin" | "member";
@@ -303,6 +327,9 @@ export interface BrandingSettings {
   appName?: string;
   tagline?: string | null;
   logoUrl?: string | null;
+  mobileIconUrl?: string | null;
+  webAppIconUrl?: string | null;
+  faviconUrl?: string | null;
   supportEmail?: string | null;
   supportPhone?: string | null;
   websiteUrl?: string | null;
@@ -318,4 +345,70 @@ export interface BrandingSettings {
   updatedBy?: string | null;
   updatedAt?: Timestamp | null;
 }
+
+export interface SystemNotificationRecord {
+  id: string;
+  title: string;
+  body: string;
+  audience: "all" | "area";
+  category: "general" | "prayer" | "ramadan";
+  areaId?: string | null;
+  areaName?: string | null;
+  imageUrl?: string | null;
+  deliveryStatus: "queued" | "published" | "sent" | "failed";
+  sentBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface IslamicLibraryItem {
+  id: string;
+  category: "quran_arabic" | "quran_translation" | "masnoon_duain";
+  titleEn: string;
+  titleUr?: string | null;
+  description?: string | null;
+  arabicText?: string | null;
+  translationText?: string | null;
+  driveUrl: string;
+  fileType: "pdf" | "audio" | "doc" | "link";
+  language?: "ar" | "ur" | "en" | "ar_ur" | "ar_en" | null;
+  order: number;
+  active: boolean;
+  updatedBy?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface CustomPageItem {
+  titleEn: string;
+  titleUr?: string | null;
+  bodyEn?: string | null;
+  bodyUr?: string | null;
+  linkUrl?: string | null;
+}
+
+export interface CustomPageRecord {
+  id: string;
+  titleEn: string;
+  titleUr?: string | null;
+  subtitleEn?: string | null;
+  subtitleUr?: string | null;
+  contentEn: string;
+  contentUr?: string | null;
+  pageType: "info_page" | "feature_cards" | "checklist" | "external_link";
+  icon: string;
+  target: "all" | "users" | "area_admins" | "web" | "android";
+  showInQuickServices?: boolean;
+  requiresAdminControl?: boolean;
+  imageUrl?: string | null;
+  actionUrl?: string | null;
+  actionLabelEn?: string | null;
+  actionLabelUr?: string | null;
+  items?: CustomPageItem[] | null;
+  order: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 
