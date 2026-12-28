@@ -4,7 +4,7 @@
   "version": "2.0.0",
   "main": "lib/index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "npx tsc",
     "test": "node --test lib/security.test.js",
     "provision:super-admin": "node lib/provisionSuperAdmin.js",
     "deploy": "firebase deploy --only functions"

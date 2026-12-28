@@ -11,9 +11,9 @@ import {
   validateStrongPassword,
 } from "./security";
 
-test("All 7 permissions strictly default to false unless explicitly true", () => {
+test("All 11 permissions strictly default to false unless explicitly true", () => {
   const defaults = normalizePermissions({});
-  assert.equal(PERMISSION_KEYS.length, 7);
+  assert.equal(PERMISSION_KEYS.length, 11);
   for (const key of PERMISSION_KEYS) {
     assert.equal(defaults[key], false);
   }
