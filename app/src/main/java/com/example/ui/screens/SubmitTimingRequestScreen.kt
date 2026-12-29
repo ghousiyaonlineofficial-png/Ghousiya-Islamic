@@ -53,6 +53,7 @@ import kotlinx.coroutines.launch
 fun SubmitTimingRequestScreen(
     masjid: Masjid,
     isAccountSuspended: Boolean = false,
+    isPaused: Boolean = false,
     onSubmit: suspend (
         masjid: Masjid, fajr: String, zuhr: String, asr: String,
         maghrib: String, isha: String, jummah: String?
@@ -111,6 +112,18 @@ fun SubmitTimingRequestScreen(
                 }
             }
 
+            if (isPaused) {
+                item {
+                    ErrorBanner(
+                        message = if (strings.isUrdu) {
+                            "نماز کے اوقات کی تبدیلی کی درخواستیں فی الحال بند ہیں۔"
+                        } else {
+                            "Timing change requests are temporarily paused."
+                        }
+                    )
+                }
+            }
+
             if (isAccountSuspended) {
                 item {
                     ErrorBanner(
@@ -162,7 +175,7 @@ fun SubmitTimingRequestScreen(
                             }
                         }
                     },
-                    enabled = !isSubmitting && !isAccountSuspended,
+                    enabled = !isSubmitting && !isAccountSuspended && !isPaused,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier

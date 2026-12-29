@@ -1,11 +1,11 @@
-import { FormEvent, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
+import { FormEvent, useEffect, useState } from "react";
+import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Check, Edit3, Image as ImageIcon, Plus, Save, Share2, Trash2, X } from "lucide-react";
+import { Check, Edit3, Image as ImageIcon, Megaphone, Plus, Save, Share2, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
-import type { AreaItem, DefaultPrayerSchedule, Masjid, MasjidSubmission, TimingRequest } from "../types";
+import type { AreaItem, BrandingSettings, DefaultPrayerSchedule, Masjid, MasjidSubmission, TimingRequest } from "../types";
 import { FreeOsmMap } from "./FreeOsmMap";
-import { MasjidPosterModal } from "./MasjidPosterModal";
+import { MasjidPosterModal, type PosterMode } from "./MasjidPosterModal";
 import { uploadImage } from "../utils/imageUpload";
 
 const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
@@ -13,13 +13,14 @@ const TIME_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 interface MasjidsProps {
   masjids: Masjid[];
   areas: AreaItem[];
+  branding?: BrandingSettings;
   defaultSchedule?: DefaultPrayerSchedule | null;
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEmail, onNotify }: MasjidsProps) {
+export function MasjidsView({ masjids, areas, branding, defaultSchedule, actorUid, actorEmail, onNotify }: MasjidsProps) {
   const [name, setName] = useState("");
   const [areaId, setAreaId] = useState("");
   const [areaName, setAreaName] = useState("");
@@ -38,7 +39,19 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [areaFilter, setAreaFilter] = useState("all");
-  const [posterMasjid, setPosterMasjid] = useState<Masjid | null>(null);
+  const [posterState, setPosterState] = useState<{ masjid: Masjid | null; mode: PosterMode } | null>(null);
+  const [timingsDirty, setTimingsDirty] = useState(false);
+
+  useEffect(() => {
+    if (!editingId && !timingsDirty && defaultSchedule) {
+      setFajr(defaultSchedule.fajr || "05:15");
+      setZuhr(defaultSchedule.zuhr || "13:15");
+      setAsr(defaultSchedule.asr || "16:45");
+      setMaghrib(defaultSchedule.maghrib || "18:05");
+      setIsha(defaultSchedule.isha || "19:45");
+      setJummah(defaultSchedule.jummah || "13:30");
+    }
+  }, [defaultSchedule, editingId, timingsDirty]);
 
   const filteredMasjids = masjids.filter((m) => {
     const matchesArea = areaFilter === "all" || m.areaId === areaFilter;
@@ -58,6 +71,7 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
     setIsha(defaultSchedule?.isha || "19:45");
     setJummah(defaultSchedule?.jummah || "13:30");
     setPhotoUrl(null);
+    setTimingsDirty(false);
   };
 
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -77,6 +91,24 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!db) return;
+    if (name.trim().length < 2 || address.trim().length < 4) {
+      onNotify("Masjid name (min 2 chars) and full address (min 4 chars) are required.", true);
+      return;
+    }
+    const parsedLat = Number(lat);
+    const parsedLng = Number(lng);
+    if (
+      !Number.isFinite(parsedLat) ||
+      !Number.isFinite(parsedLng) ||
+      parsedLat < -90 ||
+      parsedLat > 90 ||
+      parsedLng < -180 ||
+      parsedLng > 180 ||
+      (parsedLat === 0 && parsedLng === 0)
+    ) {
+      onNotify("Please enter or pick valid non-zero latitude/longitude coordinates on the map.", true);
+      return;
+    }
     if (![fajr, zuhr, asr, maghrib, isha].every((t) => TIME_REGEX.test(t))) {
       onNotify("Prayer times must use 24-hour HH:mm format.", true);
       return;
@@ -97,8 +129,8 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
         areaId: cleanAreaId,
         areaName: areaName.trim(),
         address: address.trim(),
-        latitude: Number(lat),
-        longitude: Number(lng),
+        latitude: parsedLat,
+        longitude: parsedLng,
         fajr,
         zuhr,
         asr,
@@ -175,11 +207,16 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
   };
 
   const removeMasjid = async (m: Masjid) => {
-    if (!db || !window.confirm(`Delete approved masjid "${m.name}"?`)) return;
+    if (!db || !window.confirm(`Delete approved masjid "${m.name}" and its pending timing requests?`)) return;
+    const firestore = db;
     setBusy(true);
     try {
-      await deleteDoc(doc(db, "masjids", m.id));
-      await addDoc(collection(db, "audit_logs"), {
+      const reqSnap = await getDocs(query(collection(firestore, "timing_requests"), where("masjidId", "==", m.id)));
+      const batch = writeBatch(firestore);
+      reqSnap.docs.forEach((d) => batch.delete(d.ref));
+      batch.delete(doc(firestore, "masjids", m.id));
+      await batch.commit();
+      await addDoc(collection(firestore, "audit_logs"), {
         actorUid,
         actorRole: "super_admin",
         actorEmail,
@@ -191,7 +228,7 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
         createdAt: serverTimestamp(),
       });
       if (editingId === m.id) resetForm();
-      onNotify("Masjid removed.");
+      onNotify("Masjid and linked timing requests removed.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Delete failed.", true);
     } finally {
@@ -223,7 +260,13 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
                 onChange={(e) => {
                   setAreaId(e.target.value);
                   const found = areas.find((a) => a.id === e.target.value);
-                  if (found) setAreaName(found.nameEn);
+                  if (found) {
+                    setAreaName(found.nameEn);
+                    if (!editingId && Number.isFinite(found.latitude) && Number.isFinite(found.longitude) && (found.latitude !== 0 || found.longitude !== 0)) {
+                      setLat(String(found.latitude));
+                      setLng(String(found.longitude));
+                    }
+                  }
                 }}
               >
                 <option value="">-- Select or type Area ID --</option>
@@ -286,25 +329,55 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
 
             <div className="field" style={{ gridColumn: "span 2" }}>
               <label>Pin Location on Free OpenStreetMap</label>
-              <FreeOsmMap
-                mode="pick"
-                pickedLat={Number(lat) || 24.8607}
-                pickedLng={Number(lng) || 67.0011}
-                height="240px"
-                onNotify={onNotify}
-                onLocationPicked={(newLat, newLng) => {
-                  setLat(String(newLat));
-                  setLng(String(newLng));
-                }}
-              />
+              {(() => {
+                const pickedArea = areas.find((a) => a.id === areaId);
+                const parsedLatNum = Number(lat);
+                const parsedLngNum = Number(lng);
+                const validLat = Number.isFinite(parsedLatNum) && (parsedLatNum !== 0 || parsedLngNum !== 0)
+                  ? parsedLatNum
+                  : (pickedArea?.latitude || 24.8607);
+                const validLng = Number.isFinite(parsedLngNum) && (parsedLatNum !== 0 || parsedLngNum !== 0)
+                  ? parsedLngNum
+                  : (pickedArea?.longitude || 67.0011);
+                return (
+                  <FreeOsmMap
+                    mode="pick"
+                    pickedLat={validLat}
+                    pickedLng={validLng}
+                    height="240px"
+                    onNotify={onNotify}
+                    areaBoundaries={
+                      pickedArea
+                        ? [
+                            {
+                              id: pickedArea.id,
+                              label: `${pickedArea.nameEn} (${pickedArea.nameUr})`,
+                              subtitle: `${pickedArea.city}, ${pickedArea.country}`,
+                              lat: pickedArea.latitude,
+                              lng: pickedArea.longitude,
+                              bounds: pickedArea.bounds || null,
+                              boundaryGeoJson: pickedArea.boundaryGeoJson || null,
+                              active: pickedArea.active,
+                              selected: true,
+                            },
+                          ]
+                        : []
+                    }
+                    onLocationPicked={(newLat, newLng) => {
+                      setLat(String(newLat));
+                      setLng(String(newLng));
+                    }}
+                  />
+                );
+              })()}
             </div>
 
-            <div className="field"><label>Fajr (HH:mm)</label><input value={fajr} onChange={(e) => setFajr(e.target.value)} required /></div>
-            <div className="field"><label>Zuhr (HH:mm)</label><input value={zuhr} onChange={(e) => setZuhr(e.target.value)} required /></div>
-            <div className="field"><label>Asr (HH:mm)</label><input value={asr} onChange={(e) => setAsr(e.target.value)} required /></div>
-            <div className="field"><label>Maghrib (HH:mm)</label><input value={maghrib} onChange={(e) => setMaghrib(e.target.value)} required /></div>
-            <div className="field"><label>Isha (HH:mm)</label><input value={isha} onChange={(e) => setIsha(e.target.value)} required /></div>
-            <div className="field"><label>Jummah (optional)</label><input value={jummah} onChange={(e) => setJummah(e.target.value)} /></div>
+            <div className="field"><label>Fajr (HH:mm)</label><input value={fajr} onChange={(e) => { setTimingsDirty(true); setFajr(e.target.value); }} required /></div>
+            <div className="field"><label>Zuhr (HH:mm)</label><input value={zuhr} onChange={(e) => { setTimingsDirty(true); setZuhr(e.target.value); }} required /></div>
+            <div className="field"><label>Asr (HH:mm)</label><input value={asr} onChange={(e) => { setTimingsDirty(true); setAsr(e.target.value); }} required /></div>
+            <div className="field"><label>Maghrib (HH:mm)</label><input value={maghrib} onChange={(e) => { setTimingsDirty(true); setMaghrib(e.target.value); }} required /></div>
+            <div className="field"><label>Isha (HH:mm)</label><input value={isha} onChange={(e) => { setTimingsDirty(true); setIsha(e.target.value); }} required /></div>
+            <div className="field"><label>Jummah (optional)</label><input value={jummah} onChange={(e) => { setTimingsDirty(true); setJummah(e.target.value); }} /></div>
           </div>
           <div className="actions-row" style={{ marginTop: 16 }}>
             <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -342,28 +415,51 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
           </select>
         </div>
 
-        {filteredMasjids.length > 0 && (
-          <div style={{ marginBottom: 16 }}>
-            <FreeOsmMap
-              mode="overview"
-              height="260px"
-              onNotify={onNotify}
-              markers={filteredMasjids.map((m) => ({
-                id: m.id,
-                lat: m.latitude,
-                lng: m.longitude,
-                title: m.name,
-                subtitle: `${m.areaName} • ${m.address}`,
-                photoUrl: m.photoUrl,
-                badge: "Approved",
-              }))}
-              onMarkerClick={(id) => {
-                const found = filteredMasjids.find((m) => m.id === id);
-                if (found) startEdit(found);
-              }}
-            />
-          </div>
-        )}
+        {(filteredMasjids.length > 0 || areaFilter !== "all") && (() => {
+          const filteredAreaObj = areaFilter !== "all" ? areas.find((a) => a.id === areaFilter) : undefined;
+          return (
+            <div style={{ marginBottom: 16 }}>
+              <FreeOsmMap
+                mode="overview"
+                height="260px"
+                onNotify={onNotify}
+                centerLat={filteredAreaObj?.latitude || undefined}
+                centerLng={filteredAreaObj?.longitude || undefined}
+                areaBoundaries={
+                  filteredAreaObj
+                    ? [
+                        {
+                          id: filteredAreaObj.id,
+                          label: `${filteredAreaObj.nameEn} (${filteredAreaObj.nameUr})`,
+                          subtitle: `${filteredAreaObj.city}, ${filteredAreaObj.country}`,
+                          lat: filteredAreaObj.latitude,
+                          lng: filteredAreaObj.longitude,
+                          bounds: filteredAreaObj.bounds || null,
+                          boundaryGeoJson: filteredAreaObj.boundaryGeoJson || null,
+                          active: filteredAreaObj.active,
+                          selected: true,
+                        },
+                      ]
+                    : []
+                }
+                fitBoundariesKey={areaFilter}
+                markers={filteredMasjids.map((m) => ({
+                  id: m.id,
+                  lat: m.latitude,
+                  lng: m.longitude,
+                  title: m.name,
+                  subtitle: `${m.areaName} • ${m.address}`,
+                  photoUrl: m.photoUrl,
+                  badge: "Approved",
+                }))}
+                onMarkerClick={(id) => {
+                  const found = filteredMasjids.find((m) => m.id === id);
+                  if (found) startEdit(found);
+                }}
+              />
+            </div>
+          );
+        })()}
 
         {filteredMasjids.length === 0 ? (
           <div className="empty-state">No approved masjids match your filter.</div>
@@ -414,22 +510,38 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
                     </td>
                     <td>
                       <div>{m.areaName}</div>
-                      <a
-                        className="map-link"
-                        href={`https://www.openstreetmap.org/?mlat=${m.latitude}&mlon=${m.longitude}#map=16/${m.latitude}/${m.longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Open Map ({m.latitude.toFixed(4)}, {m.longitude.toFixed(4)})
-                      </a>
+                      {Number.isFinite(m.latitude) && Number.isFinite(m.longitude) && (m.latitude !== 0 || m.longitude !== 0) ? (
+                        <a
+                          className="map-link"
+                          href={`https://www.openstreetmap.org/?mlat=${m.latitude}&mlon=${m.longitude}#map=16/${m.latitude}/${m.longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Open Map ({m.latitude.toFixed(4)}, {m.longitude.toFixed(4)})
+                        </a>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: "0.78rem" }}>No coordinates</span>
+                      )}
                     </td>
                     <td>
                       {m.fajr} · {m.zuhr} · {m.asr} · {m.maghrib} · {m.isha} {m.jummah ? `· J:${m.jummah}` : ""}
                     </td>
                     <td>
                       <div className="actions-row">
-                        <button type="button" className="btn btn-primary btn-sm" onClick={() => setPosterMasjid(m)}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => setPosterState({ masjid: m, mode: "timings" })}
+                        >
                           <Share2 size={13} /> Poster
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-gold btn-sm"
+                          onClick={() => setPosterState({ masjid: m, mode: "announcement" })}
+                          title="Create Masjid Announcement with Poster"
+                        >
+                          <Megaphone size={13} /> Aelan
                         </button>
                         <button type="button" className="btn btn-outline btn-sm" onClick={() => startEdit(m)}>
                           <Edit3 size={13} /> Edit
@@ -447,10 +559,16 @@ export function MasjidsView({ masjids, areas, defaultSchedule, actorUid, actorEm
         )}
       </div>
 
-      {posterMasjid && (
+      {posterState && (
         <MasjidPosterModal
-          masjid={posterMasjid}
-          onClose={() => setPosterMasjid(null)}
+          masjid={posterState.masjid}
+          masjids={masjids}
+          areas={areas}
+          branding={branding}
+          initialMode={posterState.mode}
+          actorUid={actorUid}
+          actorEmail={actorEmail}
+          onClose={() => setPosterState(null)}
           onNotify={onNotify}
         />
       )}
@@ -988,6 +1106,50 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, def
               </div>
               <div className="field"><label>Latitude</label><input type="number" step="any" value={subLat} onChange={(e) => setSubLat(e.target.value)} required /></div>
               <div className="field"><label>Longitude</label><input type="number" step="any" value={subLng} onChange={(e) => setSubLng(e.target.value)} required /></div>
+              <div className="field" style={{ gridColumn: "1 / -1" }}>
+                <label>Adjust Masjid Pin on OpenStreetMap</label>
+                {(() => {
+                  const pickedArea = areas.find((a) => a.id === subAreaId);
+                  const parsedLat = parseFloat(subLat);
+                  const parsedLng = parseFloat(subLng);
+                  const validLat = Number.isFinite(parsedLat) && parsedLat !== 0
+                    ? parsedLat
+                    : (pickedArea?.latitude || 24.8607);
+                  const validLng = Number.isFinite(parsedLng) && parsedLng !== 0
+                    ? parsedLng
+                    : (pickedArea?.longitude || 67.0011);
+                  return (
+                    <FreeOsmMap
+                      mode="pick"
+                      pickedLat={validLat}
+                      pickedLng={validLng}
+                      height="220px"
+                      onNotify={onNotify}
+                      areaBoundaries={
+                        pickedArea
+                          ? [
+                              {
+                                id: pickedArea.id,
+                                label: `${pickedArea.nameEn} (${pickedArea.nameUr})`,
+                                subtitle: `${pickedArea.city}, ${pickedArea.country}`,
+                                lat: pickedArea.latitude,
+                                lng: pickedArea.longitude,
+                                bounds: pickedArea.bounds || null,
+                                boundaryGeoJson: pickedArea.boundaryGeoJson || null,
+                                active: pickedArea.active,
+                                selected: true,
+                              },
+                            ]
+                          : []
+                      }
+                      onLocationPicked={(newLat, newLng) => {
+                        setSubLat(String(newLat));
+                        setSubLng(String(newLng));
+                      }}
+                    />
+                  );
+                })()}
+              </div>
               <div className="field"><label>Fajr (HH:mm)</label><input value={subFajr} onChange={(e) => setSubFajr(e.target.value)} placeholder="05:30" /></div>
               <div className="field"><label>Zuhr (HH:mm)</label><input value={subZuhr} onChange={(e) => setSubZuhr(e.target.value)} placeholder="13:15" /></div>
               <div className="field"><label>Asr (HH:mm)</label><input value={subAsr} onChange={(e) => setSubAsr(e.target.value)} placeholder="16:45" /></div>
@@ -1124,14 +1286,18 @@ export function ApprovalsView({ submissions, timingRequests, masjids, areas, def
                     </td>
                     <td>
                       <div>{s.areaName} ({s.areaId})</div>
-                      <a
-                        className="map-link"
-                        href={`https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Open Map ({s.latitude.toFixed(4)}, {s.longitude.toFixed(4)})
-                      </a>
+                      {Number.isFinite(s.latitude) && Number.isFinite(s.longitude) && (s.latitude !== 0 || s.longitude !== 0) ? (
+                        <a
+                          className="map-link"
+                          href={`https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Open Map ({s.latitude.toFixed(4)}, {s.longitude.toFixed(4)})
+                        </a>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: "0.78rem" }}>No coordinates</span>
+                      )}
                     </td>
                     <td>
                       <span className={badge(s.status)}>{s.status}</span>

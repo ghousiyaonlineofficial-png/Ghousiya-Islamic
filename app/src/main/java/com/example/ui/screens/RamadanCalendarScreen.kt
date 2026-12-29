@@ -29,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,10 +68,24 @@ fun RamadanCalendarScreen(
         (fromAreas + fromCalendars).distinctBy { it.first }
     }
 
-    var selectedAreaId by remember(areaChoices) {
-        mutableStateOf(areaChoices.firstOrNull()?.first ?: "")
-    }
+    var hasUserSelected by remember { mutableStateOf(false) }
+    var selectedAreaId by remember { mutableStateOf("") }
     var dropdownExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(calendars, areaChoices) {
+        if (!hasUserSelected) {
+            val hasMatchingCalendar = calendars.any { it.areaId == selectedAreaId }
+            if (!hasMatchingCalendar) {
+                selectedAreaId = calendars.firstOrNull()?.areaId
+                    ?: areaChoices.firstOrNull()?.first
+                    ?: ""
+            }
+        } else if (selectedAreaId.isBlank() || areaChoices.none { it.first == selectedAreaId }) {
+            selectedAreaId = calendars.firstOrNull()?.areaId
+                ?: areaChoices.firstOrNull()?.first
+                ?: ""
+        }
+    }
 
     val selectedAreaLabel = areaChoices.firstOrNull { it.first == selectedAreaId }?.second ?: ""
     val activeCalendar = remember(calendars, selectedAreaId) {
@@ -122,6 +137,7 @@ fun RamadanCalendarScreen(
                             DropdownMenuItem(
                                 text = { Text(label) },
                                 onClick = {
+                                    hasUserSelected = true
                                     selectedAreaId = id
                                     dropdownExpanded = false
                                 }

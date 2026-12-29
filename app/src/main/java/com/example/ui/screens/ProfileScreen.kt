@@ -115,6 +115,8 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.toDriveDownloadUrl
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +129,7 @@ fun ProfileScreen(
     branding: BrandingSettings = BrandingSettings(),
     appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
     allowShareDownload: Boolean = true,
+    onTrackDownload: (isApk: Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onSaveProfile: suspend (String, String?, String?, String?, String, String?, Boolean) -> Result<Unit>,
@@ -371,11 +374,14 @@ fun ProfileScreen(
                                             color = Color.White.copy(alpha = 0.18f),
                                             shape = RoundedCornerShape(50),
                                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                            modifier = Modifier.clickable {
-                                                photoPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                )
-                                            }
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable {
+                                                    photoPickerLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                }
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -400,10 +406,13 @@ fun ProfileScreen(
                                             Surface(
                                                 color = StatusRejectedBg.copy(alpha = 0.7f),
                                                 shape = RoundedCornerShape(50),
-                                                modifier = Modifier.clickable {
-                                                    currentPhotoUrl = null
-                                                    photoChanged = true
-                                                }
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(50))
+                                                    .clickable {
+                                                        currentPhotoUrl = null
+                                                        photoChanged = true
+                                                    }
                                             ) {
                                                 Icon(
                                                     Icons.Default.DeleteOutline,
@@ -583,6 +592,7 @@ fun ProfileScreen(
                                     )
                                     isSaving = false
                                     if (result.isSuccess) {
+                                        photoChanged = false
                                         Toast.makeText(context, strings.profileUpdated, Toast.LENGTH_SHORT).show()
                                     } else {
                                         Toast.makeText(
@@ -706,12 +716,16 @@ fun ProfileScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        val downloadUrl = remember(branding.androidApkUrl, branding.playStoreUrl) {
-                            branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                                ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        val apkDownloadUrl = remember(branding.androidApkUrl) {
+                            branding.androidApkUrl?.trim()?.let { toDriveDownloadUrl(it) }
                         }
+                        val storeUrl = remember(branding.playStoreUrl) {
+                            branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") }
+                        }
+                        val downloadUrl = apkDownloadUrl ?: storeUrl
+                        val isApkDownload = apkDownloadUrl != null
                         val webUrl = remember(branding.webAppUrl) {
-                            branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                            branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") }
                         }
                         if (allowShareDownload && (downloadUrl != null || webUrl != null)) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
@@ -731,6 +745,12 @@ fun ProfileScreen(
                                         }
                                         runCatching {
                                             context.startActivity(Intent.createChooser(sendIntent, if (strings.isUrdu) "ایپ لنک شیئر کریں" else "Share App Link"))
+                                        }.onFailure {
+                                            Toast.makeText(
+                                                context,
+                                                if (strings.isUrdu) "شیئر نہیں ہو سکا" else "Unable to open share sheet",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                     }
                                     .padding(horizontal = 18.dp, vertical = 14.dp)
@@ -738,7 +758,10 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Icon(Icons.Default.Share, contentDescription = null, tint = Emerald800)
                                     Spacer(Modifier.width(12.dp))
                                     Column {
@@ -758,8 +781,15 @@ fun ProfileScreen(
                                 if (downloadUrl != null) {
                                     IconButton(
                                         onClick = {
+                                            onTrackDownload(isApkDownload)
                                             runCatching {
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+                                            }.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (strings.isUrdu) "ڈاؤنلوڈ لنک نہیں کھل سکا" else "Could not open download link",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
                                         }
                                     ) {

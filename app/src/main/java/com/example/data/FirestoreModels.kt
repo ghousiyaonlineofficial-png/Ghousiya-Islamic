@@ -339,6 +339,29 @@ data class BrandingSettings(
     fun resolvedMobileIconUrl(): String? =
         mobileIconUrl?.trim()?.takeIf { it.isNotEmpty() }
             ?: logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun resolvedPosterLogoUrl(): String? =
+        logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: webAppIconUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: mobileIconUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: faviconUrl?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun resolvedPosterWebUrls(): List<String> {
+        val raw = listOfNotNull(
+            webAppUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+            websiteUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        )
+        val seen = mutableSetOf<String>()
+        return raw.filter { u -> seen.add(u.trimEnd('/').lowercase()) }
+    }
+
+    fun resolvedPosterWebDisplayUrl(): String? {
+        val urls = resolvedPosterWebUrls()
+        if (urls.isEmpty()) return null
+        val displays = urls.map { it.removePrefix("https://").removePrefix("http://").trimEnd('/') }
+        val combined = displays.joinToString("  •  ")
+        return if (combined.length <= 62) combined else displays.first()
+    }
 }
 
 @Keep

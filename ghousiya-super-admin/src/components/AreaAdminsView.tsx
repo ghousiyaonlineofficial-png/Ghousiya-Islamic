@@ -569,7 +569,7 @@ export function AreaAdminsView({
         <div>
           <h2>Area Admin Accounts &amp; Permissions</h2>
           <p>
-            Invite-only accounts with single-use expiring password setup links. All 7 permissions default to OFF until
+            Invite-only accounts with single-use expiring password setup links. All 11 permissions default to OFF until
             explicitly granted.
           </p>
         </div>

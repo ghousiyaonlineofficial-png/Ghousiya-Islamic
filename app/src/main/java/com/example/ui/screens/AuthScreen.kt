@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Share
@@ -78,6 +80,7 @@ import com.example.ui.components.BrandLogoImage
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LanguageToggleChip
 import com.example.ui.components.isUpdateAvailable
+import com.example.ui.components.toDriveDownloadUrl
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalGhousiyaPalette
 
@@ -347,6 +350,7 @@ fun GuestProfileScreen(
     branding: BrandingSettings = BrandingSettings(),
     appUpdateSettings: AppUpdateSettings = AppUpdateSettings(),
     allowShareDownload: Boolean = true,
+    onTrackDownload: (isApk: Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onSignInClick: () -> Unit,
     onToggleLanguage: () -> Unit,
@@ -491,12 +495,16 @@ fun GuestProfileScreen(
                             Text(strings.langToggleLabel, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                     }
-                    val downloadUrl = remember(branding.androidApkUrl, branding.playStoreUrl) {
-                        branding.androidApkUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                            ?: branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    val apkDownloadUrl = remember(branding.androidApkUrl) {
+                        branding.androidApkUrl?.trim()?.let { toDriveDownloadUrl(it) }
                     }
+                    val storeUrl = remember(branding.playStoreUrl) {
+                        branding.playStoreUrl?.trim()?.takeIf { it.startsWith("https://") }
+                    }
+                    val downloadUrl = apkDownloadUrl ?: storeUrl
+                    val isApkDownload = apkDownloadUrl != null
                     val webUrl = remember(branding.webAppUrl) {
-                        branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        branding.webAppUrl?.trim()?.takeIf { it.startsWith("https://") }
                     }
                     if (allowShareDownload && (downloadUrl != null || webUrl != null)) {
                         androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
@@ -513,6 +521,12 @@ fun GuestProfileScreen(
                                 }
                                 runCatching {
                                     context.startActivity(Intent.createChooser(sendIntent, if (isUrdu) "ایپ لنک شیئر کریں" else "Share App Link"))
+                                }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        if (isUrdu) "شیئر نہیں ہو سکا" else "Unable to open share sheet",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             },
                             color = Color.Transparent,
@@ -531,7 +545,30 @@ fun GuestProfileScreen(
                                     modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.bodyLarge
                                 )
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                                if (downloadUrl != null) {
+                                    IconButton(
+                                        onClick = {
+                                            onTrackDownload(isApkDownload)
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+                                            }.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (isUrdu) "ڈاؤنلوڈ لنک نہیں کھل سکا" else "Could not open download link",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Download,
+                                            contentDescription = if (isUrdu) "ڈاؤنلوڈ" else "Download",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                } else {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                                }
                             }
                         }
                     }

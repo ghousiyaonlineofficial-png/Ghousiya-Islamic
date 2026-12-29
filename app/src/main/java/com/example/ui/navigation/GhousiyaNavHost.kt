@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
@@ -294,13 +295,6 @@ private fun GhousiyaMainContent(
         onConsumeLaunchAction()
     }
 
-    LaunchedEffect(firebaseUser?.uid, pendingPostAuthRoute) {
-        if (firebaseUser != null && !pendingPostAuthRoute.isNullOrBlank()) {
-            navController.navigate(pendingPostAuthRoute)
-            onConsumePendingRoute()
-        }
-    }
-
     val localPrefs by vm.localPrefs.collectAsStateWithLifecycle()
     val userProfileState by vm.userProfile.collectAsStateWithLifecycle()
     val areasState by vm.areas.collectAsStateWithLifecycle()
@@ -334,8 +328,42 @@ private fun GhousiyaMainContent(
     val communitiesState by vm.communities.collectAsStateWithLifecycle()
     val communityGroupsState by vm.communityGroups.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadAnnouncementCount.collectAsStateWithLifecycle()
+    val userProfile = (userProfileState as? UiState.Success)?.data
     val isAccountSuspended = firebaseUser != null &&
-        ((userProfileState as? UiState.Success)?.data?.status?.let { it != "active" } == true)
+        (userProfile?.status?.let { it != "active" } == true)
+    val isSuperAdmin = remember(firebaseUser, userProfile?.role) {
+        firebaseUser != null && (
+            (firebaseUser.email?.equals("ghousiyaonlineofficial@gmail.com", ignoreCase = true) == true &&
+                firebaseUser.isEmailVerified) ||
+                userProfile?.role == "super_admin"
+            )
+    }
+
+    LaunchedEffect(firebaseUser?.uid, pendingPostAuthRoute, featureControls) {
+        if (firebaseUser != null && !pendingPostAuthRoute.isNullOrBlank()) {
+            val blocked = when {
+                pendingPostAuthRoute == Routes.SUBMIT_MASJID ->
+                    !featureControls.enableMasjidSubmission || featureControls.maintenanceMode
+                pendingPostAuthRoute.startsWith("submit_timing/") ->
+                    !featureControls.enableTimingRequests || featureControls.maintenanceMode
+                pendingPostAuthRoute == Routes.COMMUNITY ->
+                    !featureControls.enableCommunity
+                pendingPostAuthRoute == Routes.MY_REQUESTS ->
+                    !featureControls.enableMasjidSubmission && !featureControls.enableTimingRequests
+                else -> false
+            }
+            if (blocked) {
+                Toast.makeText(
+                    hostContext,
+                    if (localPrefs.language == "ur") "یہ سہولت فی الحال بند ہے" else "This feature is currently paused",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                navController.navigate(pendingPostAuthRoute)
+            }
+            onConsumePendingRoute()
+        }
+    }
 
     val toggleLanguage = {
         vm.setLanguage(if (localPrefs.language == "ur") "en" else "ur")
@@ -418,8 +446,10 @@ private fun GhousiyaMainContent(
                         onOpenPrayerTimings = {
                             if (localPrefs.selectedMasjidId.isNotBlank()) {
                                 navController.navigate(Routes.masjidDetail(localPrefs.selectedMasjidId))
-                            } else {
+                            } else if (featureControls.enableMasjidDirectory) {
                                 navigateToTab(Routes.MASJIDS)
+                            } else {
+                                navController.navigate(Routes.NOTIFICATIONS)
                             }
                         },
                         onOpenQibla = { navigateToTab(Routes.QIBLA) },
@@ -447,7 +477,6 @@ private fun GhousiyaMainContent(
 
                 composable(Routes.COMMUNITY) {
                     LaunchedEffect(Unit) { vm.trackFeatureEvent("communityViews") }
-                    val userProfile = (userProfileState as? UiState.Success)?.data
                     val senderName = userProfile?.displayName?.takeIf { it.isNotBlank() }
                         ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() }
                         ?: "Community Member"
@@ -459,6 +488,8 @@ private fun GhousiyaMainContent(
                         currentUserName = senderName,
                         currentUserPhotoUrl = senderPhoto,
                         isAccountSuspended = isAccountSuspended,
+                        isSuperAdmin = isSuperAdmin,
+                        maintenanceMode = featureControls.maintenanceMode,
                         observeMessages = { groupId -> vm.observeGroupMessages(groupId) },
                         onSendMessage = { comm, grp, name, photo, text, img ->
                             vm.sendCommunityMessage(comm, grp, name, photo, text, img)
@@ -481,7 +512,7 @@ private fun GhousiyaMainContent(
                     MasjidsScreen(
                         masjidsState = masjidsState,
                         areasState = areasState,
-                        allowSubmission = featureControls.enableMasjidSubmission,
+                        allowSubmission = featureControls.enableMasjidSubmission && !featureControls.maintenanceMode,
                         onSelectMasjid = { navController.navigate(Routes.masjidDetail(it.id)) },
                         onSubmitNewMasjid = {
                             if (firebaseUser != null) {
@@ -538,6 +569,7 @@ private fun GhousiyaMainContent(
                             branding = brandingSettings,
                             appUpdateSettings = appUpdateSettings,
                             allowShareDownload = featureControls.enableWebApkDownload,
+                            onTrackDownload = { isApk -> vm.trackFeatureEvent(if (isApk) "apkDownloads" else "playStoreClicks") },
                             onCheckForUpdates = { vm.reopenUpdatePrompt() },
                             onSignInClick = {
                                 onRequireLogin(
@@ -561,6 +593,7 @@ private fun GhousiyaMainContent(
                             branding = brandingSettings,
                             appUpdateSettings = appUpdateSettings,
                             allowShareDownload = featureControls.enableWebApkDownload,
+                            onTrackDownload = { isApk -> vm.trackFeatureEvent(if (isApk) "apkDownloads" else "playStoreClicks") },
                             onCheckForUpdates = { vm.reopenUpdatePrompt() },
                             onToggleLanguage = toggleLanguage,
                             onSaveProfile = { name, phone, areaId, areaName, lang, photoUrl, photoChanged ->
@@ -606,11 +639,16 @@ private fun GhousiyaMainContent(
                 }
 
                 composable(Routes.NOTIFICATIONS) {
+                    val selectedAreaId = userProfile?.areaId?.takeIf { it.isNotBlank() }
+                        ?: (masjidsState as? UiState.Success)?.data
+                            ?.firstOrNull { it.id == localPrefs.selectedMasjidId }
+                            ?.areaId
                     NotificationsSettingsScreen(
                         prefs = localPrefs,
                         globalSettings = globalNotif,
                         systemNotificationsState = systemNotificationsState,
                         enableMasjidDirectory = featureControls.enableMasjidDirectory,
+                        selectedAreaId = selectedAreaId,
                         onTogglePrayer = { p, enabled -> vm.setPrayerNotification(p, enabled) },
                         onToggleAnnouncements = { enabled -> vm.setAnnouncementsEnabled(enabled) },
                         onToggleRingtone = { enabled -> vm.setRingtoneEnabled(enabled) },
@@ -637,6 +675,7 @@ private fun GhousiyaMainContent(
                         areasState = areasState,
                         defaultSchedule = primaryDefaultSchedule,
                         isAccountSuspended = isAccountSuspended,
+                        isPaused = !featureControls.enableMasjidSubmission || featureControls.maintenanceMode,
                         onSubmit = { name, areaId, areaName, address, lat, lng, f, z, a, m, i, j, photoUrl ->
                             vm.submitNewMasjid(name, areaId, areaName, address, lat, lng, f, z, a, m, i, j, photoUrl)
                         },
@@ -659,7 +698,11 @@ private fun GhousiyaMainContent(
                             masjid = masjid,
                             isSelectedForNotifications = localPrefs.selectedMasjidId == masjid.id,
                             pendingRequestForMasjid = pendingReq,
-                            allowTimingRequests = featureControls.enableTimingRequests,
+                            allowTimingRequests = featureControls.enableTimingRequests && !featureControls.maintenanceMode,
+                            brandName = brandingSettings.appName?.takeIf { it.isNotBlank() } ?: strings.appTitle,
+                            logoUrl = brandingSettings.resolvedPosterLogoUrl(),
+                            webUrl = brandingSettings.resolvedPosterWebUrls().firstOrNull(),
+                            webDisplayUrl = brandingSettings.resolvedPosterWebDisplayUrl(),
                             onEnableNotifications = { vm.selectMasjidForNotifications(masjid) },
                             onRequestTimingChange = {
                                 if (firebaseUser != null) {
@@ -692,6 +735,7 @@ private fun GhousiyaMainContent(
                         SubmitTimingRequestScreen(
                             masjid = masjid,
                             isAccountSuspended = isAccountSuspended,
+                            isPaused = !featureControls.enableTimingRequests || featureControls.maintenanceMode,
                             onSubmit = { m, f, z, a, mg, i, j ->
                                 vm.submitTimingRequest(m, f, z, a, mg, i, j)
                             },
@@ -731,7 +775,8 @@ private fun GhousiyaMainContent(
                         sections = termsSections,
                         isUrdu = strings.isUrdu,
                         showNumbers = true,
-                        externalUrl = brandingSettings.termsUrl ?: brandingSettings.privacyUrl,
+                        externalUrl = brandingSettings.termsUrl?.takeIf { it.isNotBlank() }
+                            ?: brandingSettings.privacyUrl?.takeIf { it.isNotBlank() },
                         externalLabel = if (strings.isUrdu) "مکمل دستاویز کھولیں" else "Open Terms Document",
                         emptyMessage = if (strings.isUrdu) "شرائط و ضوابط جلد شائع کیے جائیں گے۔" else "Terms & Conditions will appear here once published.",
                         testTagPrefix = "terms",
@@ -794,6 +839,7 @@ private fun GhousiyaMainContent(
                 settings = appUpdateSettings,
                 branding = brandingSettings,
                 isUrdu = strings.isUrdu,
+                onTrackDownload = { isApk -> vm.trackFeatureEvent(if (isApk) "apkDownloads" else "playStoreClicks") },
                 onDismiss = { vm.dismissUpdatePrompt(appUpdateSettings.latestVersionCode) }
             )
         }

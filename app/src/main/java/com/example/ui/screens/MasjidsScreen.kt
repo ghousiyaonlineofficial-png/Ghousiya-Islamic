@@ -268,7 +268,10 @@ fun MasjidsScreen(
                         item {
                             FilterChip(
                                 selected = selectedAreaId == null,
-                                onClick = { selectedAreaId = null },
+                                onClick = {
+                                    selectedAreaId = null
+                                    mapCenterVersion++
+                                },
                                 label = { Text(if (strings.isUrdu) "تمام علاقے" else "All Areas") }
                             )
                         }
@@ -312,8 +315,32 @@ fun MasjidsScreen(
                     }
 
                     if (showMap) {
-                        val centerLat = userLat ?: filtered.firstOrNull()?.latitude ?: 24.8607
-                        val centerLng = userLng ?: filtered.firstOrNull()?.longitude ?: 67.0011
+                        val selectedArea = remember(areas, selectedAreaId) {
+                            areas.firstOrNull { it.id == selectedAreaId }
+                        }
+                        val validMasjid = remember(filtered) {
+                            filtered.firstOrNull { m ->
+                                m.latitude in -90.0..90.0 &&
+                                    m.longitude in -180.0..180.0 &&
+                                    (m.latitude != 0.0 || m.longitude != 0.0)
+                            }
+                        }
+                        val areaLat = selectedArea?.latitude?.takeIf {
+                            it in -90.0..90.0 && (it != 0.0 || selectedArea.longitude != 0.0)
+                        }
+                        val areaLng = selectedArea?.longitude?.takeIf {
+                            it in -180.0..180.0 && (selectedArea.latitude != 0.0 || it != 0.0)
+                        }
+                        val centerLat = if (selectedAreaId != null) {
+                            areaLat ?: validMasjid?.latitude ?: userLat ?: 24.8607
+                        } else {
+                            userLat ?: validMasjid?.latitude ?: 24.8607
+                        }
+                        val centerLng = if (selectedAreaId != null) {
+                            areaLng ?: validMasjid?.longitude ?: userLng ?: 67.0011
+                        } else {
+                            userLng ?: validMasjid?.longitude ?: 67.0011
+                        }
                         val areasToHighlight = remember(areas, selectedAreaId) {
                             if (selectedAreaId != null) areas.filter { it.id == selectedAreaId } else areas
                         }
@@ -330,7 +357,7 @@ fun MasjidsScreen(
                                 highlightedAreas = areasToHighlight,
                                 userLat = userLat,
                                 userLng = userLng,
-                                zoom = if (userLat != null) 14 else 12,
+                                zoom = if (selectedAreaId != null || userLat != null) 14 else 12,
                                 centerVersion = mapCenterVersion,
                                 modifier = Modifier.fillMaxSize(),
                                 onMasjidSelected = { id ->

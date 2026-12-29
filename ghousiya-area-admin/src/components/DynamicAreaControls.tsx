@@ -1,24 +1,41 @@
-import { FormEvent, useState } from "react";
+import { ChangeEvent, FormEvent, useState } from "react";
 import { addDoc, collection, doc, serverTimestamp, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Bell, BookOpenCheck, CheckSquare, Edit3, ExternalLink, Layers, Send, Sparkles, Square } from "lucide-react";
+import { Bell, BookOpenCheck, CheckSquare, Edit3, ExternalLink, ImagePlus, Layers, Megaphone, Send, Sparkles, Square, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type {
   AreaAdminProfile,
+  BrandingSettings,
   CustomPageRecord,
   IslamicLibraryItem,
   Language,
+  Masjid,
   SystemNotificationRecord,
 } from "../types";
+import { uploadImage } from "../utils/imageUpload";
+import { MasjidPosterModal } from "./MasjidPosterModal";
+
+const sanitizeNoticeImageUrl = (raw: string): string | null => {
+  const clean = raw.trim();
+  if (!clean) return null;
+  if (clean.startsWith("https://") || clean.startsWith("data:image/")) {
+    return clean.slice(0, 275000);
+  }
+  throw new Error("Poster/Image URL must start with https:// or be an uploaded image.");
+};
 
 export function AreaNoticesModule({
   profile,
   notices,
+  masjids = [],
+  branding,
   lang,
   onNotify,
 }: {
   profile: AreaAdminProfile;
   notices: SystemNotificationRecord[];
+  masjids?: Masjid[];
+  branding?: BrandingSettings;
   lang: Language;
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
@@ -27,6 +44,9 @@ export function AreaNoticesModule({
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [category, setCategory] = useState<"general" | "prayer" | "ramadan">("general");
+  const [imageUrl, setImageUrl] = useState("");
+  const [uploadingImg, setUploadingImg] = useState(false);
+  const [showPosterStudio, setShowPosterStudio] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const resetForm = () => {
@@ -34,6 +54,23 @@ export function AreaNoticesModule({
     setTitle("");
     setBody("");
     setCategory("general");
+    setImageUrl("");
+  };
+
+  const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingImg(true);
+    try {
+      const url = await uploadImage(file, 1080);
+      setImageUrl(url);
+      onNotify(isUr ? "پوسٹر تصویر اپ لوڈ ہو گئی۔" : "Notice image uploaded.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to upload image.", true);
+    } finally {
+      setUploadingImg(false);
+      e.target.value = "";
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -43,6 +80,13 @@ export function AreaNoticesModule({
     const cleanBody = body.trim().slice(0, 600);
     if (cleanTitle.length < 2 || cleanBody.length < 2) {
       onNotify("Title and message must be at least 2 characters.", true);
+      return;
+    }
+    let cleanImage: string | null = null;
+    try {
+      cleanImage = sanitizeNoticeImageUrl(imageUrl);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Invalid image URL.", true);
       return;
     }
     setBusy(true);
@@ -55,6 +99,7 @@ export function AreaNoticesModule({
           audience: "area",
           areaId: profile.areaId,
           areaName: profile.areaName,
+          imageUrl: cleanImage,
           deliveryStatus: editing.deliveryStatus || "published",
           updatedAt: serverTimestamp(),
         });
@@ -82,6 +127,7 @@ export function AreaNoticesModule({
               category,
               areaId: profile.areaId,
               areaName: profile.areaName,
+              imageUrl: cleanImage || null,
             });
             handled = true;
           } catch (err) {
@@ -96,6 +142,7 @@ export function AreaNoticesModule({
             category,
             areaId: profile.areaId,
             areaName: profile.areaName,
+            imageUrl: cleanImage,
             deliveryStatus: "published",
             sentBy: profile.userId,
             createdAt: serverTimestamp(),
@@ -148,12 +195,47 @@ export function AreaNoticesModule({
               </select>
             </div>
             <div className="field" style={{ gridColumn: "1 / -1" }}>
+              <label>{isUr ? "اعلان کا پوسٹر / تصویر (اختیاری)" : "Announcement Poster / Image (Optional)"}</label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  placeholder="https://... (or create a themed Masjid Aelan poster)"
+                  style={{ flex: 1, minWidth: 220 }}
+                />
+                <label className="btn btn-outline btn-sm" style={{ cursor: "pointer" }}>
+                  <ImagePlus size={15} /> {uploadingImg ? "Uploading..." : "Upload Image"}
+                  <input type="file" accept="image/*" hidden onChange={handleImageUpload} disabled={uploadingImg || busy} />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-gold btn-sm"
+                  onClick={() => setShowPosterStudio(true)}
+                  disabled={uploadingImg || busy}
+                >
+                  <Megaphone size={15} /> {isUr ? "مسجد اعلان پوسٹر بنائیں" : "Create Masjid Aelan Poster"}
+                </button>
+                {imageUrl && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setImageUrl("")}>
+                    <X size={14} /> Clear
+                  </button>
+                )}
+              </div>
+              {imageUrl && (imageUrl.startsWith("https://") || imageUrl.startsWith("data:image/")) && (
+                <img
+                  src={imageUrl}
+                  alt="Notice poster preview"
+                  style={{ marginTop: 8, maxHeight: 160, borderRadius: 10, objectFit: "contain", border: "1px solid var(--border)", background: "var(--emerald-950)" }}
+                />
+              )}
+            </div>
+            <div className="field" style={{ gridColumn: "1 / -1" }}>
               <label>{isUr ? "تفصیلی پیغام" : "Message Body"}</label>
               <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} maxLength={600} required />
             </div>
           </div>
           <div className="actions-row" style={{ marginTop: 14 }}>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" disabled={busy || uploadingImg}>
               <Send size={15} /> {busy ? "Sending..." : editing ? "Update Notice" : "Publish to Area Users"}
             </button>
             {editing && (
@@ -164,6 +246,24 @@ export function AreaNoticesModule({
           </div>
         </form>
       </div>
+
+      {showPosterStudio && (
+        <MasjidPosterModal
+          masjid={masjids[0] || null}
+          masjids={masjids}
+          branding={branding}
+          profile={profile}
+          initialMode="announcement"
+          onUsePosterImage={(payload) => {
+            setImageUrl(payload.imageUrl);
+            if (!title.trim()) setTitle(payload.title);
+            if (!body.trim()) setBody(payload.body);
+            setCategory(payload.category);
+          }}
+          onClose={() => setShowPosterStudio(false)}
+          onNotify={onNotify}
+        />
+      )}
 
       <div className="card">
         <h3>Area Notices History ({notices.length})</h3>
@@ -184,8 +284,19 @@ export function AreaNoticesModule({
                 {notices.map((n) => (
                   <tr key={n.id}>
                     <td>
-                      <strong>{n.title}</strong>
-                      <div style={{ color: "var(--muted)", fontSize: "0.84rem", marginTop: 2 }}>{n.body}</div>
+                      <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                        {n.imageUrl && (n.imageUrl.startsWith("https://") || n.imageUrl.startsWith("data:image/")) && (
+                          <img
+                            src={n.imageUrl}
+                            alt={n.title}
+                            style={{ width: 46, height: 56, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+                          />
+                        )}
+                        <div>
+                          <strong>{n.title}</strong>
+                          <div style={{ color: "var(--muted)", fontSize: "0.84rem", marginTop: 2 }}>{n.body}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <span className="pill pill-neutral">{n.category}</span>
@@ -201,6 +312,7 @@ export function AreaNoticesModule({
                           setTitle(n.title);
                           setBody(n.body);
                           setCategory(n.category || "general");
+                          setImageUrl(n.imageUrl || "");
                         }}
                       >
                         <Edit3 size={13} /> Edit

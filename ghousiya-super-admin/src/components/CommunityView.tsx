@@ -4,13 +4,14 @@ import {
   arrayRemove,
   arrayUnion,
   collection,
-  deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 import {
   ImagePlus,
@@ -122,18 +123,24 @@ export function CommunityView({
   }, [communities, selectedCommunity]);
 
   useEffect(() => {
-    if (selectedCommunity && communityGroups.length > 0 && !communityGroups.some((g) => g.id === selectedGroupId)) {
+    if (!selectedCommunity || communityGroups.length === 0) {
+      if (selectedGroupId !== null) setSelectedGroupId(null);
+      return;
+    }
+    if (!communityGroups.some((g) => g.id === selectedGroupId)) {
       setSelectedGroupId(communityGroups[0].id);
     }
   }, [selectedCommunity, communityGroups, selectedGroupId]);
 
+  const activeGroupId = selectedGroup?.id || null;
+
   // Listen to messages in the active group
   useEffect(() => {
-    if (!db || !selectedGroup) {
+    if (!db || !activeGroupId) {
       setMessages([]);
       return;
     }
-    const q = query(collection(db, "community_messages"), where("groupId", "==", selectedGroup.id));
+    const q = query(collection(db, "community_messages"), where("groupId", "==", activeGroupId));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -146,7 +153,7 @@ export function CommunityView({
       () => setMessages([])
     );
     return () => unsub();
-  }, [selectedGroup]);
+  }, [activeGroupId]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -274,16 +281,45 @@ export function CommunityView({
     }
   };
 
+  const deleteRefsInBatches = async (refs: ReturnType<typeof doc>[]) => {
+    if (!db || refs.length === 0) return;
+    for (let i = 0; i < refs.length; i += 400) {
+      const batch = writeBatch(db);
+      refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+      await batch.commit();
+    }
+  };
+
   const handleDeleteCommunity = async (comm: CommunityRecord) => {
     if (!db) return;
-    if (!window.confirm(`Delete community "${comm.name}"? Groups inside it will remain hidden if inactive.`)) return;
+    if (!window.confirm(`Delete community "${comm.name}" along with all its groups and messages?`)) return;
+    setBusy(true);
     try {
-      await deleteDoc(doc(db, "communities", comm.id));
-      await logAudit("DELETE_COMMUNITY", "communities", comm.id, `Deleted community "${comm.name}"`);
+      const [grpSnap, msgSnap] = await Promise.all([
+        getDocs(query(collection(db, "community_groups"), where("communityId", "==", comm.id))),
+        getDocs(query(collection(db, "community_messages"), where("communityId", "==", comm.id))),
+      ]);
+      const refs = [
+        ...msgSnap.docs.map((d) => d.ref),
+        ...grpSnap.docs.map((d) => d.ref),
+        doc(db, "communities", comm.id),
+      ];
+      await deleteRefsInBatches(refs);
+      await logAudit(
+        "DELETE_COMMUNITY",
+        "communities",
+        comm.id,
+        `Deleted community "${comm.name}" (${grpSnap.size} groups, ${msgSnap.size} messages)`
+      );
       if (selectedCommunityId === comm.id) setSelectedCommunityId(null);
-      onNotify("Community deleted.");
+      if (selectedGroupId && grpSnap.docs.some((d) => d.id === selectedGroupId)) {
+        setSelectedGroupId(null);
+      }
+      onNotify("Community and all its groups deleted.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to delete community", true);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -302,14 +338,44 @@ export function CommunityView({
 
   const handleDeleteGroup = async (g: CommunityGroupRecord) => {
     if (!db) return;
-    if (!window.confirm(`Delete group "${g.name}"?`)) return;
+    if (!window.confirm(`Delete group "${g.name}" and its messages?`)) return;
+    setBusy(true);
     try {
-      await deleteDoc(doc(db, "community_groups", g.id));
+      const msgSnap = await getDocs(query(collection(db, "community_messages"), where("groupId", "==", g.id)));
+      await deleteRefsInBatches([...msgSnap.docs.map((d) => d.ref), doc(db, "community_groups", g.id)]);
       await logAudit("DELETE_COMMUNITY_GROUP", "community_groups", g.id, `Deleted group "${g.name}"`);
       if (selectedGroupId === g.id) setSelectedGroupId(null);
       onNotify("Group deleted.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to delete group", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const orphanedGroups = useMemo(() => {
+    const activeIds = new Set(communities.map((c) => c.id));
+    return groups.filter((g) => !activeIds.has(g.communityId));
+  }, [communities, groups]);
+
+  const handleCleanupOrphanedGroups = async () => {
+    if (!db || orphanedGroups.length === 0) return;
+    const firestore = db;
+    setBusy(true);
+    try {
+      const msgSnaps = await Promise.all(
+        orphanedGroups.map((g) => getDocs(query(collection(firestore, "community_messages"), where("groupId", "==", g.id))))
+      );
+      const refs = [
+        ...msgSnaps.flatMap((snap) => snap.docs.map((d) => d.ref)),
+        ...orphanedGroups.map((g) => doc(firestore, "community_groups", g.id)),
+      ];
+      await deleteRefsInBatches(refs);
+      onNotify(`Cleaned up ${orphanedGroups.length} orphaned group(s).`);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to clean up orphaned groups", true);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -483,6 +549,29 @@ export function CommunityView({
           <Plus size={16} /> New Community
         </button>
       </div>
+
+      {orphanedGroups.length > 0 && (
+        <div
+          className="alert"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            background: "#FEF3C7",
+            color: "#92400E",
+            border: "1px solid #F59E0B",
+          }}
+        >
+          <span>
+            {orphanedGroups.length} leftover group(s) from deleted communities were found. They are hidden from users, and you can permanently delete them now.
+          </span>
+          <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={handleCleanupOrphanedGroups}>
+            <Trash2 size={13} /> Clean Up Orphaned Groups
+          </button>
+        </div>
+      )}
 
       {showNewCommunity && (
         <form onSubmit={handleCreateCommunity} className="card" style={{ padding: 18, display: "grid", gap: 12 }}>

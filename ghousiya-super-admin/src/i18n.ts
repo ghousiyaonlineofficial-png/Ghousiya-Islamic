@@ -26,6 +26,7 @@ export interface SuperStrings {
   navNotifications: string;
   navBanners: string;
   navCommunity: string;
+  navPersonalChat: string;
   navBranding: string;
   navQuran: string;
   navAudit: string;
@@ -119,6 +120,7 @@ export const SA_STRINGS: Record<Language, SuperStrings> = {
     navNotifications: "Notifications",
     navBanners: "Ad Banners",
     navCommunity: "Community",
+    navPersonalChat: "Personal Chat",
     navBranding: "Branding & Links",
     navQuran: "Arabic Quran",
     navAudit: "Audit Logs",
@@ -204,6 +206,7 @@ export const SA_STRINGS: Record<Language, SuperStrings> = {
     navNotifications: "نوٹیفکیشنز",
     navBanners: "لائیو بینرز",
     navCommunity: "کمیونٹی گروپس",
+    navPersonalChat: "پرسنل چیٹ",
     navBranding: "برینڈنگ اور لنکس",
     navQuran: "عربی قرآن مجید",
     navAudit: "آڈٹ لاگز",

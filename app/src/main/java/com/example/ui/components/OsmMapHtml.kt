@@ -3,8 +3,7 @@ package com.example.ui.components
 /**
  * Generates a self-contained, zero-CDN-dependency interactive Web Mercator slippy map
  * for Android WebView. Because it requires no external JS/CSS libraries (like unpkg.com),
- * it loads reliably on slow 3G/mobile networks and automatically fails over across
- * CARTO Voyager, OpenStreetMap, and Esri World Street tile servers.
+ * it loads reliably on slow 3G/mobile networks using OpenStreetMap tiles directly.
  */
 internal object OsmMapHtml {
 
@@ -104,26 +103,6 @@ internal object OsmMapHtml {
       cursor: pointer;
     }
     .zoom-btn + .zoom-btn { border-top: 1px solid rgba(10,77,60,0.18); }
-    .top-right-stack {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      z-index: 20;
-      display: flex;
-      gap: 6px;
-    }
-    .chip-btn {
-      background: rgba(255,255,255,0.95);
-      color: #0A4D3C;
-      border: 1px solid rgba(10,77,60,0.28);
-      border-radius: 99px;
-      padding: 6px 10px;
-      font-size: 11px;
-      font-weight: 700;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.14);
-      cursor: pointer;
-      white-space: nowrap;
-    }
     .map-fab-stack {
       position: absolute;
       bottom: 22px;
@@ -272,10 +251,6 @@ internal object OsmMapHtml {
       <button type="button" class="zoom-btn" onclick="changeZoom(-1)" aria-label="Zoom out">&minus;</button>
     </div>
 
-    <div class="top-right-stack">
-      <button type="button" id="layerBtn" class="chip-btn" onclick="cycleLayer()">Map: Clean</button>
-    </div>
-
     <div class="map-fab-stack" id="browseFabs">
       <button type="button" class="map-fab map-fab-light" onclick="locateUser()">&#9678; My GPS</button>
       <button type="button" class="map-fab" onclick="fitAll()">Fit All</button>
@@ -287,7 +262,7 @@ internal object OsmMapHtml {
       <span class="lg-item"><span class="lg-dot" style="background:#7c3aed"></span>Area</span>
       <span class="lg-item"><span class="lg-dot" style="background:#64748b"></span>Off</span>
     </div>
-    <div id="statusBar">&copy; OpenStreetMap &bull; CARTO</div>
+    <div id="statusBar">&copy; OpenStreetMap contributors</div>
 
     <div id="offlineBanner">
       <div id="offlineMsg">Map tiles slow or offline. You can still tap to pin location.</div>
@@ -307,36 +282,15 @@ internal object OsmMapHtml {
 
   <script>
     (function() {
-      var PROVIDERS = [
-        {
-          name: 'Clean',
-          credit: '&copy; CARTO &bull; OpenStreetMap',
-          url: function(z, x, y) {
-            var subs = ['a', 'b', 'c', 'd'];
-            return 'https://' + subs[(x + y) & 3] + '.basemaps.cartocdn.com/rastertiles/voyager/' + z + '/' + x + '/' + y + '.png';
-          },
-          maxZoom: 19
+      var OSM_PROVIDER = {
+        credit: '&copy; OpenStreetMap contributors',
+        url: function(z, x, y) {
+          return 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png';
         },
-        {
-          name: 'OSM',
-          credit: '&copy; OpenStreetMap contributors',
-          url: function(z, x, y) {
-            return 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png';
-          },
-          maxZoom: 19
-        },
-        {
-          name: 'Street',
-          credit: '&copy; Esri &bull; OpenStreetMap',
-          url: function(z, x, y) {
-            return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/' + z + '/' + y + '/' + x;
-          },
-          maxZoom: 18
-        }
-      ];
+        maxZoom: 19
+      };
 
       var TILE = 256;
-      var providerIdx = 0;
       var pickMode = $pickMode;
       var viewLat = $centerLat;
       var viewLng = $centerLng;
@@ -350,7 +304,6 @@ internal object OsmMapHtml {
       var hasAutoCenteredOnUser = false;
       var tileLoadOk = 0;
       var tileLoadFail = 0;
-      var autoSwitched = {};
       var popupMasjid = null;
       var tileCache = {};
 
@@ -360,7 +313,6 @@ internal object OsmMapHtml {
       var markersEl = document.getElementById('markers');
       var statusBar = document.getElementById('statusBar');
       var legendBar = document.getElementById('legendBar');
-      var layerBtn = document.getElementById('layerBtn');
       var offlineBanner = document.getElementById('offlineBanner');
       var popupEl = document.getElementById('popup');
       var browseFabs = document.getElementById('browseFabs');
@@ -432,7 +384,6 @@ internal object OsmMapHtml {
       function renderTiles() {
         var w = mapEl.clientWidth || 320;
         var h = mapEl.clientHeight || 240;
-        var prov = PROVIDERS[providerIdx];
         var maxTile = Math.pow(2, viewZoom);
         var centerW = latLngToWorld(viewLat, viewLng, viewZoom);
         var leftW = centerW.x - w / 2;
@@ -447,7 +398,7 @@ internal object OsmMapHtml {
         for (var ty = startY; ty <= endY; ty++) {
           for (var tx = startX; tx <= endX; tx++) {
             var wx = ((tx % maxTile) + maxTile) % maxTile;
-            var key = providerIdx + '_' + viewZoom + '_' + wx + '_' + ty + '_' + tx;
+            var key = viewZoom + '_' + wx + '_' + ty + '_' + tx;
             needed[key] = true;
             var img = tileCache[key];
             if (!img) {
@@ -465,28 +416,13 @@ internal object OsmMapHtml {
                   }
                 };
               })(img);
-              img.onerror = (function(el, pIdx) {
-                return function() {
-                  if (pIdx !== providerIdx) return;
-                  tileLoadFail++;
-                  if (tileLoadOk === 0 && tileLoadFail >= 3) {
-                    if (!autoSwitched[pIdx]) {
-                      autoSwitched[pIdx] = true;
-                      if (pIdx + 1 < PROVIDERS.length) {
-                        providerIdx = pIdx + 1;
-                        layerBtn.textContent = 'Map: ' + PROVIDERS[providerIdx].name;
-                        statusBar.innerHTML = PROVIDERS[providerIdx].credit;
-                        tileLoadFail = 0;
-                        clearTiles();
-                        renderTiles();
-                        return;
-                      }
-                    }
-                    offlineBanner.style.display = 'block';
-                  }
-                };
-              })(img, providerIdx);
-              img.src = prov.url(viewZoom, wx, ty);
+              img.onerror = function() {
+                tileLoadFail++;
+                if (tileLoadOk === 0 && tileLoadFail >= 3) {
+                  offlineBanner.style.display = 'block';
+                }
+              };
+              img.src = OSM_PROVIDER.url(viewZoom, wx, ty);
               tileCache[key] = img;
               tilesEl.appendChild(img);
             }
@@ -506,8 +442,7 @@ internal object OsmMapHtml {
           }
         }
 
-        layerBtn.textContent = 'Map: ' + prov.name;
-        statusBar.innerHTML = prov.credit;
+        statusBar.innerHTML = OSM_PROVIDER.credit;
       }
 
       function clearTiles() {
@@ -561,18 +496,34 @@ internal object OsmMapHtml {
           var a = areasData[aIdx];
           var style = getBoundaryStyle(a);
           var drawn = false;
+          function addGeo(geo, st) {
+            if (!geo || typeof geo !== 'object') return false;
+            if (geo.type === 'Feature') {
+              return addGeo(geo.geometry, st);
+            }
+            if (geo.type === 'FeatureCollection' && Array.isArray(geo.features)) {
+              var ok = false;
+              for (var f = 0; f < geo.features.length; f++) {
+                if (addGeo(geo.features[f], st)) ok = true;
+              }
+              return ok;
+            }
+            if (geo.type === 'Polygon' && geo.coordinates && geo.coordinates[0]) {
+              addRing(geo.coordinates[0], st);
+              return true;
+            }
+            if (geo.type === 'MultiPolygon' && geo.coordinates) {
+              for (var p = 0; p < geo.coordinates.length; p++) {
+                if (geo.coordinates[p][0]) addRing(geo.coordinates[p][0], st);
+              }
+              return true;
+            }
+            return false;
+          }
           if (a.boundaryGeoJson) {
             try {
-              var parsed = JSON.parse(a.boundaryGeoJson);
-              if (parsed.type === 'Polygon' && parsed.coordinates && parsed.coordinates[0]) {
-                addRing(parsed.coordinates[0], style);
-                drawn = true;
-              } else if (parsed.type === 'MultiPolygon' && parsed.coordinates) {
-                for (var p = 0; p < parsed.coordinates.length; p++) {
-                  if (parsed.coordinates[p][0]) addRing(parsed.coordinates[p][0], style);
-                }
-                drawn = true;
-              }
+              var parsed = typeof a.boundaryGeoJson === 'string' ? JSON.parse(a.boundaryGeoJson) : a.boundaryGeoJson;
+              drawn = addGeo(parsed, style);
             } catch (e) {}
           }
           if (!drawn && a.bounds) {
@@ -611,6 +562,7 @@ internal object OsmMapHtml {
         } else {
           for (var i = 0; i < markersData.length; i++) {
             (function(m) {
+              if (typeof m.lat !== 'number' || typeof m.lng !== 'number' || !isFinite(m.lat) || !isFinite(m.lng) || (m.lat === 0 && m.lng === 0)) return;
               var mp = latLngToScreen(m.lat, m.lng);
               var el = document.createElement('div');
               el.className = 'pin-marker';
@@ -669,7 +621,7 @@ internal object OsmMapHtml {
       };
 
       window.changeZoom = function(delta) {
-        var maxZ = PROVIDERS[providerIdx].maxZoom || 18;
+        var maxZ = OSM_PROVIDER.maxZoom || 19;
         var next = Math.max(3, Math.min(maxZ, viewZoom + delta));
         if (next !== viewZoom) {
           viewZoom = next;
@@ -678,18 +630,7 @@ internal object OsmMapHtml {
         }
       };
 
-      window.cycleLayer = function() {
-        providerIdx = (providerIdx + 1) % PROVIDERS.length;
-        autoSwitched = {};
-        tileLoadOk = 0;
-        tileLoadFail = 0;
-        offlineBanner.style.display = 'none';
-        clearTiles();
-        render();
-      };
-
       window.retryTiles = function() {
-        autoSwitched = {};
         tileLoadOk = 0;
         tileLoadFail = 0;
         offlineBanner.style.display = 'none';
@@ -711,9 +652,23 @@ internal object OsmMapHtml {
       window.fitAll = function() {
         var pts = [];
         for (var i = 0; i < markersData.length; i++) {
-          pts.push([markersData[i].lat, markersData[i].lng]);
+          var m = markersData[i];
+          if (typeof m.lat === 'number' && typeof m.lng === 'number' && isFinite(m.lat) && isFinite(m.lng) && (m.lat !== 0 || m.lng !== 0)) {
+            pts.push([m.lat, m.lng]);
+          }
         }
-        if (userLocData) pts.push([userLocData.lat, userLocData.lng]);
+        for (var aIdx = 0; aIdx < areasData.length; aIdx++) {
+          var ar = areasData[aIdx];
+          if (ar && ar.bounds && typeof ar.bounds.south === 'number' && typeof ar.bounds.north === 'number' && typeof ar.bounds.west === 'number' && typeof ar.bounds.east === 'number') {
+            pts.push([ar.bounds.south, ar.bounds.west]);
+            pts.push([ar.bounds.north, ar.bounds.east]);
+          } else if (ar && typeof ar.lat === 'number' && typeof ar.lng === 'number' && isFinite(ar.lat) && isFinite(ar.lng) && (ar.lat !== 0 || ar.lng !== 0)) {
+            pts.push([ar.lat, ar.lng]);
+          }
+        }
+        if (userLocData && typeof userLocData.lat === 'number' && typeof userLocData.lng === 'number') {
+          pts.push([userLocData.lat, userLocData.lng]);
+        }
         if (!pts.length) return;
         var minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
         for (var j = 0; j < pts.length; j++) {
@@ -753,6 +708,7 @@ internal object OsmMapHtml {
           if (cVersion !== lastCenterVersion) {
             lastCenterVersion = cVersion;
             if (cVersion > 0) {
+              hasAutoCenteredOnUser = true;
               viewLat = cLat;
               viewLng = cLng;
               viewZoom = zoomLvl || 13;

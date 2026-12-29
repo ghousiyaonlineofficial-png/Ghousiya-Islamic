@@ -107,6 +107,8 @@ fun CommunityScreen(
     currentUserName: String,
     currentUserPhotoUrl: String?,
     isAccountSuspended: Boolean = false,
+    isSuperAdmin: Boolean = false,
+    maintenanceMode: Boolean = false,
     observeMessages: (String) -> Flow<List<CommunityMessage>>,
     onSendMessage: suspend (Community, CommunityGroup, String, String?, String, String?) -> Result<Unit>,
     onTogglePin: suspend (String, Boolean) -> Result<Unit>,
@@ -129,6 +131,12 @@ fun CommunityScreen(
     val activeGroup = groups.firstOrNull { it.id == activeGroupId }
     val activeCommunity = activeGroup?.let { g -> communities.firstOrNull { it.id == g.communityId } }
 
+    LaunchedEffect(activeGroupId, activeGroup, activeCommunity) {
+        if (activeGroupId != null && (activeGroup == null || activeCommunity == null)) {
+            activeGroupId = null
+        }
+    }
+
     if (activeGroup != null && activeCommunity != null) {
         BackHandler { activeGroupId = null }
         CommunityChatView(
@@ -138,6 +146,8 @@ fun CommunityScreen(
             currentUserName = currentUserName,
             currentUserPhotoUrl = currentUserPhotoUrl,
             isAccountSuspended = isAccountSuspended,
+            isSuperAdmin = isSuperAdmin,
+            maintenanceMode = maintenanceMode,
             isUrdu = isUrdu,
             observeMessages = observeMessages,
             onSendMessage = onSendMessage,
@@ -253,7 +263,7 @@ fun CommunityScreen(
                     ) {
                         items(items = communities, key = { it.id }) { community ->
                             val commGroups = groups.filter { it.communityId == community.id }
-                            val isCommAdmin = !currentUserId.isNullOrBlank() && currentUserId in community.adminUids
+                            val isCommAdmin = isSuperAdmin || (!currentUserId.isNullOrBlank() && currentUserId in community.adminUids)
                             val isExpanded = selectedCommunityId == null || selectedCommunityId == community.id
 
                             Surface(
@@ -347,7 +357,7 @@ fun CommunityScreen(
                                                 )
                                             }
                                         }
-                                        if (isCommAdmin && !isAccountSuspended) {
+                                        if (isCommAdmin && !isAccountSuspended && (!maintenanceMode || isSuperAdmin)) {
                                             IconButton(
                                                 onClick = { createGroupTarget = community },
                                                 modifier = Modifier.testTag("community_add_group_button")
@@ -513,6 +523,8 @@ private fun CommunityChatView(
     currentUserName: String,
     currentUserPhotoUrl: String?,
     isAccountSuspended: Boolean = false,
+    isSuperAdmin: Boolean = false,
+    maintenanceMode: Boolean = false,
     isUrdu: Boolean,
     observeMessages: (String) -> Flow<List<CommunityMessage>>,
     onSendMessage: suspend (Community, CommunityGroup, String, String?, String, String?) -> Result<Unit>,
@@ -527,8 +539,8 @@ private fun CommunityChatView(
     val messages by remember(group.id) { observeMessages(group.id) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val listState = rememberLazyListState()
 
-    val isAdmin = !currentUserId.isNullOrBlank() &&
-        (currentUserId in community.adminUids || currentUserId in group.adminUids)
+    val isAdmin = isSuperAdmin || (!currentUserId.isNullOrBlank() &&
+        (currentUserId in community.adminUids || currentUserId in group.adminUids))
     val canPost = isAdmin || (!group.adminsOnly && group.groupType == "chat")
 
     var text by remember { mutableStateOf("") }
@@ -834,6 +846,26 @@ private fun CommunityChatView(
                     ) {
                         Text(if (isUrdu) "لاگ ان" else "Sign In")
                     }
+                }
+            }
+        } else if (maintenanceMode && !isSuperAdmin) {
+            Surface(color = Color(0xFFFEE2E2), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFF991B1B), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isUrdu) "مینٹیننس کی وجہ سے کمیونٹی چیٹ عارضی طور پر بند ہے۔"
+                        else "Community messaging is paused during maintenance.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF991B1B),
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         } else if (isAccountSuspended) {

@@ -329,11 +329,12 @@ export function DefaultsManagerView({
 
   const handleSeedDefaultZikrs = async () => {
     if (!db) return;
+    const firestore = db;
     setZikrBusy(true);
     try {
-      const batch = writeBatch(db);
+      const batch = writeBatch(firestore);
       STARTER_ZIKRS.forEach((z, idx) => {
-        const ref = doc(collection(db as any, "tasbeeh_zikrs"));
+        const ref = doc(collection(firestore, "tasbeeh_zikrs"));
         batch.set(ref, {
           ...z,
           order: idx + 1,

@@ -7,7 +7,7 @@ import {
   signOut,
   User,
 } from "firebase/auth";
-import { collection, doc, getDocs, limit, onSnapshot, orderBy, query } from "firebase/firestore";
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
   ArrowUpCircle,
@@ -30,6 +30,7 @@ import {
   MapPin,
   Megaphone,
   Menu,
+  MessageCircle,
   MessageSquare,
   Palette,
   Shield,
@@ -49,6 +50,7 @@ import { AreaAdminsView } from "./components/AreaAdminsView";
 import { AreasView } from "./components/AreasView";
 import { BannersView } from "./components/BannersView";
 import { BrandingView } from "./components/BrandingView";
+import { AdminPersonalChatView } from "./components/AdminPersonalChatView";
 import { CommunityView } from "./components/CommunityView";
 import { DefaultsManagerView } from "./components/DefaultsManagerView";
 import { FeatureBuilderView } from "./components/FeatureBuilderView";
@@ -62,6 +64,8 @@ import { UsersView } from "./components/UsersView";
 import { applyCachedBrowserIcons, cacheAndApplyBrowserIcons, resolveWebAppIcon } from "./utils/brandIcons";
 import { applyThemeTemplate, resolvePanelThemeId } from "./utils/themeTemplates";
 import type {
+  AdminChatContact,
+  AdminDirectThread,
   AppUpdateSettings,
   AreaAdminRecord,
   AreaItem,
@@ -134,6 +138,8 @@ export default function App() {
   const [banners, setBanners] = useState<LiveBannerRecord[]>([]);
   const [communities, setCommunities] = useState<CommunityRecord[]>([]);
   const [communityGroups, setCommunityGroups] = useState<CommunityGroupRecord[]>([]);
+  const [adminChatContacts, setAdminChatContacts] = useState<AdminChatContact[]>([]);
+  const [adminDirectThreads, setAdminDirectThreads] = useState<AdminDirectThread[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [analyticsDocs, setAnalyticsDocs] = useState<PlatformAnalyticsRecord[]>([]);
   const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
@@ -380,9 +386,77 @@ export default function App() {
       onSnapshot(doc(db, "app_settings", "feature_controls"), (snap) => {
         setFeatureControls(snap.exists() ? (snap.data() as FeatureControlsSettings) : {});
       }),
+      onSnapshot(collection(db, "admin_chat_contacts"), (s) => {
+        setAdminChatContacts(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminChatContact, "id">) })));
+      }, () => setAdminChatContacts([])),
+      onSnapshot(
+        query(collection(db, "admin_direct_threads"), where("participantUids", "array-contains", user.uid)),
+        (s) => {
+          setAdminDirectThreads(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminDirectThread, "id">) })));
+        },
+        () => setAdminDirectThreads([])
+      ),
     ];
     return () => unsubs.forEach((u) => u());
   }, [user]);
+
+  // Keep Super Admin's own contact record and active admin directory synced in admin_chat_contacts
+  useEffect(() => {
+    if (!db || !user) return;
+    const myDisplay = (user.displayName?.trim() || "Super Admin").slice(0, 80);
+    setDoc(
+      doc(db, "admin_chat_contacts", user.uid),
+      {
+        userId: user.uid,
+        displayName: myDisplay,
+        email: (user.email || SUPER_ADMIN_EMAIL).slice(0, 160),
+        role: "super_admin",
+        areaId: null,
+        areaName: "Super Admin",
+        active: true,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
+    if (!db || !user) return;
+    const existingByUid = new Map(adminChatContacts.map((c) => [c.userId, c]));
+    areaAdmins.forEach((a) => {
+      const uid = a.userId || a.id;
+      if (!uid) return;
+      const shouldBeActive = a.status === "active" && a.activated === true && a.superAdminApproved === true;
+      const prev = existingByUid.get(uid);
+      if (!prev || prev.active !== shouldBeActive || prev.displayName !== (a.displayName || a.email || "Area Admin") || prev.areaName !== (a.areaName || null)) {
+        if (shouldBeActive || prev) {
+          setDoc(
+            doc(db!, "admin_chat_contacts", uid),
+            {
+              userId: uid,
+              displayName: (a.displayName || a.email || "Area Admin").slice(0, 80),
+              email: a.email ? a.email.slice(0, 160) : null,
+              role: "area_admin",
+              areaId: a.areaId || null,
+              areaName: a.areaName || null,
+              active: shouldBeActive,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
+      }
+    });
+  }, [user, areaAdmins, adminChatContacts.length]);
+
+  const unreadPersonalChats = useMemo(() => {
+    if (!user) return 0;
+    return adminDirectThreads.filter((th) => {
+      const lastSec = th.lastMessageAt?.seconds ?? 0;
+      const myReadSec = th.lastReadAt?.[user.uid]?.seconds ?? 0;
+      return Boolean(th.lastMessageSenderUid) && th.lastMessageSenderUid !== user.uid && lastSec > myReadSec;
+    }).length;
+  }, [adminDirectThreads, user]);
 
   const primaryDefaultSchedule = useMemo(
     () =>
@@ -561,6 +635,7 @@ export default function App() {
     { id: "notifications", label: t.navNotifications, icon: <Bell size={18} /> },
     { id: "banners", label: t.navBanners, icon: <Megaphone size={18} /> },
     { id: "community", label: t.navCommunity, icon: <MessageSquare size={18} /> },
+    { id: "personal_chat", label: t.navPersonalChat, icon: <MessageCircle size={18} />, badge: unreadPersonalChats },
     { id: "quran", label: t.navQuran, icon: <BookOpenCheck size={18} /> },
     { id: "duas", label: lang === "ur" ? "مسنون دعائیں" : "Masnoon Duain", icon: <Heart size={18} /> },
     { id: "defaults", label: lang === "ur" ? "ڈیفالٹ (نماز و تسبیح)" : "Defaults (Namaz & Zikr)", icon: <SlidersHorizontal size={18} /> },
@@ -816,6 +891,7 @@ export default function App() {
             <MasjidsView
               masjids={masjids}
               areas={areas}
+              branding={branding}
               defaultSchedule={primaryDefaultSchedule}
               actorUid={user.uid}
               actorEmail={user.email || SUPER_ADMIN_EMAIL}
@@ -845,7 +921,17 @@ export default function App() {
           )}
 
           {tab === "notifications" && (
-            <NotificationsView notifications={notifSettings} sentList={sentNotifications} areas={areas} actorUid={user.uid} actorEmail={user.email || SUPER_ADMIN_EMAIL} onNotify={notify} t={t} />
+            <NotificationsView
+              notifications={notifSettings}
+              sentList={sentNotifications}
+              areas={areas}
+              masjids={masjids}
+              branding={branding}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+              t={t}
+            />
           )}
 
           {tab === "banners" && (
@@ -860,6 +946,20 @@ export default function App() {
               areaAdmins={areaAdmins}
               actorUid={user.uid}
               actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === "personal_chat" && (
+            <AdminPersonalChatView
+              actorUid={user.uid}
+              actorName={user.displayName?.trim() || "Super Admin"}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              superAdmins={superAdmins}
+              areaAdmins={areaAdmins}
+              contacts={adminChatContacts}
+              threads={adminDirectThreads}
+              lang={lang}
               onNotify={notify}
             />
           )}

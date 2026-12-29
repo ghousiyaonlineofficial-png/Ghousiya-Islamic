@@ -309,17 +309,23 @@ export function NewMasjidsModule({
                     </td>
                     <td>{s.address}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
-                      <a
-                        className="map-link"
-                        href={`https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <ExternalLink size={13} /> {t.viewOnMap}
-                      </a>
-                      <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
-                        {s.latitude.toFixed(4)}, {s.longitude.toFixed(4)}
-                      </div>
+                      {Number.isFinite(s.latitude) && Number.isFinite(s.longitude) && (s.latitude !== 0 || s.longitude !== 0) ? (
+                        <>
+                          <a
+                            className="map-link"
+                            href={`https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <ExternalLink size={13} /> {t.viewOnMap}
+                          </a>
+                          <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
+                            {s.latitude.toFixed(4)}, {s.longitude.toFixed(4)}
+                          </div>
+                        </>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: "0.8rem" }}>No coordinates</span>
+                      )}
                     </td>
                     <td style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
                       <div>{s.userId ? `${s.userId.slice(0, 10)}…` : "—"}</div>

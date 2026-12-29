@@ -34,6 +34,7 @@ export interface Strings {
   navAreaInfo: string;
   navReports: string;
   navActivity: string;
+  navPersonalChat: string;
   menuLabel: string;
   // Dashboard stats
   assignedArea: string;
@@ -174,6 +175,7 @@ export const STRINGS: Record<Language, Strings> = {
     navAreaInfo: "Area Information",
     navReports: "Reports",
     navActivity: "Activity History",
+    navPersonalChat: "Personal Chat",
     menuLabel: "Menu",
     assignedArea: "Assigned Area",
     totalMasjids: "Total Area Masjids",
@@ -303,6 +305,7 @@ export const STRINGS: Record<Language, Strings> = {
     navAreaInfo: "علاقے کی معلومات",
     navReports: "رپورٹس",
     navActivity: "سرگرمی کی تاریخ",
+    navPersonalChat: "پرسنل چیٹ",
     menuLabel: "مینو",
     assignedArea: "مختص علاقہ",
     totalMasjids: "کل مساجد",

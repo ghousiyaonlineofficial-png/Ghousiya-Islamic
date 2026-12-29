@@ -39,8 +39,35 @@ export const THEME_TEMPLATES: ThemeTemplate[] = [
   { id: "plum_pearl", nameEn: "Imperial Plum & Pearl", nameUr: "شاہی پلم اور پرل", vars: { emerald950: "#28112d", emerald900: "#3d1b45", emerald800: "#572863", emerald700: "#753985", emerald100: "#f1e6f4", emerald50: "#f8f2fa", gold600: "#a5646f", gold500: "#cf8692", gold400: "#e3aab3", gold300: "#efcbd1", gold100: "#fbf0f2", surface: "#ffffff", bg: "#f7f4f8", text: "#241128", muted: "#624b69", border: "#e1d5e6", radius: "18px", shadow: "0 6px 22px rgba(61, 27, 69, 0.09)" } },
 ];
 
+export const DEFAULT_THEME_ID = "emerald_gold";
+
+export function getThemeTemplate(id?: string | null): ThemeTemplate {
+  return THEME_TEMPLATES.find((t) => t.id === id) || THEME_TEMPLATES[0];
+}
+
+export function resolvePanelThemeId(
+  branding: {
+    themeTemplateId?: string | null;
+    superAdminThemeId?: string | null;
+    areaAdminThemeId?: string | null;
+    webAppThemeId?: string | null;
+    androidThemeId?: string | null;
+  },
+  panel: "super_admin" | "area_admin" | "web_app" | "android"
+): string {
+  const override =
+    panel === "super_admin"
+      ? branding.superAdminThemeId
+      : panel === "area_admin"
+        ? branding.areaAdminThemeId
+        : panel === "web_app"
+          ? branding.webAppThemeId
+          : branding.androidThemeId;
+  return getThemeTemplate(override || branding.themeTemplateId).id;
+}
+
 export function applyThemeTemplate(id?: string | null): ThemeTemplate {
-  const tpl = THEME_TEMPLATES.find((t) => t.id === id) || THEME_TEMPLATES[0];
+  const tpl = getThemeTemplate(id);
   const root = document.documentElement;
   const v = tpl.vars;
   root.setAttribute("data-theme-template", tpl.id);
@@ -64,3 +91,4 @@ export function applyThemeTemplate(id?: string | null): ThemeTemplate {
   root.style.setProperty("--shadow", v.shadow);
   return tpl;
 }
+

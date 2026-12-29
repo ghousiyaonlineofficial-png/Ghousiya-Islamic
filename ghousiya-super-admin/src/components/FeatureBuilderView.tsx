@@ -779,10 +779,10 @@ export function FeatureBuilderView({
                           Requires Area Admin Control grant
                         </div>
                       )}
-                      {p.actionUrl && (
+                      {p.actionUrl && p.actionUrl.trim().startsWith("https://") && (
                         <div style={{ fontSize: "0.75rem", marginTop: 4 }}>
                           <ExternalLink size={11} style={{ marginRight: 4 }} />
-                          <a href={p.actionUrl} target="_blank" rel="noreferrer">Link</a>
+                          <a href={p.actionUrl.trim()} target="_blank" rel="noopener noreferrer">Link</a>
                         </div>
                       )}
                     </td>

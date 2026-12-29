@@ -47,6 +47,7 @@ export function QuranTab({
   const [ayahs, setAyahs] = useState<AyahItem[]>([]);
   const [loadingSurahs, setLoadingSurahs] = useState(false);
   const [loadingAyahs, setLoadingAyahs] = useState(false);
+  const [pendingScrollAyah, setPendingScrollAyah] = useState<number | null>(null);
   const [readerError, setReaderError] = useState<string | null>(null);
   const [fontSize, setFontSize] = useState<number>(26);
   const [bookmark, setBookmark] = useState<{ surahNumber: number; surahName: string; ayah: number } | null>(() => {
@@ -89,8 +90,18 @@ export function QuranTab({
     };
   }, [section, surahs.length]);
 
-  const openSurah = async (surah: SurahSummary) => {
+  useEffect(() => {
+    if (loadingAyahs || pendingScrollAyah == null || ayahs.length === 0) return;
+    const targetEl = document.getElementById(`ayah-${pendingScrollAyah}`);
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      setPendingScrollAyah(null);
+    }
+  }, [loadingAyahs, ayahs, pendingScrollAyah]);
+
+  const openSurah = async (surah: SurahSummary, targetAyah?: number) => {
     setSelectedSurah(surah);
+    setPendingScrollAyah(targetAyah && targetAyah > 1 ? targetAyah : null);
     setReaderError(null);
     const cacheKey = `ghousiya_web_surah_${surah.number}`;
     try {
@@ -148,7 +159,7 @@ export function QuranTab({
   }, [libraryItems, driveFilter, driveSearch]);
 
   const filteredSurahs = useMemo(() => {
-    const q = surahSearch.trim().toLowerCase();
+    const q = surahSearch.trim().replace(/^#/, "").toLowerCase();
     if (!q) return surahs;
     return surahs.filter(
       (s) =>
@@ -240,6 +251,7 @@ export function QuranTab({
                   return (
                     <div
                       key={ayah.number}
+                      id={`ayah-${ayah.numberInSurah}`}
                       style={{
                         padding: "14px 16px",
                         borderRadius: 12,
@@ -300,7 +312,7 @@ export function QuranTab({
                   className="btn btn-emerald btn-sm"
                   onClick={() => {
                     const match = surahs.find((s) => s.number === bookmark.surahNumber);
-                    if (match) void openSurah(match);
+                    if (match) void openSurah(match, bookmark.ayah);
                   }}
                 >
                   {ur ? "تلاوت جاری رکھیں" : "Resume"}
@@ -332,7 +344,7 @@ export function QuranTab({
                     key={s.number}
                     type="button"
                     className="card"
-                    onClick={() => void openSurah(s)}
+                    onClick={() => void openSurah(s, bookmark?.surahNumber === s.number ? bookmark.ayah : undefined)}
                     style={{ textAlign: "left", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}
                   >
                     <div>

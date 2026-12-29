@@ -181,6 +181,10 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   const pickMarkerRef = useRef<any>(null);
   const lastFitKeyRef = useRef<string | undefined>(undefined);
   const onBoundaryChangeRef = useRef(onBoundaryChange);
+  const onLocationPickedRef = useRef(onLocationPicked);
+  const onMarkerClickRef = useRef(onMarkerClick);
+  const onBoundaryClickRef = useRef(onBoundaryClick);
+  const onNotifyRef = useRef(onNotify);
   const isHydratingDrawRef = useRef(false);
   const isDrawingRef = useRef(false);
 
@@ -189,11 +193,28 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
   }, [onBoundaryChange]);
 
   useEffect(() => {
+    onLocationPickedRef.current = onLocationPicked;
+  }, [onLocationPicked]);
+
+  useEffect(() => {
+    onMarkerClickRef.current = onMarkerClick;
+  }, [onMarkerClick]);
+
+  useEffect(() => {
+    onBoundaryClickRef.current = onBoundaryClick;
+  }, [onBoundaryClick]);
+
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
+
+  useEffect(() => {
     if (!containerRef.current || typeof L === "undefined") return;
 
     if (!mapInstanceRef.current) {
-      const initialLat = pickedLat || centerLat;
-      const initialLng = pickedLng || centerLng;
+      const hasValidPicked = typeof pickedLat === "number" && Number.isFinite(pickedLat) && typeof pickedLng === "number" && Number.isFinite(pickedLng) && (pickedLat !== 0 || pickedLng !== 0);
+      const initialLat = hasValidPicked ? pickedLat : centerLat;
+      const initialLng = hasValidPicked ? pickedLng : centerLng;
 
       const map = L.map(containerRef.current, {
         center: [initialLat, initialLng],
@@ -206,14 +227,6 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         attribution: "© OpenStreetMap contributors",
       });
 
-      const cartoVoyager = L.tileLayer(
-        "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-        {
-          maxZoom: 19,
-          attribution: "© CARTO, © OpenStreetMap",
-        }
-      );
-
       osmLayer.addTo(map);
 
       const districtGroup = L.layerGroup().addTo(map);
@@ -222,20 +235,19 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
       const markerGroup = L.layerGroup().addTo(map);
       const drawGroup = new L.FeatureGroup().addTo(map);
 
-      const baseMaps = {
-        "OpenStreetMap Standard": osmLayer,
-        "Carto Voyager": cartoVoyager,
-      };
-      const overlays =
-        mode === "overview"
-          ? {
+      if (mode === "overview") {
+        L.control
+          .layers(
+            {},
+            {
               Districts: districtGroup,
               Towns: townGroup,
               "Custom Areas": areaGroup,
               Markers: markerGroup,
             }
-          : undefined;
-      L.control.layers(baseMaps, overlays).addTo(map);
+          )
+          .addTo(map);
+      }
 
       districtGroupRef.current = districtGroup;
       townGroupRef.current = townGroup;
@@ -251,7 +263,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
         pMarker.on("dragend", (e: any) => {
           const pos = e.target.getLatLng();
-          onLocationPicked?.(
+          onLocationPickedRef.current?.(
             parseFloat(pos.lat.toFixed(6)),
             parseFloat(pos.lng.toFixed(6))
           );
@@ -262,27 +274,10 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
           const lat = parseFloat(e.latlng.lat.toFixed(6));
           const lng = parseFloat(e.latlng.lng.toFixed(6));
           pMarker.setLatLng([lat, lng]);
-          onLocationPicked?.(lat, lng);
+          onLocationPickedRef.current?.(lat, lng);
         });
 
         pickMarkerRef.current = pMarker;
-
-        const isDefaultCoords =
-          Math.abs(initialLat - 24.8607) < 0.001 &&
-          Math.abs(initialLng - 67.0011) < 0.001;
-        if (isDefaultCoords && areaBoundaries.length === 0 && navigator.geolocation) {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => {
-              const lat = parseFloat(pos.coords.latitude.toFixed(6));
-              const lng = parseFloat(pos.coords.longitude.toFixed(6));
-              pMarker.setLatLng([lat, lng]);
-              map.setView([lat, lng], 14);
-              onLocationPicked?.(lat, lng);
-            },
-            () => {},
-            { enableHighAccuracy: true, timeout: 7000 }
-          );
-        }
 
         // Bind Leaflet Draw events when available
         if (L.Draw && L.Draw.Event) {
@@ -309,7 +304,21 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
       }
     }
 
-    return () => {};
+    return () => {
+      if (mapInstanceRef.current) {
+        try {
+          mapInstanceRef.current.remove();
+        } catch {}
+        mapInstanceRef.current = null;
+        markerGroupRef.current = null;
+        districtGroupRef.current = null;
+        townGroupRef.current = null;
+        areaGroupRef.current = null;
+        drawGroupRef.current = null;
+        drawControlRef.current = null;
+        pickMarkerRef.current = null;
+      }
+    };
   }, []);
 
   // Dynamically toggle Leaflet Draw toolbar in pick mode
@@ -372,8 +381,12 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
       drawGroup.clearLayers();
       if (enableDraw && drawnGeoJson) {
         const parsed = JSON.parse(drawnGeoJson);
-        if (parsed && (parsed.type === "Polygon" || parsed.type === "MultiPolygon")) {
-          const geo = L.geoJSON(parsed, {
+        const targetGeo =
+          parsed?.type === "Feature" ? parsed.geometry :
+          parsed?.type === "FeatureCollection" ? parsed :
+          parsed;
+        if (targetGeo && (targetGeo.type === "Polygon" || targetGeo.type === "MultiPolygon" || targetGeo.type === "FeatureCollection")) {
+          const geo = L.geoJSON(targetGeo, {
             style: {
               color: "#d97706",
               weight: 3,
@@ -381,7 +394,13 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
               fillOpacity: 0.22,
             },
           });
-          geo.eachLayer((layer: any) => drawGroup.addLayer(layer));
+          geo.eachLayer((layer: any) => {
+            if (typeof layer.getLatLngs === "function") {
+              drawGroup.addLayer(layer);
+            } else if (typeof layer.eachLayer === "function") {
+              layer.eachLayer((sub: any) => drawGroup.addLayer(sub));
+            }
+          });
         }
       }
     } catch {
@@ -393,7 +412,13 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
   // Sync pick mode marker position
   useEffect(() => {
-    if (mode === "pick" && pickMarkerRef.current && pickedLat && pickedLng) {
+    const hasValid =
+      typeof pickedLat === "number" &&
+      Number.isFinite(pickedLat) &&
+      typeof pickedLng === "number" &&
+      Number.isFinite(pickedLng) &&
+      (pickedLat !== 0 || pickedLng !== 0);
+    if (mode === "pick" && pickMarkerRef.current && hasValid) {
       pickMarkerRef.current.setLatLng([pickedLat, pickedLng]);
       if (areaBoundaries.length === 0) {
         mapInstanceRef.current?.panTo([pickedLat, pickedLng]);
@@ -451,8 +476,15 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
       if (b.boundaryGeoJson) {
         try {
-          const parsed = JSON.parse(b.boundaryGeoJson);
-          if (parsed && (parsed.type === "Polygon" || parsed.type === "MultiPolygon")) {
+          const parsed = typeof b.boundaryGeoJson === "string" ? JSON.parse(b.boundaryGeoJson) : b.boundaryGeoJson;
+          const validType =
+            parsed &&
+            typeof parsed === "object" &&
+            (parsed.type === "Polygon" ||
+              parsed.type === "MultiPolygon" ||
+              parsed.type === "Feature" ||
+              parsed.type === "FeatureCollection");
+          if (validType) {
             renderedLayer = L.geoJSON(parsed, { style: () => style });
           }
         } catch {
@@ -462,16 +494,18 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
       if (!renderedLayer && b.bounds) {
         const { south, west, north, east } = b.bounds;
-        renderedLayer = L.rectangle(
-          [
-            [south, west],
-            [north, east],
-          ],
-          style
-        );
+        if ([south, west, north, east].every((n) => typeof n === "number" && Number.isFinite(n))) {
+          renderedLayer = L.rectangle(
+            [
+              [south, west],
+              [north, east],
+            ],
+            style
+          );
+        }
       }
 
-      if (!renderedLayer && typeof b.lat === "number" && typeof b.lng === "number" && !Number.isNaN(b.lat) && !Number.isNaN(b.lng)) {
+      if (!renderedLayer && typeof b.lat === "number" && typeof b.lng === "number" && Number.isFinite(b.lat) && Number.isFinite(b.lng) && (b.lat !== 0 || b.lng !== 0)) {
         renderedLayer = L.circle([b.lat, b.lng], {
           ...style,
           radius: 1500,
@@ -487,9 +521,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
             opacity: 0.92,
           });
         }
-        if (onBoundaryClick) {
-          renderedLayer.on("click", () => onBoundaryClick(b.id));
-        }
+        renderedLayer.on("click", () => onBoundaryClickRef.current?.(b.id));
         const targetGroup =
           b.boundaryType === "district"
             ? districtGroupRef.current
@@ -525,7 +557,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
       const validMarkers: any[] = [];
 
       markers.forEach((m) => {
-        if (!m.lat || !m.lng) return;
+        if (typeof m.lat !== "number" || typeof m.lng !== "number" || !Number.isFinite(m.lat) || !Number.isFinite(m.lng) || (m.lat === 0 && m.lng === 0)) return;
         const safeImg = safeImageUrl(m.photoUrl);
 
         const popupContent = `
@@ -548,9 +580,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
         `;
 
         const marker = L.marker([m.lat, m.lng]).bindPopup(popupContent);
-        if (onMarkerClick) {
-          marker.on("click", () => onMarkerClick(m.id));
-        }
+        marker.on("click", () => onMarkerClickRef.current?.(m.id));
         markerGroupRef.current.addLayer(marker);
         validMarkers.push([m.lat, m.lng]);
       });
@@ -566,7 +596,7 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
 
   const handleUseGps = () => {
     if (!navigator.geolocation) {
-      onNotify?.("Geolocation is not supported by your browser.", true);
+      onNotifyRef.current?.("Geolocation is not supported by your browser.", true);
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -577,10 +607,10 @@ export const FreeOsmMap: React.FC<FreeOsmMapProps> = ({
           pickMarkerRef.current.setLatLng([lat, lng]);
         }
         mapInstanceRef.current?.setView([lat, lng], 15);
-        onLocationPicked?.(lat, lng);
+        onLocationPickedRef.current?.(lat, lng);
       },
       (err) => {
-        onNotify?.("Unable to fetch location: " + err.message, true);
+        onNotifyRef.current?.("Unable to fetch location: " + err.message, true);
       },
       { enableHighAccuracy: true }
     );

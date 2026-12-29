@@ -50,6 +50,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,6 +105,7 @@ fun QuranScreen(
     var driveFilter by remember { mutableStateOf("all") }
     var readerDriveItem by remember { mutableStateOf<IslamicLibraryItem?>(null) }
     var activeSurahToRead by remember { mutableStateOf<QuranSurah?>(null) }
+    var activeSurahInitialAyah by remember { mutableIntStateOf(1) }
 
     LaunchedEffect(Unit) {
         onLoadQuran()
@@ -122,6 +124,7 @@ fun QuranScreen(
     if (activeSurahToRead != null) {
         SurahReaderDialog(
             surah = activeSurahToRead!!,
+            initialAyah = activeSurahInitialAyah,
             lastReadSurah = lastReadSurah,
             lastReadAyah = lastReadAyah,
             fontSizeSp = quranFontSizeSp,
@@ -133,12 +136,24 @@ fun QuranScreen(
     }
 
     val filteredSurahs = remember(surahs, searchQuery) {
-        val q = searchQuery.trim().lowercase()
+        val q = searchQuery.trim().removePrefix("#").lowercase()
         if (q.isEmpty()) surahs
         else surahs.filter { s ->
             s.number.toString() == q ||
                 s.nameArabic.contains(q) ||
                 s.nameEnglish.lowercase().contains(q)
+        }
+    }
+
+    val filteredParas = remember(paras, searchQuery) {
+        val q = searchQuery.trim().removePrefix("#").lowercase()
+        if (q.isEmpty()) paras
+        else paras.filter { p ->
+            p.number.toString() == q ||
+                p.nameArabic.contains(q) ||
+                p.startingSurahNameAr.contains(q) ||
+                "juz ${p.number}".contains(q) ||
+                "para ${p.number}".contains(q)
         }
     }
 
@@ -235,7 +250,13 @@ fun QuranScreen(
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.clickable { activeSurahToRead = bookmarkedSurah }
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    activeSurahInitialAyah = lastReadAyah
+                                    activeSurahToRead = bookmarkedSurah
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -276,7 +297,10 @@ fun QuranScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { activeSurahToRead = surah }
+                                    .clickable {
+                                        activeSurahInitialAyah = if (surah.number == lastReadSurah) lastReadAyah else 1
+                                        activeSurahToRead = surah
+                                    }
                                     .testTag("surah_item_${surah.number}")
                             ) {
                                 Row(
@@ -329,7 +353,7 @@ fun QuranScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(paras, key = { it.number }) { para ->
+                        items(filteredParas, key = { it.number }) { para ->
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -338,7 +362,10 @@ fun QuranScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         val s = surahs.firstOrNull { it.number == para.startingSurahNumber }
-                                        if (s != null) activeSurahToRead = s
+                                        if (s != null) {
+                                            activeSurahInitialAyah = para.startingAyahNumber
+                                            activeSurahToRead = s
+                                        }
                                     }
                             ) {
                                 Row(
@@ -557,6 +584,7 @@ fun QuranScreen(
 @Composable
 private fun SurahReaderDialog(
     surah: QuranSurah,
+    initialAyah: Int = 1,
     lastReadSurah: Int,
     lastReadAyah: Int,
     fontSizeSp: Int,
@@ -568,10 +596,12 @@ private fun SurahReaderDialog(
     var currentFontSize by remember { mutableIntStateOf(fontSizeSp.coerceIn(18, 42)) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(surah.number) {
-        if (surah.number == lastReadSurah && lastReadAyah > 1) {
-            val idx = (lastReadAyah - 1).coerceIn(0, surah.ayahs.lastIndex)
-            listState.scrollToItem(idx)
+    LaunchedEffect(surah.number, initialAyah) {
+        if (initialAyah > 1 && surah.ayahs.isNotEmpty()) {
+            val headerOffset = if (surah.number != 1 && surah.number != 9) 1 else 0
+            val ayahIdx = surah.ayahs.indexOfFirst { it.numberInSurah == initialAyah }
+                .let { if (it >= 0) it else (initialAyah - 1).coerceIn(0, surah.ayahs.lastIndex) }
+            listState.scrollToItem(ayahIdx + headerOffset)
         }
     }
 

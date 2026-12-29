@@ -514,12 +514,20 @@ class GhousiyaViewModel(
         // Auto-ring and notify when a newer community message arrives in any active group
         viewModelScope.launch {
             var baselineCaptured = false
-            combine(communityGroups, userProfile, localPrefs) { groupsState, profState, prefs ->
-                Triple(groupsState, profState, prefs)
-            }.collect { (groupsState, profileState, prefs) ->
+            combine(communities, communityGroups, userProfile, localPrefs) { commState, groupsState, profState, prefs ->
+                listOf(commState, groupsState, profState, prefs)
+            }.collect { values ->
+                @Suppress("UNCHECKED_CAST")
+                val commState = values[0] as UiState<List<Community>>
+                @Suppress("UNCHECKED_CAST")
+                val groupsState = values[1] as UiState<List<CommunityGroup>>
+                @Suppress("UNCHECKED_CAST")
+                val profileState = values[2] as UiState<UserProfile?>
+                val prefs = values[3] as LocalUserPrefs
                 if (groupsState is UiState.Success) {
+                    val activeCommunityIds = (commState as? UiState.Success)?.data?.map { it.id }?.toSet().orEmpty()
                     val latestGroup = groupsState.data
-                        .filter { it.lastMessageAt != null && !it.lastMessageText.isNullOrBlank() }
+                        .filter { it.communityId in activeCommunityIds && it.lastMessageAt != null && !it.lastMessageText.isNullOrBlank() }
                         .maxByOrNull { it.lastMessageAt?.seconds ?: 0L }
 
                     val latestSec = latestGroup?.lastMessageAt?.seconds ?: 0L
@@ -845,7 +853,7 @@ class GhousiyaViewModel(
     fun trackFeatureEvent(metricKey: String) {
         val shouldTrack: Boolean
         synchronized(sessionLock) {
-            if (metricKey == "directionsClicks") {
+            if (metricKey == "directionsClicks" || metricKey == "apkDownloads" || metricKey == "playStoreClicks") {
                 shouldTrack = true
             } else {
                 shouldTrack = sessionFeaturesTracked.add(metricKey)

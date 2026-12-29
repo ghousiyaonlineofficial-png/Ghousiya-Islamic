@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.widget.Toast
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -44,7 +45,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -299,10 +302,27 @@ fun ErrorBanner(
     }
 }
 
-fun openExternalMaps(context: Context, latitude: Double, longitude: Double, @Suppress("UNUSED_PARAMETER") label: String) {
+fun openExternalMaps(context: Context, latitude: Double, longitude: Double, label: String) {
+    val validCoords = latitude in -90.0..90.0 &&
+        longitude in -180.0..180.0 &&
+        (latitude != 0.0 || longitude != 0.0)
+    if (!validCoords) {
+        Toast.makeText(context, "Map location is unavailable for this masjid.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val encodedLabel = Uri.encode(label.ifBlank { "Masjid" })
+    val geoUri = Uri.parse("geo:$latitude,$longitude?q=$latitude,$longitude($encodedLabel)")
     val osmUri = Uri.parse("https://www.openstreetmap.org/?mlat=$latitude&mlon=$longitude#map=16/$latitude/$longitude")
-    runCatching {
+    val launchedOsm = runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, osmUri))
+    }.isSuccess
+    if (!launchedOsm) {
+        val launchedGeo = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, geoUri))
+        }.isSuccess
+        if (!launchedGeo) {
+            Toast.makeText(context, "No map or browser app found to open directions.", Toast.LENGTH_SHORT).show()
+        }
     }
 }
 
@@ -386,9 +406,17 @@ fun MasjidLeafletMapView(
     onMasjidSelected: (String) -> Unit = {},
     onRequestLocation: () -> Unit = {}
 ) {
+    val currentOnLocationPicked by rememberUpdatedState(onLocationPicked)
+    val currentOnMasjidSelected by rememberUpdatedState(onMasjidSelected)
+    val currentOnRequestLocation by rememberUpdatedState(onRequestLocation)
+
     val markersJson = remember(masjids) {
         JSONArray().apply {
-            masjids.forEach { m ->
+            masjids.filter { m ->
+                m.latitude in -90.0..90.0 &&
+                    m.longitude in -180.0..180.0 &&
+                    (m.latitude != 0.0 || m.longitude != 0.0)
+            }.forEach { m ->
                 put(
                     JSONObject().apply {
                         put("id", m.id)
@@ -508,12 +536,20 @@ fun MasjidLeafletMapView(
                             val scheme = request?.url?.scheme?.lowercase()
                             return scheme != "https"
                         }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            val pendingJs = view?.tag as? String
+                            if (!pendingJs.isNullOrBlank()) {
+                                view.evaluateJavascript(pendingJs, null)
+                            }
+                        }
                     }
                     addJavascriptInterface(
                         MapPinBridge(
-                            onLocationPicked = onLocationPicked,
-                            onMasjidClicked = onMasjidSelected,
-                            onRequestLocation = onRequestLocation,
+                            onLocationPicked = { lat, lng -> currentOnLocationPicked(lat, lng) },
+                            onMasjidClicked = { id -> currentOnMasjidSelected(id) },
+                            onRequestLocation = { currentOnRequestLocation() },
                             onMapReadyCallback = {}
                         ),
                         "AndroidMap"
@@ -529,6 +565,7 @@ fun MasjidLeafletMapView(
             },
             update = { webView ->
                 val js = "if (window.updateState) { window.updateState($centerLat, $centerLng, $zoom, $markersJson, $userCoordsJson, $centerVersion, $areasJson); }"
+                webView.tag = js
                 webView.evaluateJavascript(js, null)
             }
         )

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,6 +53,16 @@ fun SupportLegalCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val openIntent: (Intent) -> Unit = { intent ->
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                Toast.makeText(
+                    context,
+                    if (isUrdu) "مطلوبہ ایپ دستیاب نہیں ہے" else "No app available to handle this action",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+    }
     val items = buildList {
         if (onOpenAbout != null) {
             add(
@@ -82,7 +93,7 @@ fun SupportLegalCard(
                     icon = Icons.Default.Email,
                     label = if (isUrdu) "سپورٹ ای میل" else "Support Email",
                     subtitle = email,
-                    onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email"))) } }
+                    onClick = { openIntent(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email"))) }
                 )
             )
         }
@@ -95,7 +106,7 @@ fun SupportLegalCard(
                         icon = Icons.Default.Phone,
                         label = if (isUrdu) "ہیلپ لائن نمبر" else "Support Phone",
                         subtitle = phone,
-                        onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNumber"))) } }
+                        onClick = { openIntent(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNumber"))) }
                     )
                 )
             }
@@ -107,7 +118,7 @@ fun SupportLegalCard(
                     icon = Icons.Default.Language,
                     label = if (isUrdu) "آفیشل ویب سائٹ" else "Official Website",
                     subtitle = url,
-                    onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                    onClick = { openIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                 )
             )
         }
@@ -119,7 +130,7 @@ fun SupportLegalCard(
                         icon = Icons.Default.Description,
                         label = if (isUrdu) "شرائط و ضوابط" else "Terms & Conditions",
                         subtitle = url,
-                        onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                        onClick = { openIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     )
                 )
             }
@@ -131,7 +142,7 @@ fun SupportLegalCard(
                     icon = Icons.Default.PrivacyTip,
                     label = if (isUrdu) "پرائیویسی پالیسی" else "Privacy Policy",
                     subtitle = url,
-                    onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                    onClick = { openIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                 )
             )
         }

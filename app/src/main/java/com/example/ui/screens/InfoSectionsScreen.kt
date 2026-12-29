@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -105,9 +107,17 @@ fun InfoSectionsScreen(
                                             context.startActivity(
                                                 Intent(Intent.ACTION_VIEW, Uri.parse(safeExternalUrl))
                                             )
+                                        }.onFailure {
+                                            Toast.makeText(
+                                                context,
+                                                if (isUrdu) "لنک نہیں کھل سکا" else "Unable to open link",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                     },
-                                    modifier = Modifier.testTag("${testTagPrefix}_external_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("${testTagPrefix}_external_button")
                                 ) {
                                     Icon(Icons.Default.OpenInNew, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
@@ -190,10 +200,17 @@ fun InfoSectionsScreen(
                                     context.startActivity(
                                         Intent(Intent.ACTION_VIEW, Uri.parse(safeExternalUrl))
                                     )
+                                }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        if (isUrdu) "لنک نہیں کھل سکا" else "Unable to open link",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .testTag("${testTagPrefix}_external_outline_button")
                         ) {
                             Icon(Icons.Default.OpenInNew, contentDescription = null)

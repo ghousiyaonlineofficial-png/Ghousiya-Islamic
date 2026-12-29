@@ -43,6 +43,7 @@ import {
   Plus,
   Search,
   Send,
+  Share2,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -54,6 +55,7 @@ import {
 import { AboutTab } from "./components/AboutTab";
 import { CustomPageTab } from "./components/CustomPageTab";
 import { DuasTab } from "./components/DuasTab";
+import { MasjidPosterModal, type PosterMode } from "./components/MasjidPosterModal";
 import { PublicOsmMap } from "./components/PublicOsmMap";
 import { QuranTab } from "./components/QuranTab";
 import { HijriCalendarTab } from "./components/HijriCalendarTab";
@@ -183,6 +185,8 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [timingRequestMasjid, setTimingRequestMasjid] = useState<Masjid | null>(null);
+  const [posterState, setPosterState] = useState<{ masjid: Masjid; mode: PosterMode } | null>(null);
+  const [zoomPosterItem, setZoomPosterItem] = useState<SystemNotificationRecord | null>(null);
   const [pendingDownloadPrompt, setPendingDownloadPrompt] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -211,6 +215,7 @@ export default function App() {
   const [masjidSearch, setMasjidSearch] = useState("");
   const [areaFilter, setAreaFilter] = useState("all");
   const [userCoords, setUserCoords] = useState<[number, number] | null>(null);
+  const [userCenterVersion, setUserCenterVersion] = useState(0);
   const [selectedCalendarId, setSelectedCalendarId] = useState<string>("");
 
   // Community chat composer state
@@ -451,7 +456,6 @@ export default function App() {
         (s) => {
           const rows = s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityGroupRecord, "id">) }));
           setGroups(rows);
-          if (rows.length > 0) setSelectedGroupId((prev) => prev || rows[0].id);
         },
         () => setGroups([])
       ),
@@ -585,6 +589,19 @@ export default function App() {
     }
   };
 
+  const visibleGroups = useMemo(() => {
+    const activeCommIds = new Set(communities.filter((c) => c.active !== false).map((c) => c.id));
+    return groups.filter((g) => activeCommIds.has(g.communityId));
+  }, [communities, groups]);
+
+  useEffect(() => {
+    if (visibleGroups.length === 0) {
+      setSelectedGroupId(null);
+      return;
+    }
+    setSelectedGroupId((prev) => (prev && visibleGroups.some((g) => g.id === prev) ? prev : visibleGroups[0].id));
+  }, [visibleGroups]);
+
   useEffect(() => {
     if (!db || !selectedGroupId) {
       setMessages([]);
@@ -651,8 +668,8 @@ export default function App() {
   );
 
   const selectedGroup = useMemo(
-    () => groups.find((g) => g.id === selectedGroupId) || null,
-    [groups, selectedGroupId]
+    () => visibleGroups.find((g) => g.id === selectedGroupId) || visibleGroups[0] || null,
+    [visibleGroups, selectedGroupId]
   );
 
   const selectedCommunity = useMemo(
@@ -795,6 +812,7 @@ export default function App() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setUserCoords([pos.coords.latitude, pos.coords.longitude]);
+        setUserCenterVersion((v) => v + 1);
         showToast(ur ? "قریبی مساجد ترتیب دے دی گئیں۔" : "Sorted masjids nearest to you.");
       },
       () => showToast(ur ? "لوکیشن تک رسائی نہیں ملی۔" : "Could not access your location.", true)
@@ -1233,7 +1251,7 @@ export default function App() {
               </div>
               <div className="card">
                 <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>{ur ? "کمیونٹی گروپس" : "Community Groups"}</div>
-                <div style={{ fontSize: "2rem", fontWeight: 700, color: "var(--emerald-900)" }}>{groups.length}</div>
+                <div style={{ fontSize: "2rem", fontWeight: 700, color: "var(--emerald-900)" }}>{visibleGroups.length}</div>
               </div>
               <div className="card">
                 <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>{ur ? "رمضان کیلنڈرز" : "Ramadan Calendars"}</div>
@@ -1459,7 +1477,12 @@ export default function App() {
               </button>
             </div>
 
-            <PublicOsmMap masjids={filteredMasjids} highlightedAreas={highlightedAreas} />
+            <PublicOsmMap
+              masjids={filteredMasjids}
+              highlightedAreas={highlightedAreas}
+              userCoords={userCoords}
+              userCenterVersion={userCenterVersion}
+            />
 
             {filteredMasjids.length === 0 ? (
               <div className="card empty-state">{ur ? "کوئی مسجد نہیں ملی۔" : "No masjids match your search."}</div>
@@ -1467,7 +1490,17 @@ export default function App() {
               <div className="masjid-arch-grid">
                 {filteredMasjids.map((m) => {
                   const photo = safeImage(m.photoUrl);
-                  const dist = userCoords
+                  const hasValidCoords =
+                    typeof m.latitude === "number" &&
+                    typeof m.longitude === "number" &&
+                    Number.isFinite(m.latitude) &&
+                    Number.isFinite(m.longitude) &&
+                    m.latitude >= -90 &&
+                    m.latitude <= 90 &&
+                    m.longitude >= -180 &&
+                    m.longitude <= 180 &&
+                    (m.latitude !== 0 || m.longitude !== 0);
+                  const dist = userCoords && hasValidCoords
                     ? haversineKm(userCoords[0], userCoords[1], m.latitude, m.longitude)
                     : null;
                   const nextP = getNextPrayerInfo(m, ur);
@@ -1478,7 +1511,11 @@ export default function App() {
                     { key: "maghrib", label: ur ? "مغرب" : "Maghrib", time: m.maghrib },
                     { key: "isha", label: ur ? "عشاء" : "Isha", time: m.isha },
                   ];
-                  const dirUrl = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(String(m.latitude))}&mlon=${encodeURIComponent(String(m.longitude))}#map=16/${encodeURIComponent(String(m.latitude))}/${encodeURIComponent(String(m.longitude))}`;
+                  const dirUrl = hasValidCoords
+                    ? userCoords
+                      ? `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${userCoords[0].toFixed(6)},${userCoords[1].toFixed(6)};${m.latitude.toFixed(6)},${m.longitude.toFixed(6)}`
+                      : `https://www.openstreetmap.org/?mlat=${encodeURIComponent(String(m.latitude))}&mlon=${encodeURIComponent(String(m.longitude))}#map=16/${encodeURIComponent(String(m.latitude))}/${encodeURIComponent(String(m.longitude))}`
+                    : null;
                   return (
                     <article key={m.id} className="masjid-arch-card">
                       <div className="masjid-arch-hero">
@@ -1529,6 +1566,20 @@ export default function App() {
                             {ur ? "جمعہ:" : "Jummah:"} <strong>{m.jummah || "—"}</strong>
                           </span>
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => setPosterState({ masjid: m, mode: "timings" })}
+                            >
+                              <Sparkles size={13} /> {ur ? "پوسٹر" : "Poster"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => setPosterState({ masjid: m, mode: "announcement" })}
+                            >
+                              <Megaphone size={13} /> {ur ? "اعلان پوسٹر" : "Aelan"}
+                            </button>
                             {fc.enableTimingRequests && !fc.maintenanceMode && (
                               <button
                                 type="button"
@@ -1538,15 +1589,17 @@ export default function App() {
                                 <Clock size={13} /> {ur ? "اوقات تبدیل کریں" : "Suggest Timings"}
                               </button>
                             )}
-                            <a
-                              href={dirUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn btn-emerald btn-sm"
-                              onClick={() => void trackAnalyticsIncrements(db, { directionsClicks: 1 })}
-                            >
-                              <Navigation size={13} /> {ur ? "راستہ دیکھیں" : "Directions"}
-                            </a>
+                            {dirUrl && (
+                              <a
+                                href={dirUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn btn-emerald btn-sm"
+                                onClick={() => void trackAnalyticsIncrements(db, { directionsClicks: 1 })}
+                              >
+                                <Navigation size={13} /> {ur ? "راستہ دیکھیں" : "Directions"}
+                              </a>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1686,7 +1739,7 @@ export default function App() {
             <h2 className="section-title">
               <MessageSquare size={20} /> {ur ? "کمیونٹی گروپس" : "Community Groups"}
             </h2>
-            {groups.length === 0 ? (
+            {visibleGroups.length === 0 ? (
               <div className="card empty-state">
                 {ur ? "کوئی فعال کمیونٹی گروپ نہیں ہے۔" : "No active community groups yet."}
               </div>
@@ -1694,9 +1747,9 @@ export default function App() {
               <div className="community-shell">
                 <div className="card" style={{ padding: 12 }}>
                   <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--muted)", marginBottom: 10 }}>
-                    {ur ? "گروپس" : "GROUPS"} ({groups.length})
+                    {ur ? "گروپس" : "GROUPS"} ({visibleGroups.length})
                   </div>
-                  {groups.map((g) => {
+                  {visibleGroups.map((g) => {
                     const comm = communities.find((c) => c.id === g.communityId);
                     return (
                       <button
@@ -1836,18 +1889,69 @@ export default function App() {
                   const img = safeImage(item.imageUrl);
                   return (
                     <article key={item.id} className="card">
-                      {img && <img src={img} alt={item.title} className="masjid-photo" />}
-                      <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+                      {img && (
+                        <div
+                          onClick={() => setZoomPosterItem(item)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") setZoomPosterItem(item);
+                          }}
+                          style={{
+                            width: "100%",
+                            borderRadius: 12,
+                            overflow: "hidden",
+                            background: "var(--emerald-950)",
+                            marginBottom: 12,
+                            cursor: "zoom-in",
+                            border: "1px solid var(--border)",
+                          }}
+                        >
+                          <img
+                            src={img}
+                            alt={item.title}
+                            style={{
+                              width: "100%",
+                              maxHeight: 420,
+                              objectFit: "contain",
+                              display: "block",
+                            }}
+                          />
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
                         <span className="pill pill-emerald">{item.category.toUpperCase()}</span>
                         {item.areaName && <span className="pill pill-emerald">{item.areaName}</span>}
                       </div>
                       <h3 style={{ margin: "0 0 6px" }}>{item.title}</h3>
-                      <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.92rem" }}>{item.body}</p>
-                      {item.createdAt?.toDate && (
-                        <div style={{ fontSize: "0.76rem", color: "var(--muted)", marginTop: 10 }}>
-                          {item.createdAt.toDate().toLocaleString()}
-                        </div>
-                      )}
+                      <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.92rem", whiteSpace: "pre-line" }}>{item.body}</p>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                        {item.createdAt?.toDate ? (
+                          <div style={{ fontSize: "0.76rem", color: "var(--muted)" }}>
+                            {item.createdAt.toDate().toLocaleString()}
+                          </div>
+                        ) : <span />}
+                        {img && (
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => setZoomPosterItem(item)}
+                            >
+                              <Sparkles size={13} /> {ur ? "پوسٹر دیکھیں" : "View Poster"}
+                            </button>
+                            <a
+                              href={img}
+                              download={`aelan_poster_${item.id}.jpg`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-emerald btn-sm"
+                            >
+                              <Download size={13} /> {ur ? "محفوظ کریں" : "Save"}
+                            </a>
+                          </div>
+                        )}
+                      </div>
                     </article>
                   );
                 })}
@@ -1962,6 +2066,86 @@ export default function App() {
           onClose={() => setTimingRequestMasjid(null)}
           onSubmitted={(msg) => showToast(msg)}
         />
+      )}
+
+      {posterState && (
+        <MasjidPosterModal
+          masjid={posterState.masjid}
+          branding={branding}
+          ur={ur}
+          initialMode={posterState.mode}
+          onClose={() => setPosterState(null)}
+          onNotify={(msg, isErr) => showToast(msg, isErr)}
+        />
+      )}
+
+      {zoomPosterItem && safeImage(zoomPosterItem.imageUrl) && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 95,
+            background: "rgba(4,40,29,0.82)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+          onClick={() => setZoomPosterItem(null)}
+        >
+          <div
+            className="card"
+            style={{ width: "100%", maxWidth: 640, maxHeight: "94vh", overflowY: "auto", display: "grid", gap: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <strong style={{ fontSize: "1rem" }}>{zoomPosterItem.title}</strong>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setZoomPosterItem(null)}>
+                <X size={14} /> {ur ? "بند کریں" : "Close"}
+              </button>
+            </div>
+            <img
+              src={safeImage(zoomPosterItem.imageUrl) || ""}
+              alt={zoomPosterItem.title}
+              style={{
+                width: "100%",
+                maxHeight: "68vh",
+                objectFit: "contain",
+                borderRadius: 12,
+                background: "var(--emerald-950)",
+              }}
+            />
+            <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--muted)", whiteSpace: "pre-line" }}>
+              {zoomPosterItem.body}
+            </p>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <a
+                href={safeImage(zoomPosterItem.imageUrl) || ""}
+                download={`aelan_poster_${zoomPosterItem.id}.jpg`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-emerald btn-sm"
+              >
+                <Download size={14} /> {ur ? "پوسٹر ڈاؤنلوڈ کریں" : "Download Poster"}
+              </a>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={async () => {
+                  const text = `${zoomPosterItem.title}\n\n${zoomPosterItem.body}`;
+                  if (navigator.share) {
+                    await navigator.share({ title: zoomPosterItem.title, text }).catch(() => {});
+                  } else if (navigator.clipboard) {
+                    await navigator.clipboard.writeText(text).catch(() => {});
+                    showToast(ur ? "اعلان کا متن کاپی ہو گیا!" : "Announcement text copied!");
+                  }
+                }}
+              >
+                <Share2 size={14} /> {ur ? "شیئر / کاپی کریں" : "Share / Copy Text"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && (

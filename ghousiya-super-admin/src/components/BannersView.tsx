@@ -292,11 +292,11 @@ export function BannersView({ banners, actorUid, actorEmail, onNotify }: Banners
                 borderRadius: 14,
                 overflow: "hidden",
                 minHeight: 118,
-                background: "linear-gradient(135deg, #064e3b 0%, #0f766e 60%, #b45309 100%)",
+                background: "linear-gradient(135deg, var(--emerald-950) 0%, var(--emerald-800) 60%, var(--gold-500) 100%)",
                 color: "#fff",
                 display: "flex",
                 alignItems: "center",
-                border: "1px solid rgba(212, 175, 55, 0.55)",
+                border: "1px solid var(--gold-400)",
               }}
             >
               {imageUrl && (
@@ -319,7 +319,7 @@ export function BannersView({ banners, actorUid, actorEmail, onNotify }: Banners
                   width: "100%",
                   padding: "16px 20px",
                   background: imageUrl
-                    ? "linear-gradient(90deg, rgba(6,78,59,0.88) 0%, rgba(6,78,59,0.52) 100%)"
+                    ? "linear-gradient(90deg, rgba(15,23,42,0.82) 0%, rgba(15,23,42,0.45) 100%)"
                     : "transparent",
                   display: "flex",
                   alignItems: "center",

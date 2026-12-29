@@ -9,6 +9,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
@@ -17,6 +18,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,15 +28,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.MusicNote
@@ -42,10 +48,12 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +80,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.example.data.GlobalNotificationSettings
 import com.example.data.LocalUserPrefs
@@ -80,6 +91,8 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.components.SmartImage
+import com.example.utils.MasjidPosterGenerator
+import kotlinx.coroutines.launch
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
@@ -105,6 +118,7 @@ fun NotificationsSettingsScreen(
     globalSettings: GlobalNotificationSettings,
     systemNotificationsState: UiState<List<SystemNotification>>,
     enableMasjidDirectory: Boolean = true,
+    selectedAreaId: String? = null,
     onTogglePrayer: (String, Boolean) -> Unit,
     onToggleAnnouncements: (Boolean) -> Unit,
     onToggleRingtone: (Boolean) -> Unit = {},
@@ -119,6 +133,7 @@ fun NotificationsSettingsScreen(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     var activeTab by remember { mutableIntStateOf(0) }
+    var onlyMyAreaAnnouncements by remember { mutableStateOf(true) }
     var pendingPickerKind by remember { mutableStateOf(AlertSoundHelper.KIND_PRAYER) }
 
     var hasNotifPermission by remember {
@@ -196,6 +211,13 @@ fun NotificationsSettingsScreen(
             )
         }
         runCatching { ringtonePickerLauncher.launch(intent) }
+            .onFailure {
+                Toast.makeText(
+                    context,
+                    if (strings.isUrdu) "رنگ ٹون پکر نہیں کھل سکا" else "Unable to open ringtone picker",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
     }
 
     val prayerItems = listOf(
@@ -286,6 +308,13 @@ fun NotificationsSettingsScreen(
                                     Uri.parse("package:${context.packageName}")
                                 )
                                 runCatching { context.startActivity(intent) }
+                                    .onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            if (strings.isUrdu) "سیٹنگز نہیں کھل سکیں" else "Unable to open alarm settings",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald800),
                             modifier = Modifier.testTag("grant_exact_alarm_permission_button")
@@ -391,7 +420,32 @@ fun NotificationsSettingsScreen(
                         }
                         is UiState.Success -> {
                             val list = systemNotificationsState.data
-                            if (list.isEmpty()) {
+                            val cleanAreaId = selectedAreaId?.trim()?.takeIf { it.isNotEmpty() }
+                            val hasOtherAreaNotifs = cleanAreaId != null && list.any {
+                                !it.areaId.isNullOrBlank() && it.areaId != cleanAreaId
+                            }
+                            val visibleList = if (onlyMyAreaAnnouncements && cleanAreaId != null) {
+                                list.filter { it.areaId.isNullOrBlank() || it.areaId == cleanAreaId }
+                            } else {
+                                list
+                            }
+                            if (hasOtherAreaNotifs) {
+                                item {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = onlyMyAreaAnnouncements,
+                                            onClick = { onlyMyAreaAnnouncements = true },
+                                            label = { Text(if (strings.isUrdu) "میرا علاقہ اور عمومی" else "My Area & General") }
+                                        )
+                                        FilterChip(
+                                            selected = !onlyMyAreaAnnouncements,
+                                            onClick = { onlyMyAreaAnnouncements = false },
+                                            label = { Text(if (strings.isUrdu) "تمام اعلانات" else "All Areas") }
+                                        )
+                                    }
+                                }
+                            }
+                            if (visibleList.isEmpty()) {
                                 item {
                                     EmptyStateCard(
                                         icon = Icons.Default.Campaign,
@@ -400,7 +454,7 @@ fun NotificationsSettingsScreen(
                                     )
                                 }
                             } else {
-                                items(list, key = { it.id }) { notif ->
+                                items(visibleList, key = { it.id }) { notif ->
                                     val isUnread = (notif.createdAt?.seconds ?: 0L) > prefs.lastSeenNotificationSec
                                     AnnouncementCard(
                                         notification = notif,
@@ -633,7 +687,8 @@ private fun RingtoneControlRow(
         OutlinedButton(
             onClick = onChoose,
             enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Text(if (isUrdu) "منتخب" else "Pick", style = MaterialTheme.typography.labelMedium)
         }
@@ -641,7 +696,8 @@ private fun RingtoneControlRow(
             onClick = onTest,
             enabled = enabled,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Text(if (isUrdu) "ٹیسٹ" else "Test", style = MaterialTheme.typography.labelMedium)
         }
@@ -654,6 +710,11 @@ private fun AnnouncementCard(
     isUnread: Boolean,
     isUrdu: Boolean
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showFullPoster by remember { mutableStateOf(false) }
+    var sharingPoster by remember { mutableStateOf(false) }
+
     val dateStr = remember(notification.createdAt) {
         val sec = notification.createdAt?.seconds ?: return@remember ""
         val df = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
@@ -737,15 +798,20 @@ private fun AnnouncementCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .heightIn(min = 140.dp, max = 380.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.onPrimaryContainer)
+                        .clickable { showFullPoster = true }
+                        .testTag("announcement_poster_${notification.id}"),
+                    contentAlignment = Alignment.Center
                 ) {
                     SmartImage(
                         model = notification.imageUrl,
                         contentDescription = notification.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 140.dp, max = 380.dp)
                     )
                 }
             }
@@ -755,6 +821,103 @@ private fun AnnouncementCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+
+    if (showFullPoster && !notification.imageUrl.isNullOrBlank()) {
+        Dialog(
+            onDismissRequest = { showFullPoster = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = notification.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 480.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.onPrimaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SmartImage(
+                            model = notification.imageUrl,
+                            contentDescription = notification.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 480.dp)
+                        )
+                    }
+                    Text(
+                        text = notification.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (sharingPoster) return@Button
+                                sharingPoster = true
+                                scope.launch {
+                                    val bmp = MasjidPosterGenerator.loadRemoteOrDataBitmap(notification.imageUrl)
+                                    val shareText = "${notification.title}\n\n${notification.body}"
+                                    if (bmp != null) {
+                                        MasjidPosterGenerator.sharePosterBitmap(context, bmp, notification.title, shareText)
+                                    } else {
+                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, notification.title)
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(Intent.createChooser(send, notification.title))
+                                    }
+                                    sharingPoster = false
+                                }
+                            },
+                            enabled = !sharingPoster,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("share_announcement_poster_button")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isUrdu) "شیئر کریں" else "Share")
+                        }
+                        OutlinedButton(
+                            onClick = { showFullPoster = false },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("close_announcement_poster_button")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isUrdu) "بند" else "Close")
+                        }
+                    }
+                }
+            }
         }
     }
 }

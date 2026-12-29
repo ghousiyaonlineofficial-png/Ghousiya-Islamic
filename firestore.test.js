@@ -1127,4 +1127,166 @@ test("Area Admin extra controls: canPublishAreaNotices, canManageAreaLibrary, an
   }
 });
 
+test("Super Admin and Area Admins can hold private 1-on-1 personal chats while outsiders and regular users are blocked", async () => {
+  const env = await createEnv();
+  try {
+    await env.clearFirestore();
+    const superDb = env
+      .authenticatedContext("super_chat", { email: SUPER_EMAIL, email_verified: true })
+      .firestore();
+    const aa1Db = env
+      .authenticatedContext("aa_chat_1", { email: "aa1@example.com", email_verified: true })
+      .firestore();
+    const aa2Db = env
+      .authenticatedContext("aa_chat_2", { email: "aa2@example.com", email_verified: true })
+      .firestore();
+    const userDb = env
+      .authenticatedContext("normal_user_1", { email: "u@example.com", email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(superDb, "area_admins", "aa_chat_1"), {
+        userId: "aa_chat_1",
+        email: "aa1@example.com",
+        displayName: "Area Admin One",
+        country: "Pakistan",
+        city: "Karachi",
+        areaId: "gulshan_e_iqbal_town",
+        areaName: "Gulshan-e-Iqbal Town",
+        status: "active",
+        activated: true,
+        superAdminApproved: true,
+        ...DEFAULT_PERMS,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(superDb, "area_admins", "aa_chat_2"), {
+        userId: "aa_chat_2",
+        email: "aa2@example.com",
+        displayName: "Area Admin Two",
+        country: "Pakistan",
+        city: "Karachi",
+        areaId: "saddar_town",
+        areaName: "Saddar Town",
+        status: "active",
+        activated: true,
+        superAdminApproved: true,
+        ...DEFAULT_PERMS,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Contacts readable by Super Admin & active Area Admins, blocked for regular users
+    await assertSucceeds(
+      setDoc(doc(superDb, "admin_chat_contacts", "super_chat"), {
+        userId: "super_chat",
+        displayName: "Super Admin",
+        email: SUPER_EMAIL,
+        role: "super_admin",
+        active: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(aa1Db, "admin_chat_contacts", "aa_chat_1"), {
+        userId: "aa_chat_1",
+        displayName: "Area Admin One",
+        email: "aa1@example.com",
+        role: "area_admin",
+        areaId: "gulshan_e_iqbal_town",
+        areaName: "Gulshan-e-Iqbal Town",
+        active: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(getDocs(collection(aa1Db, "admin_chat_contacts")));
+    await assertFails(getDocs(collection(userDb, "admin_chat_contacts")));
+
+    // Thread between super_chat and aa_chat_1
+    const threadId = "aa_chat_1__super_chat";
+    await assertSucceeds(
+      setDoc(doc(aa1Db, "admin_direct_threads", threadId), {
+        participantUids: ["aa_chat_1", "super_chat"],
+        participantNames: { aa_chat_1: "Area Admin One", super_chat: "Super Admin" },
+        participantRoles: { aa_chat_1: "area_admin", super_chat: "super_admin" },
+        participantAreas: { aa_chat_1: "Gulshan-e-Iqbal Town", super_chat: "Super Admin" },
+        lastMessageText: null,
+        lastMessageSenderUid: null,
+        lastMessageSenderName: null,
+        lastMessageAt: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Both participants can query their own threads and read/send messages in the thread
+    await assertSucceeds(
+      getDocs(query(collection(superDb, "admin_direct_threads"), where("participantUids", "array-contains", "super_chat")))
+    );
+    const msgRefAa1 = aa1Db.collection("admin_direct_threads").doc(threadId).collection("messages").doc("m1");
+    await assertSucceeds(
+      setDoc(msgRefAa1, {
+        threadId,
+        senderUid: "aa_chat_1",
+        senderName: "Area Admin One",
+        senderRole: "area_admin",
+        text: "Assalamu Alaikum Super Admin",
+        deleted: false,
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(superDb.collection("admin_direct_threads").doc(threadId).collection("messages").doc("m2"), {
+        threadId,
+        senderUid: "super_chat",
+        senderName: "Super Admin",
+        senderRole: "super_admin",
+        text: "Wa Alaikum Assalam!",
+        deleted: false,
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(getDocs(superDb.collection("admin_direct_threads").doc(threadId).collection("messages")));
+    await assertSucceeds(getDocs(aa1Db.collection("admin_direct_threads").doc(threadId).collection("messages")));
+
+    // Role spoofing is rejected
+    await assertFails(
+      setDoc(aa1Db.collection("admin_direct_threads").doc(threadId).collection("messages").doc("m_spoof"), {
+        threadId,
+        senderUid: "aa_chat_1",
+        senderName: "Fake Super",
+        senderRole: "super_admin",
+        text: "Spoof",
+        deleted: false,
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Non-participant Area Admin (aa_chat_2) & regular user cannot read or write to this thread
+    await assertFails(getDoc(doc(aa2Db, "admin_direct_threads", threadId)));
+    await assertFails(getDocs(aa2Db.collection("admin_direct_threads").doc(threadId).collection("messages")));
+    await assertFails(
+      setDoc(aa2Db.collection("admin_direct_threads").doc(threadId).collection("messages").doc("m_hack"), {
+        threadId,
+        senderUid: "aa_chat_2",
+        senderName: "Outsider",
+        senderRole: "area_admin",
+        text: "Snooping",
+        deleted: false,
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(getDoc(doc(userDb, "admin_direct_threads", threadId)));
+    await assertFails(getDocs(userDb.collection("admin_direct_threads").doc(threadId).collection("messages")));
+
+    // Sender can soft-delete their own message
+    await assertSucceeds(updateDoc(msgRefAa1, { deleted: true }));
+  } finally {
+    await env.cleanup();
+  }
+});
+
 

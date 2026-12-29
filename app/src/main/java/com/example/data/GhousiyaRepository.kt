@@ -927,7 +927,17 @@ class GhousiyaRepository(
         val path = "community_groups"
         return try {
             val uid = requireUserId()
-            require(uid in community.adminUids) { "Only Community Admins can create groups." }
+            val user = auth.currentUser
+            val isBootstrappedSuperAdmin = user != null &&
+                user.email?.lowercase(Locale.ROOT) == "ghousiyaonlineofficial@gmail.com" &&
+                user.isEmailVerified
+            val hasSuperAdminClaim = if (!isBootstrappedSuperAdmin && user != null) {
+                runCatching {
+                    user.getIdToken(false).await().claims["role"] == "super_admin"
+                }.getOrDefault(false)
+            } else false
+            val isSuperAdmin = isBootstrappedSuperAdmin || hasSuperAdminClaim
+            require(isSuperAdmin || uid in community.adminUids) { "Only Community Admins can create groups." }
             val cleanName = name.trim().take(80)
             require(cleanName.length >= 2) { "Group name must be at least 2 characters." }
             val safeType = if (groupType == "announcement") "announcement" else "chat"
@@ -974,7 +984,14 @@ class GhousiyaRepository(
         featureKey: String? = null
     ): Boolean {
         return try {
-            val allowedFeatures = setOf("masjidViews", "quranViews", "communityViews", "directionsClicks")
+            val allowedFeatures = setOf(
+                "masjidViews",
+                "quranViews",
+                "communityViews",
+                "directionsClicks",
+                "apkDownloads",
+                "playStoreClicks"
+            )
             val validFeature = featureKey?.takeIf { it in allowedFeatures }
             if (!isNewInstall && !incrementOpen && validFeature == null) return true
 

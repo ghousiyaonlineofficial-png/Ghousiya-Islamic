@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 import { Download, Edit3, Eye, Lock, MapPin, Plus, Save, Search, Trash2, Upload, UserPlus, X } from "lucide-react";
 import { db } from "../firebase";
 import type { AreaBounds, AreaItem } from "../types";
@@ -445,11 +445,24 @@ export function AreasView({ areas, actorUid, actorEmail, onNotify, onAssignAdmin
       onNotify("Predefined Karachi Towns cannot be deleted. Toggle OFF instead.", true);
       return;
     }
-    if (!window.confirm(`Delete area "${area.nameEn}"?`)) return;
+    const firestore = db;
     setBusy(true);
     try {
-      await deleteDoc(doc(db, "areas", area.id));
-      await addDoc(collection(db, "audit_logs"), {
+      const [masjidSnap, ramadanSnap, adminSnap] = await Promise.all([
+        getDocs(query(collection(firestore, "masjids"), where("areaId", "==", area.id))),
+        getDocs(query(collection(firestore, "ramadan_calendars"), where("areaId", "==", area.id))),
+        getDocs(query(collection(firestore, "area_admins"), where("areaId", "==", area.id))),
+      ]);
+      if (!masjidSnap.empty || !ramadanSnap.empty || !adminSnap.empty) {
+        onNotify(
+          `Cannot delete "${area.nameEn}" while linked records exist (${masjidSnap.size} masjid(s), ${ramadanSnap.size} Ramadan calendar(s), ${adminSnap.size} area admin(s)). Toggle it OFF or reassign them first.`,
+          true
+        );
+        return;
+      }
+      if (!window.confirm(`Delete area "${area.nameEn}"?`)) return;
+      await deleteDoc(doc(firestore, "areas", area.id));
+      await addDoc(collection(firestore, "audit_logs"), {
         actorUid,
         actorRole: "super_admin",
         actorEmail,

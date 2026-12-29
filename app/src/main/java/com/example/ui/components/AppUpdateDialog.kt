@@ -87,6 +87,7 @@ fun AppUpdateDialog(
     settings: AppUpdateSettings,
     branding: BrandingSettings,
     isUrdu: Boolean,
+    onTrackDownload: (isApk: Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -286,8 +287,13 @@ fun AppUpdateDialog(
                                         if (isUrdu) "اپ ڈیٹ لنک نہیں کھل سکا" else "Could not open update link",
                                         Toast.LENGTH_SHORT
                                     ).show()
-                                } else if (!forceUpdate) {
-                                    onDismiss()
+                                } else {
+                                    val isApk = !targetUrl.contains("play.google.com", ignoreCase = true) &&
+                                        (targetUrl.contains("drive.google", ignoreCase = true) ||
+                                            targetUrl.contains("drive.usercontent", ignoreCase = true) ||
+                                            targetUrl.lowercase().endsWith(".apk"))
+                                    onTrackDownload(isApk)
+                                    if (!forceUpdate) onDismiss()
                                 }
                             } else {
                                 Toast.makeText(

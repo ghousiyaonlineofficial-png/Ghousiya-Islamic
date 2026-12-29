@@ -86,6 +86,7 @@ interface LeafletLib {
   geoJSON: (data: unknown, opts?: Record<string, unknown>) => LeafletOverlay;
   rectangle: (bounds: [[number, number], [number, number]], opts?: Record<string, unknown>) => LeafletOverlay;
   circle: (coords: [number, number], opts?: Record<string, unknown>) => LeafletOverlay;
+  circleMarker: (coords: [number, number], opts?: Record<string, unknown>) => LeafletOverlay;
 }
 
 function escapeHtml(text: string): string {
@@ -99,15 +100,26 @@ interface PublicOsmMapProps {
   masjids: Masjid[];
   highlightedAreas?: AreaItem[];
   center?: [number, number];
+  userCoords?: [number, number] | null;
+  userCenterVersion?: number;
 }
 
-export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607, 67.0011] }: PublicOsmMapProps) {
+export function PublicOsmMap({
+  masjids,
+  highlightedAreas = [],
+  center = [24.8607, 67.0011],
+  userCoords = null,
+  userCenterVersion = 0,
+}: PublicOsmMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const districtLayerRef = useRef<LeafletLayerGroup | null>(null);
   const townLayerRef = useRef<LeafletLayerGroup | null>(null);
   const customAreaLayerRef = useRef<LeafletLayerGroup | null>(null);
   const masjidLayerRef = useRef<LeafletLayerGroup | null>(null);
+  const userLayerRef = useRef<LeafletLayerGroup | null>(null);
+  const lastUserCenterVersionRef = useRef<number>(0);
+  const lastFitSignatureRef = useRef<string>("");
 
   useEffect(() => {
     const L = (window as unknown as { L?: LeafletLib }).L;
@@ -117,20 +129,17 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607
       attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
     });
-    const cartoBase = L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; CARTO, &copy; OpenStreetMap",
-      maxZoom: 19,
-    });
     osmBase.addTo(map);
 
     const districtLayer = L.featureGroup().addTo(map);
     const townLayer = L.featureGroup().addTo(map);
     const customAreaLayer = L.featureGroup().addTo(map);
     const masjidLayer = L.featureGroup().addTo(map);
+    const userLayer = L.featureGroup().addTo(map);
 
     L.control
       .layers(
-        { OpenStreetMap: osmBase, "Carto Voyager": cartoBase },
+        {},
         {
           Districts: districtLayer,
           Towns: townLayer,
@@ -145,6 +154,7 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607
     townLayerRef.current = townLayer;
     customAreaLayerRef.current = customAreaLayer;
     masjidLayerRef.current = masjidLayer;
+    userLayerRef.current = userLayer;
 
     return () => {
       map.remove();
@@ -153,6 +163,7 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607
       townLayerRef.current = null;
       customAreaLayerRef.current = null;
       masjidLayerRef.current = null;
+      userLayerRef.current = null;
     };
   }, []);
 
@@ -211,7 +222,7 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607
         }
       }
 
-      if (!drawn && typeof area.latitude === "number" && typeof area.longitude === "number" && !Number.isNaN(area.latitude) && !Number.isNaN(area.longitude)) {
+      if (!drawn && typeof area.latitude === "number" && typeof area.longitude === "number" && Number.isFinite(area.latitude) && Number.isFinite(area.longitude) && (area.latitude !== 0 || area.longitude !== 0)) {
         L.circle([area.latitude, area.longitude], { ...leafletStyle, radius: 1500 })
           .addTo(targetLayer)
           .bindTooltip(label, { sticky: true });
@@ -219,10 +230,22 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607
     });
 
     const valid = masjids.filter(
-      (m) => typeof m.latitude === "number" && typeof m.longitude === "number" && !Number.isNaN(m.latitude) && !Number.isNaN(m.longitude)
+      (m) =>
+        typeof m.latitude === "number" &&
+        typeof m.longitude === "number" &&
+        Number.isFinite(m.latitude) &&
+        Number.isFinite(m.longitude) &&
+        m.latitude >= -90 &&
+        m.latitude <= 90 &&
+        m.longitude >= -180 &&
+        m.longitude <= 180 &&
+        (m.latitude !== 0 || m.longitude !== 0)
     );
     valid.forEach((m) => {
-      const popupHtml = `<strong>${escapeHtml(m.name)}</strong><br/>${escapeHtml(m.areaName)}<br/>Fajr: ${escapeHtml(m.fajr)} | Zuhr: ${escapeHtml(m.zuhr)}`;
+      const osmUrl = userCoords
+        ? `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${userCoords[0].toFixed(6)},${userCoords[1].toFixed(6)};${m.latitude.toFixed(6)},${m.longitude.toFixed(6)}`
+        : `https://www.openstreetmap.org/?mlat=${encodeURIComponent(String(m.latitude))}&mlon=${encodeURIComponent(String(m.longitude))}#map=16/${encodeURIComponent(String(m.latitude))}/${encodeURIComponent(String(m.longitude))}`;
+      const popupHtml = `<strong>${escapeHtml(m.name)}</strong><br/>${escapeHtml(m.areaName)}<br/>Fajr: ${escapeHtml(m.fajr)} | Zuhr: ${escapeHtml(m.zuhr)}<br/><a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="color:#047857;font-weight:700;text-decoration:underline;">Directions &rarr;</a>`;
       L.marker([m.latitude, m.longitude]).addTo(masjidLayer).bindPopup(popupHtml);
     });
 
@@ -239,10 +262,21 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607
       return b;
     };
 
+    const fitSignature = `${highlightedAreas.map((a) => a.id).sort().join(",")}|${valid.map((m) => m.id).sort().join(",")}`;
+    if (fitSignature === lastFitSignatureRef.current) {
+      return;
+    }
+    lastFitSignatureRef.current = fitSignature;
+
     if (highlightedAreas.length === 1) {
       const ab = combinedAreaBounds();
       if (ab) {
         map.fitBounds(ab, { padding: [28, 28], maxZoom: 14 });
+        return;
+      }
+      const ha = highlightedAreas[0];
+      if (typeof ha.latitude === "number" && typeof ha.longitude === "number" && Number.isFinite(ha.latitude) && Number.isFinite(ha.longitude) && (ha.latitude !== 0 || ha.longitude !== 0)) {
+        map.setView([ha.latitude, ha.longitude], 13);
         return;
       }
     }
@@ -262,7 +296,30 @@ export function PublicOsmMap({ masjids, highlightedAreas = [], center = [24.8607
     if (ab) {
       map.fitBounds(ab, { padding: [28, 28], maxZoom: 12 });
     }
-  }, [masjids, highlightedAreas]);
+  }, [masjids, highlightedAreas, userCoords]);
+
+  useEffect(() => {
+    const L = (window as unknown as { L?: LeafletLib }).L;
+    const userLayer = userLayerRef.current;
+    const map = mapRef.current;
+    if (!L || !userLayer || !map) return;
+    userLayer.clearLayers();
+    if (userCoords && Number.isFinite(userCoords[0]) && Number.isFinite(userCoords[1]) && (userCoords[0] !== 0 || userCoords[1] !== 0)) {
+      L.circleMarker(userCoords, {
+        radius: 8,
+        color: "#ffffff",
+        weight: 3,
+        fillColor: "#2563eb",
+        fillOpacity: 1,
+      })
+        .addTo(userLayer)
+        .bindTooltip("Your Location", { direction: "top" });
+      if (userCenterVersion > lastUserCenterVersionRef.current) {
+        lastUserCenterVersionRef.current = userCenterVersion;
+        map.setView(userCoords, 14);
+      }
+    }
+  }, [userCoords, userCenterVersion]);
 
   return (
     <div style={{ position: "relative" }}>

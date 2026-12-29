@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -216,7 +217,9 @@ fun HomeScreen(
             if (featureControls.enableRamadanCalendar) {
                 add(HomeShortcut(strings.ramadanCalendar, Icons.Default.NightsStay, "shortcut_ramadan", false, onOpenRamadan))
             }
-            add(HomeShortcut(strings.myRequests, Icons.Default.PendingActions, "shortcut_requests", false, onOpenMyRequests))
+            if (featureControls.enableMasjidSubmission || featureControls.enableTimingRequests) {
+                add(HomeShortcut(strings.myRequests, Icons.Default.PendingActions, "shortcut_requests", false, onOpenMyRequests))
+            }
             customPages.filter { it.showInQuickServices }.forEach { page ->
                 add(
                     HomeShortcut(
@@ -549,7 +552,7 @@ fun HomeScreen(
                         } else if (featureControls.enableMasjidDirectory) {
                             onOpenMasjids()
                         } else {
-                            onOpenPrayerTimings()
+                            onOpenNotifications()
                         }
                     },
                     shape = RoundedCornerShape(20.dp),
@@ -1083,6 +1086,12 @@ private fun LiveBannerCard(
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
                 context.startActivity(intent)
+            }.onFailure {
+                Toast.makeText(
+                    context,
+                    if (isUrdu) "لنک نہیں کھل سکا" else "Unable to open link",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }

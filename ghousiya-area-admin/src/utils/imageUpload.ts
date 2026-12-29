@@ -157,3 +157,73 @@ export async function compressImageFileToDataUrl(
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * Uploads an HTMLCanvasElement poster directly to Cloudinary as JPEG, falling back
+ * to a compact Firestore-safe JPEG Data URL (<= maxChars) if Cloudinary is unavailable.
+ */
+export async function uploadCanvasImage(
+  canvas: HTMLCanvasElement,
+  maxDimension = 1080,
+  maxChars = 180000
+): Promise<string> {
+  const scale =
+    canvas.width > maxDimension || canvas.height > maxDimension
+      ? Math.min(maxDimension / canvas.width, maxDimension / canvas.height)
+      : 1;
+  const targetCanvas = document.createElement("canvas");
+  targetCanvas.width = Math.max(1, Math.round(canvas.width * scale));
+  targetCanvas.height = Math.max(1, Math.round(canvas.height * scale));
+  const ctx = targetCanvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas context unavailable");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+  ctx.drawImage(canvas, 0, 0, targetCanvas.width, targetCanvas.height);
+
+  try {
+    const blob = await new Promise<Blob | null>((resolve) =>
+      targetCanvas.toBlob(resolve, "image/jpeg", 0.9)
+    );
+    if (blob) {
+      const formData = new FormData();
+      formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+      formData.append("file", blob, `ghousiya_poster_${Date.now()}.jpg`);
+      const response = await fetch(CLOUDINARY_UPLOAD_URL, {
+        method: "POST",
+        body: formData,
+      });
+      if (response.ok) {
+        const data = (await response.json()) as { secure_url?: string };
+        if (data.secure_url && data.secure_url.startsWith("https://")) {
+          return data.secure_url;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Poster Cloudinary upload failed, falling back to compact data URL:", err);
+  }
+
+  let workCanvas = targetCanvas;
+  if (workCanvas.width > 640 || workCanvas.height > 800) {
+    const fbScale = Math.min(640 / workCanvas.width, 800 / workCanvas.height);
+    const small = document.createElement("canvas");
+    small.width = Math.max(1, Math.round(workCanvas.width * fbScale));
+    small.height = Math.max(1, Math.round(workCanvas.height * fbScale));
+    const sCtx = small.getContext("2d");
+    if (sCtx) {
+      sCtx.fillStyle = "#ffffff";
+      sCtx.fillRect(0, 0, small.width, small.height);
+      sCtx.drawImage(workCanvas, 0, 0, small.width, small.height);
+      workCanvas = small;
+    }
+  }
+
+  let quality = 0.82;
+  let dataUrl = workCanvas.toDataURL("image/jpeg", quality);
+  while (dataUrl.length > maxChars && quality > 0.32) {
+    quality -= 0.08;
+    dataUrl = workCanvas.toDataURL("image/jpeg", quality);
+  }
+  return dataUrl;
+}
+

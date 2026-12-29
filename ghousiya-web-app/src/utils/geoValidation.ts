@@ -22,6 +22,48 @@ function pointInPolygon(lng: number, lat: number, rings: number[][][]): boolean 
   return true;
 }
 
+function checkGeometryContains(geom: any, lat: number, lng: number): boolean | null {
+  if (!geom || typeof geom !== "object") return null;
+  if (geom.type === "Feature") {
+    return checkGeometryContains(geom.geometry, lat, lng);
+  }
+  if (geom.type === "FeatureCollection" && Array.isArray(geom.features)) {
+    let hadPoly = false;
+    for (const f of geom.features) {
+      const res = checkGeometryContains(f, lat, lng);
+      if (res === true) return true;
+      if (res === false) hadPoly = true;
+    }
+    return hadPoly ? false : null;
+  }
+  if (geom.type === "Polygon" && Array.isArray(geom.coordinates)) {
+    return pointInPolygon(lng, lat, geom.coordinates);
+  }
+  if (geom.type === "MultiPolygon" && Array.isArray(geom.coordinates)) {
+    return geom.coordinates.some((poly: number[][][]) => pointInPolygon(lng, lat, poly));
+  }
+  return null;
+}
+
+export function hasExplicitAreaBoundary(area?: AreaItem | null): boolean {
+  if (!area) return false;
+  if (area.boundaryGeoJson) {
+    try {
+      const parsed = JSON.parse(area.boundaryGeoJson);
+      if (parsed && typeof parsed === "object") return true;
+    } catch {
+      // fall through
+    }
+  }
+  if (area.bounds) {
+    const { south, north, west, east } = area.bounds;
+    if ([south, north, west, east].every((n) => typeof n === "number" && Number.isFinite(n))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Checks whether (lat, lng) lies inside the area's GeoJSON polygon (or fallback bounding box).
  * Returns true if the area has no saved polygon or bounds yet so legacy center-pin areas are not blocked.
@@ -33,13 +75,8 @@ export function isPointInsideArea(lat: number, lng: number, area?: AreaItem | nu
   if (area.boundaryGeoJson) {
     try {
       const parsed = JSON.parse(area.boundaryGeoJson);
-      const geom = parsed?.type === "Feature" ? parsed.geometry : parsed;
-      if (geom?.type === "Polygon" && Array.isArray(geom.coordinates)) {
-        return pointInPolygon(lng, lat, geom.coordinates);
-      }
-      if (geom?.type === "MultiPolygon" && Array.isArray(geom.coordinates)) {
-        return geom.coordinates.some((poly: number[][][]) => pointInPolygon(lng, lat, poly));
-      }
+      const contained = checkGeometryContains(parsed, lat, lng);
+      if (contained !== null) return contained;
     } catch {
       // Fall through to bounds check if JSON is malformed
     }

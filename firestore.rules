@@ -1155,5 +1155,113 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(pageId) && isSuperAdmin();
     }
+
+    // --- Admin & Super Admin Personal 1-on-1 Chat ---
+    function isActiveAdminActor() {
+      return isSuperAdmin() || isActiveAreaAdmin();
+    }
+
+    function isValidAdminChatContact(data, contactUid) {
+      return containsNoSecrets(data) &&
+        data.userId is string && data.userId == contactUid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160)) &&
+        data.role in ['super_admin', 'area_admin'] &&
+        (!('areaId' in data) || data.areaId == null || (data.areaId is string && data.areaId.size() <= 128)) &&
+        (!('areaName' in data) || data.areaName == null || (data.areaName is string && data.areaName.size() <= 120)) &&
+        data.active is bool &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /admin_chat_contacts/{contactUid} {
+      allow get, list: if isActiveAdminActor();
+      allow create, update: if isValidId(contactUid) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'role', 'active', 'updatedAt']) &&
+        isValidAdminChatContact(incoming(), contactUid) &&
+        (
+          isSuperAdmin() ||
+          (isOwner(contactUid) && isActiveAreaAdmin() && incoming().role == 'area_admin')
+        );
+      allow delete: if isValidId(contactUid) && isSuperAdmin();
+    }
+
+    function isValidAdminDirectThread(data) {
+      return containsNoSecrets(data) &&
+        data.participantUids is list &&
+        data.participantUids.size() == 2 &&
+        data.participantUids[0] is string &&
+        data.participantUids[1] is string &&
+        data.participantUids[0] != data.participantUids[1] &&
+        data.participantNames is map &&
+        data.participantRoles is map &&
+        (!('participantAreas' in data) || data.participantAreas == null || data.participantAreas is map) &&
+        (!('lastMessageText' in data) || data.lastMessageText == null || (data.lastMessageText is string && data.lastMessageText.size() <= 200)) &&
+        (!('lastMessageSenderUid' in data) || data.lastMessageSenderUid == null || (data.lastMessageSenderUid is string && data.lastMessageSenderUid.size() <= 128)) &&
+        (!('lastMessageSenderName' in data) || data.lastMessageSenderName == null || (data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 80)) &&
+        (!('lastMessageAt' in data) || data.lastMessageAt == null || isValidTimestamp(data.lastMessageAt)) &&
+        (!('lastReadAt' in data) || data.lastReadAt == null || data.lastReadAt is map) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isThreadMember(threadId) {
+      return isActiveAdminActor() &&
+        exists(/databases/$(database)/documents/admin_direct_threads/$(threadId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/admin_direct_threads/$(threadId)).data.participantUids;
+    }
+
+    function isValidAdminDirectMessage(data, threadId) {
+      return containsNoSecrets(data) &&
+        data.threadId is string && data.threadId == threadId &&
+        data.senderUid is string && data.senderUid == request.auth.uid &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+        data.senderRole in ['super_admin', 'area_admin'] &&
+        data.text is string && data.text.size() <= 2000 &&
+        isValidPhotoUrl(data, 'imageUrl') &&
+        (data.text.size() > 0 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() > 0)) &&
+        data.deleted is bool &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    match /admin_direct_threads/{threadId} {
+      allow get, list: if isActiveAdminActor() &&
+        request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(threadId) &&
+        isActiveAdminActor() &&
+        request.auth.uid in incoming().participantUids &&
+        incoming().keys().hasAll(['participantUids', 'participantNames', 'participantRoles', 'createdAt', 'updatedAt']) &&
+        isValidAdminDirectThread(incoming());
+      allow update: if isValidId(threadId) &&
+        isActiveAdminActor() &&
+        request.auth.uid in existing().participantUids &&
+        incoming().participantUids == existing().participantUids &&
+        incoming().createdAt == existing().createdAt &&
+        isValidAdminDirectThread(incoming());
+      allow delete: if isValidId(threadId) && isSuperAdmin() && request.auth.uid in existing().participantUids;
+
+      match /messages/{messageId} {
+        allow get, list: if isThreadMember(threadId);
+        allow create: if isValidId(threadId) && isValidId(messageId) &&
+          isThreadMember(threadId) &&
+          incoming().keys().hasAll(['threadId', 'senderUid', 'senderName', 'senderRole', 'text', 'deleted', 'createdAt']) &&
+          isValidAdminDirectMessage(incoming(), threadId) &&
+          (
+            (isSuperAdmin() && incoming().senderRole == 'super_admin') ||
+            (!isSuperAdmin() && isActiveAreaAdmin() && incoming().senderRole == 'area_admin')
+          ) &&
+          incoming().deleted == false;
+        allow update: if isValidId(threadId) && isValidId(messageId) &&
+          isThreadMember(threadId) &&
+          existing().senderUid == request.auth.uid &&
+          incoming().threadId == existing().threadId &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['deleted']) &&
+          incoming().deleted == true;
+        allow delete: if isValidId(threadId) && isValidId(messageId) &&
+          isThreadMember(threadId) &&
+          (isSuperAdmin() || existing().senderUid == request.auth.uid);
+      }
+    }
   }
 }

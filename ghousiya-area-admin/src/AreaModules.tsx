@@ -1,12 +1,12 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { addDoc, collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { BarChart3, Edit3, ExternalLink, History, Image as ImageIcon, Save, Share2 } from "lucide-react";
+import { BarChart3, Edit3, ExternalLink, History, Image as ImageIcon, Megaphone, Save, Share2 } from "lucide-react";
 import { auth, db, functions, isFunctionUnavailableError } from "./firebase";
 import type { Strings } from "./i18n";
-import type { AreaActivityLog, AreaItem, AreaReportData, Masjid } from "./types";
+import type { AreaActivityLog, AreaAdminProfile, AreaItem, AreaReportData, BrandingSettings, Masjid } from "./types";
 import { FreeOsmMap } from "./components/FreeOsmMap";
-import { MasjidPosterModal } from "./components/MasjidPosterModal";
+import { MasjidPosterModal, type PosterMode } from "./components/MasjidPosterModal";
 import { isPointInsideArea, isPredefinedTown } from "./utils/geoValidation";
 import { uploadImage } from "./utils/imageUpload";
 
@@ -21,6 +21,8 @@ export function MasjidDetailsModule({
   masjids,
   areaName,
   assignedArea,
+  branding,
+  profile,
   canEditDetails = true,
   canSharePoster = false,
   onNotify,
@@ -29,6 +31,8 @@ export function MasjidDetailsModule({
   masjids: Masjid[];
   areaName: string;
   assignedArea?: AreaItem | null;
+  branding?: BrandingSettings;
+  profile?: AreaAdminProfile | null;
   canEditDetails?: boolean;
   canSharePoster?: boolean;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -43,7 +47,7 @@ export function MasjidDetailsModule({
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [posterMasjid, setPosterMasjid] = useState<Masjid | null>(null);
+  const [posterState, setPosterState] = useState<{ masjid: Masjid | null; mode: PosterMode } | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -78,8 +82,16 @@ export function MasjidDetailsModule({
     if (!editing) return;
     const nextLat = Number(lat);
     const nextLng = Number(lng);
-    if (Number.isNaN(nextLat) || Number.isNaN(nextLng) || nextLat < -90 || nextLat > 90 || nextLng < -180 || nextLng > 180) {
-      onNotify("Latitude/longitude values are out of range.", true);
+    if (
+      !Number.isFinite(nextLat) ||
+      !Number.isFinite(nextLng) ||
+      nextLat < -90 ||
+      nextLat > 90 ||
+      nextLng < -180 ||
+      nextLng > 180 ||
+      (nextLat === 0 && nextLng === 0)
+    ) {
+      onNotify("Please enter valid non-zero latitude/longitude coordinates.", true);
       return;
     }
     if (!isPointInsideArea(nextLat, nextLng, assignedArea)) {
@@ -201,12 +213,17 @@ export function MasjidDetailsModule({
 
               <div className="field" style={{ gridColumn: "span 2" }}>
                 <label>Update Location on Free OpenStreetMap</label>
-                <FreeOsmMap
-                  mode="pick"
-                  pickedLat={Number(lat) || assignedArea?.latitude || 24.8607}
-                  pickedLng={Number(lng) || assignedArea?.longitude || 67.0011}
-                  height="220px"
-                  onNotify={onNotify}
+                {(() => {
+                  const pLat = Number(lat);
+                  const pLng = Number(lng);
+                  const validPin = Number.isFinite(pLat) && Number.isFinite(pLng) && (pLat !== 0 || pLng !== 0);
+                  return (
+                    <FreeOsmMap
+                      mode="pick"
+                      pickedLat={validPin ? pLat : (assignedArea?.latitude ?? 24.8607)}
+                      pickedLng={validPin ? pLng : (assignedArea?.longitude ?? 67.0011)}
+                      height="220px"
+                      onNotify={onNotify}
                   areaBoundaries={
                     assignedArea
                       ? [
@@ -229,6 +246,8 @@ export function MasjidDetailsModule({
                     setLng(String(newLng));
                   }}
                 />
+                  );
+                })()}
               </div>
             </div>
             <div className="actions-row">
@@ -344,21 +363,38 @@ export function MasjidDetailsModule({
                     </td>
                     <td>{m.address}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
-                      <a
-                        className="map-link"
-                        href={`https://www.openstreetmap.org/?mlat=${m.latitude}&mlon=${m.longitude}#map=16/${m.latitude}/${m.longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <ExternalLink size={13} /> {t.viewOnMap}
-                      </a>
+                      {Number.isFinite(m.latitude) && Number.isFinite(m.longitude) && (m.latitude !== 0 || m.longitude !== 0) ? (
+                        <a
+                          className="map-link"
+                          href={`https://www.openstreetmap.org/?mlat=${m.latitude}&mlon=${m.longitude}#map=16/${m.latitude}/${m.longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={13} /> {t.viewOnMap}
+                        </a>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: "0.8rem" }}>No coordinates</span>
+                      )}
                     </td>
                     <td>
                       <div className="actions-row">
                         {canSharePoster && (
-                          <button type="button" className="btn btn-primary btn-sm" onClick={() => setPosterMasjid(m)}>
-                            <Share2 size={14} /> Poster
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => setPosterState({ masjid: m, mode: "timings" })}
+                            >
+                              <Share2 size={14} /> Poster
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-gold btn-sm"
+                              onClick={() => setPosterState({ masjid: m, mode: "announcement" })}
+                            >
+                              <Megaphone size={14} /> Aelan
+                            </button>
+                          </>
                         )}
                         {canEditDetails && (
                           <button type="button" className="btn btn-outline btn-sm" onClick={() => openEdit(m)}>
@@ -375,10 +411,14 @@ export function MasjidDetailsModule({
         )}
       </div>
 
-      {posterMasjid && canSharePoster && (
+      {posterState && canSharePoster && (
         <MasjidPosterModal
-          masjid={posterMasjid}
-          onClose={() => setPosterMasjid(null)}
+          masjid={posterState.masjid}
+          masjids={masjids}
+          branding={branding}
+          profile={profile}
+          initialMode={posterState.mode}
+          onClose={() => setPosterState(null)}
           onNotify={onNotify}
         />
       )}
@@ -430,8 +470,17 @@ export function AreaInfoModule({
     }
     const nextLat = Number(lat);
     const nextLng = Number(lng);
-    if (Number.isNaN(nextLat) || Number.isNaN(nextLng) || !isPointInsideArea(nextLat, nextLng, area)) {
-      onNotify(`Pin location must stay inside the assigned boundary (${area.nameEn}).`, true);
+    if (
+      !Number.isFinite(nextLat) ||
+      !Number.isFinite(nextLng) ||
+      nextLat < -90 ||
+      nextLat > 90 ||
+      nextLng < -180 ||
+      nextLng > 180 ||
+      (nextLat === 0 && nextLng === 0) ||
+      !isPointInsideArea(nextLat, nextLng, area)
+    ) {
+      onNotify(`Pin location must be valid non-zero coordinates inside the assigned boundary (${area.nameEn}).`, true);
       return;
     }
     setBusy(true);
@@ -515,12 +564,17 @@ export function AreaInfoModule({
                 {t.assignedArea} Map Highlight (Read-only boundary set by Super Admin)
                 {isLockedTown ? " — Locked Karachi Town (View Only)" : ""}
               </label>
-              <FreeOsmMap
-                mode={isLockedTown ? "overview" : "pick"}
-                pickedLat={Number(lat) || area.latitude}
-                pickedLng={Number(lng) || area.longitude}
-                height="260px"
-                onNotify={onNotify}
+              {(() => {
+                const pLat = Number(lat);
+                const pLng = Number(lng);
+                const validPin = Number.isFinite(pLat) && Number.isFinite(pLng) && (pLat !== 0 || pLng !== 0);
+                return (
+                  <FreeOsmMap
+                    mode={isLockedTown ? "overview" : "pick"}
+                    pickedLat={validPin ? pLat : area.latitude}
+                    pickedLng={validPin ? pLng : area.longitude}
+                    height="260px"
+                    onNotify={onNotify}
                 areaBoundaries={[
                   {
                     id: area.id,
@@ -540,6 +594,8 @@ export function AreaInfoModule({
                   setLng(String(newLng));
                 }}
               />
+                );
+              })()}
             </div>
           </div>
           {!isLockedTown && (

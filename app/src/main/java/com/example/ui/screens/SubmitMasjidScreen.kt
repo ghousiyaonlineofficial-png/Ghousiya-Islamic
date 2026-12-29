@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.MyLocation
@@ -74,6 +75,7 @@ import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Gold100
 import com.example.ui.theme.Gold700
+import com.example.utils.GeoValidation
 import com.example.utils.LocationHelper
 import com.example.utils.TimeUtils
 import kotlinx.coroutines.delay
@@ -97,6 +99,7 @@ fun SubmitMasjidScreen(
     areasState: UiState<List<AreaItem>>,
     defaultSchedule: DefaultPrayerSchedule? = null,
     isAccountSuspended: Boolean = false,
+    isPaused: Boolean = false,
     onSubmit: suspend (
         name: String, areaId: String, areaName: String, address: String,
         lat: Double, lng: Double, fajr: String?, zuhr: String?, asr: String?,
@@ -112,7 +115,8 @@ fun SubmitMasjidScreen(
 
     var name by remember { mutableStateOf("") }
     var customAreaName by remember { mutableStateOf("") }
-    var selectedArea by remember(areas) { mutableStateOf(areas.firstOrNull()) }
+    var selectedArea by remember { mutableStateOf(areas.firstOrNull()) }
+    var userPickedCustomArea by remember { mutableStateOf(false) }
     var areaExpanded by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var pickedLat by remember { mutableDoubleStateOf(selectedArea?.latitude?.takeIf { it != 0.0 } ?: 24.8607) }
@@ -127,6 +131,18 @@ fun SubmitMasjidScreen(
     var lastAutoFilledArea by remember { mutableStateOf<String?>(null) }
     var locationDetected by remember { mutableStateOf(false) }
     var locationAttempted by remember { mutableStateOf(false) }
+
+    LaunchedEffect(areas) {
+        if (areas.isNotEmpty() && selectedArea == null && !userPickedCustomArea) {
+            val first = areas.first()
+            selectedArea = first
+            if (!locationDetected && mapCenterVersion == 0 && (first.latitude != 0.0 || first.longitude != 0.0)) {
+                pickedLat = first.latitude
+                pickedLng = first.longitude
+                mapCenterVersion++
+            }
+        }
+    }
 
     var photoUrl by remember { mutableStateOf<String?>(null) }
     var isCompressingPhoto by remember { mutableStateOf(false) }
@@ -172,22 +188,17 @@ fun SubmitMasjidScreen(
         val cityText = place.city?.trim().orEmpty()
         val subAreaText = place.area?.trim().orEmpty()
         if (areas.isNotEmpty()) {
-            val matchedByName = areas.firstOrNull { a ->
-                val en = a.nameEn.lowercase(Locale.ROOT)
-                val ur = a.nameUr.lowercase(Locale.ROOT)
-                val ct = a.city.lowercase(Locale.ROOT)
-                (cityText.isNotEmpty() && (ct.contains(cityText.lowercase(Locale.ROOT)) || en.contains(cityText.lowercase(Locale.ROOT)))) ||
-                    (subAreaText.isNotEmpty() && (en.contains(subAreaText.lowercase(Locale.ROOT)) || ur.contains(subAreaText.lowercase(Locale.ROOT))))
-            }
-            val matched = matchedByName ?: areas.minByOrNull { a ->
-                if (a.latitude == 0.0 && a.longitude == 0.0) Double.MAX_VALUE
-                else TimeUtils.haversineDistanceKm(lat, lng, a.latitude, a.longitude)
-            }?.takeIf { a ->
-                (a.latitude != 0.0 || a.longitude != 0.0) &&
-                    TimeUtils.haversineDistanceKm(lat, lng, a.latitude, a.longitude) <= 35.0
-            }
-            if (matched != null) {
-                selectedArea = matched
+            if (!userPickedCustomArea) {
+                val matched = GeoValidation.findBestMatchingArea(
+                    areas = areas,
+                    lat = lat,
+                    lng = lng,
+                    cityText = cityText,
+                    subAreaText = subAreaText
+                )
+                if (matched != null) {
+                    selectedArea = matched
+                }
             }
         } else {
             val label = when {
@@ -267,7 +278,7 @@ fun SubmitMasjidScreen(
         if (trimmed.length < 4 || trimmed == lastAutoFilledAddress) return@LaunchedEffect
         delay(850L)
         if (trimmed != address.trim()) return@LaunchedEffect
-        val cityHint = if (areas.isNotEmpty()) selectedArea?.city.orEmpty() else customAreaName.trim()
+        val cityHint = selectedArea?.city?.takeIf { it.isNotBlank() } ?: customAreaName.trim()
         val combined = if (cityHint.isNotBlank() && !trimmed.contains(cityHint, ignoreCase = true)) {
             "$trimmed, $cityHint"
         } else trimmed
@@ -275,8 +286,8 @@ fun SubmitMasjidScreen(
     }
 
     // Auto-move map whenever user types a City/Area manually
-    LaunchedEffect(customAreaName) {
-        if (areas.isNotEmpty()) return@LaunchedEffect
+    LaunchedEffect(customAreaName, selectedArea) {
+        if (selectedArea != null) return@LaunchedEffect
         val trimmed = customAreaName.trim()
         if (trimmed.length < 3 || trimmed == lastAutoFilledArea) return@LaunchedEffect
         delay(850L)
@@ -355,6 +366,18 @@ fun SubmitMasjidScreen(
                 }
             }
 
+            if (isPaused) {
+                item {
+                    ErrorBanner(
+                        message = if (strings.isUrdu) {
+                            "ایڈمن کی جانب سے نئی مساجد شامل کرنے کی سہولت عارضی طور پر بند ہے۔"
+                        } else {
+                            "Masjid submissions are temporarily paused by administration."
+                        }
+                    )
+                }
+            }
+
             if (isAccountSuspended) {
                 item {
                     ErrorBanner(
@@ -416,6 +439,7 @@ fun SubmitMasjidScreen(
                                     DropdownMenuItem(
                                         text = { Text(area.localizedName(strings.isUrdu)) },
                                         onClick = {
+                                            userPickedCustomArea = false
                                             selectedArea = area
                                             areaExpanded = false
                                             if (area.latitude != 0.0 || area.longitude != 0.0) {
@@ -431,6 +455,7 @@ fun SubmitMasjidScreen(
                                 DropdownMenuItem(
                                     text = { Text(if (strings.isUrdu) "دوسرا علاقہ درج کریں (دیگر)" else "Other / Custom Area") },
                                     onClick = {
+                                        userPickedCustomArea = true
                                         selectedArea = null
                                         areaExpanded = false
                                     }
@@ -473,7 +498,7 @@ fun SubmitMasjidScreen(
                     trailingIcon = {
                         IconButton(
                             onClick = {
-                                val cityHint = if (areas.isNotEmpty()) selectedArea?.city.orEmpty() else customAreaName.trim()
+                                val cityHint = selectedArea?.city?.takeIf { it.isNotBlank() } ?: customAreaName.trim()
                                 val query = if (cityHint.isNotBlank() && !address.contains(cityHint, ignoreCase = true)) {
                                     "${address.trim()}, $cityHint"
                                 } else address.trim()
@@ -568,6 +593,7 @@ fun SubmitMasjidScreen(
                 MasjidLeafletMapView(
                     centerLat = pickedLat,
                     centerLng = pickedLng,
+                    highlightedAreas = listOfNotNull(selectedArea),
                     userLat = userLat,
                     userLng = userLng,
                     pickMode = true,
@@ -650,6 +676,7 @@ fun SubmitMasjidScreen(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(8.dp)
+                                        .minimumInteractiveComponentSize()
                                         .clickable { photoUrl = null }
                                 ) {
                                     Row(
@@ -761,6 +788,20 @@ fun SubmitMasjidScreen(
                             else "Please enter a complete address (at least 4 characters)."
                             return@Button
                         }
+                        if (pickedLat !in -90.0..90.0 || pickedLng !in -180.0..180.0 || (pickedLat == 0.0 && pickedLng == 0.0)) {
+                            errorMsg = if (strings.isUrdu) "براہِ کرم نقشے پر درست مقام منتخب کریں۔"
+                            else "Please select a valid location pin on the map."
+                            return@Button
+                        }
+                        if (selectedArea != null && !GeoValidation.isPointInsideArea(pickedLat, pickedLng, selectedArea)) {
+                            val areaTitle = selectedArea!!.localizedName(strings.isUrdu)
+                            errorMsg = if (strings.isUrdu) {
+                                "مسجد کا پن منتخب کردہ علاقے ($areaTitle) کی حدود کے اندر ہونا ضروری ہے۔"
+                            } else {
+                                "The masjid pin must be inside the selected area boundary ($areaTitle)."
+                            }
+                            return@Button
+                        }
                         isSubmitting = true
                         scope.launch {
                             val result = onSubmit(
@@ -780,7 +821,7 @@ fun SubmitMasjidScreen(
                             }
                         }
                     },
-                    enabled = !isSubmitting && !isAccountSuspended,
+                    enabled = !isSubmitting && !isAccountSuspended && !isPaused,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier

@@ -6,7 +6,7 @@ import {
   signOut,
   User,
 } from "firebase/auth";
-import { addDoc, collection, doc, getDocs, onSnapshot, query, serverTimestamp, where, writeBatch } from "firebase/firestore";
+import { addDoc, collection, doc, getDocs, onSnapshot, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
   BarChart3,
@@ -27,6 +27,7 @@ import {
   MapPin,
   Megaphone,
   Menu,
+  MessageCircle,
   MessageSquare,
   ShieldOff,
   Sparkles,
@@ -35,12 +36,16 @@ import {
 import { ActivationScreen } from "./ActivationScreen";
 import { ActivityHistoryModule, AreaInfoModule, MasjidDetailsModule, ReportsModule } from "./AreaModules";
 import { DashboardOverview, NewMasjidsModule, TimingApprovalsModule } from "./components/ApprovalsModules";
+import { AdminPersonalChatPanel } from "./components/AdminPersonalChatPanel";
 import { CommunityPanel } from "./components/CommunityPanel";
 import { AreaCustomModuleView, AreaLibraryModule, AreaNoticesModule } from "./components/DynamicAreaControls";
 import { RamadanModule } from "./components/RamadanModule";
 import { auth, db, functions, isFirebaseConfigured, isFunctionUnavailableError } from "./firebase";
 import { STRINGS } from "./i18n";
+import { safeHttpsUrl, toDriveDownloadUrl } from "./utils/driveUrl";
 import type {
+  AdminChatContact,
+  AdminDirectThread,
   AreaActivityLog,
   AreaAdminProfile,
   AreaItem,
@@ -121,6 +126,8 @@ export default function App() {
   const [liveBanners, setLiveBanners] = useState<LiveBannerRecord[]>([]);
   const [communities, setCommunities] = useState<CommunityRecord[]>([]);
   const [communityGroups, setCommunityGroups] = useState<CommunityGroupRecord[]>([]);
+  const [adminChatContacts, setAdminChatContacts] = useState<AdminChatContact[]>([]);
+  const [adminDirectThreads, setAdminDirectThreads] = useState<AdminDirectThread[]>([]);
   const [defaultSchedules, setDefaultSchedules] = useState<DefaultPrayerSchedule[]>([]);
   const [areaNotices, setAreaNotices] = useState<SystemNotificationRecord[]>([]);
   const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
@@ -182,6 +189,8 @@ export default function App() {
         setRamadanVersions([]);
         setAssignedArea(null);
         setRecentLogs([]);
+        setAdminChatContacts([]);
+        setAdminDirectThreads([]);
         setDefaultSchedules([]);
       } else {
         if (!sessionStorage.getItem(AA_SESSION_KEY)) {
@@ -240,6 +249,15 @@ export default function App() {
     profile!.activated === true &&
     profile!.superAdminApproved === true;
 
+  const unreadPersonalChats = useMemo(() => {
+    if (!profile) return 0;
+    return adminDirectThreads.filter((th) => {
+      const lastSec = th.lastMessageAt?.seconds ?? 0;
+      const myReadSec = th.lastReadAt?.[profile.userId]?.seconds ?? 0;
+      return Boolean(th.lastMessageSenderUid) && th.lastMessageSenderUid !== profile.userId && lastSec > myReadSec;
+    }).length;
+  }, [adminDirectThreads, profile]);
+
   const navItems = useMemo(() => {
     if (!isAuthorizedAdmin || !profile) return [];
     const list: Array<{ id: AreaTab; label: string; icon: ReactNode; badge?: number }> = [
@@ -274,10 +292,13 @@ export default function App() {
     if (profile.canManageAreaLibrary) {
       list.push({ id: "area_library", label: lang === "ur" ? "دعائیں و لائبریری" : "Duas & Library", icon: <BookOpenCheck size={17} /> });
     }
+    const visibleCommunityGroups = communityGroups.filter((g) =>
+      communities.some((c) => c.id === g.communityId && c.active !== false)
+    );
     const isCommunityModerator =
       Boolean(profile.canModerateCommunity) ||
       communities.some((c) => (c.adminUids || []).includes(profile.userId)) ||
-      communityGroups.some((g) => (g.adminUids || []).includes(profile.userId));
+      visibleCommunityGroups.some((g) => (g.adminUids || []).includes(profile.userId));
     if (isCommunityModerator) {
       list.push({
         id: "community",
@@ -285,8 +306,14 @@ export default function App() {
         icon: <MessageSquare size={17} />,
       });
     }
+    list.push({
+      id: "personal_chat",
+      label: t.navPersonalChat,
+      icon: <MessageCircle size={17} />,
+      badge: unreadPersonalChats,
+    });
     return list;
-  }, [isAuthorizedAdmin, profile, submissions, timingRequests, communities, communityGroups, t, lang]);
+  }, [isAuthorizedAdmin, profile, submissions, timingRequests, communities, communityGroups, unreadPersonalChats, t, lang]);
 
   const visibleCustomPages = useMemo(() => {
     if (!isAuthorizedAdmin || !profile) return [];
@@ -330,6 +357,8 @@ export default function App() {
       setLiveBanners([]);
       setCommunities([]);
       setCommunityGroups([]);
+      setAdminChatContacts([]);
+      setAdminDirectThreads([]);
       setAreaNotices([]);
       setLibraryItems([]);
       setCustomPages([]);
@@ -394,7 +423,8 @@ export default function App() {
       profile.canApproveMasjidDetails ||
       profile.canApprovePrayerTimings ||
       profile.canManageArea ||
-      profile.canSharePoster
+      profile.canSharePoster ||
+      profile.canPublishAreaNotices
     ) {
       unsubs.push(
         onSnapshot(
@@ -542,6 +572,47 @@ export default function App() {
     } else {
       setLibraryItems([]);
     }
+
+    // Personal 1-on-1 Admin Chat: auto-register self in contact directory and subscribe to contacts & threads
+    setDoc(
+      doc(db, "admin_chat_contacts", profile.userId),
+      {
+        userId: profile.userId,
+        displayName: (profile.displayName || profile.email || "Area Admin").slice(0, 80),
+        email: profile.email ? profile.email.slice(0, 160) : null,
+        role: "area_admin",
+        areaId: profile.areaId || null,
+        areaName: profile.areaName || null,
+        active: true,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {});
+
+    unsubs.push(
+      onSnapshot(
+        collection(db, "admin_chat_contacts"),
+        (s) => {
+          setAdminChatContacts(
+            s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminChatContact, "id">) }))
+          );
+        },
+        () => setAdminChatContacts([])
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, "admin_direct_threads"), where("participantUids", "array-contains", profile.userId)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<AdminDirectThread, "id">) }))
+            .sort((a, b) => (b.lastMessageAt?.seconds ?? 0) - (a.lastMessageAt?.seconds ?? 0));
+          setAdminDirectThreads(rows);
+        },
+        () => setAdminDirectThreads([])
+      )
+    );
 
     return () => {
       cancelled = true;
@@ -925,8 +996,8 @@ export default function App() {
   const brandTagline = branding.tagline?.trim() || t.panelTitle;
   const brandLogo = resolveWebAppIcon(branding);
   const downloadAppUrl =
-    (branding.androidApkUrl?.trim().startsWith("https://") ? branding.androidApkUrl.trim() : null) ||
-    (branding.playStoreUrl?.trim().startsWith("https://") ? branding.playStoreUrl.trim() : null);
+    (branding.androidApkUrl ? toDriveDownloadUrl(branding.androidApkUrl) : null) ||
+    safeHttpsUrl(branding.playStoreUrl);
 
   return (
     <div className="app-shell">
@@ -1195,6 +1266,8 @@ export default function App() {
               masjids={areaMasjids}
               areaName={profile.areaName}
               assignedArea={assignedArea}
+              branding={branding}
+              profile={profile}
               canEditDetails={Boolean(profile.canApproveMasjidDetails)}
               canSharePoster={Boolean(profile.canSharePoster)}
               onNotify={notify}
@@ -1238,7 +1311,14 @@ export default function App() {
           )}
 
           {activeTab === "area_notices" && profile.canPublishAreaNotices && (
-            <AreaNoticesModule profile={profile} notices={areaNotices} lang={lang} onNotify={notify} />
+            <AreaNoticesModule
+              profile={profile}
+              notices={areaNotices}
+              masjids={areaMasjids}
+              branding={branding}
+              lang={lang}
+              onNotify={notify}
+            />
           )}
 
           {activeTab === "area_library" && profile.canManageAreaLibrary && (
@@ -1253,7 +1333,17 @@ export default function App() {
             <CommunityPanel
               profile={profile}
               communities={communities}
-              groups={communityGroups}
+              groups={communityGroups.filter((g) => communities.some((c) => c.id === g.communityId && c.active !== false))}
+              lang={lang}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === "personal_chat" && (
+            <AdminPersonalChatPanel
+              profile={profile}
+              contacts={adminChatContacts}
+              threads={adminDirectThreads}
               lang={lang}
               onNotify={notify}
             />

@@ -362,6 +362,45 @@ export interface CommunityMessageRecord {
   createdAt?: Timestamp | null;
 }
 
+export interface AdminChatContact {
+  id: string;
+  userId: string;
+  displayName: string;
+  email?: string | null;
+  role: "super_admin" | "area_admin";
+  areaId?: string | null;
+  areaName?: string | null;
+  active: boolean;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AdminDirectThread {
+  id: string;
+  participantUids: string[];
+  participantNames: Record<string, string>;
+  participantRoles: Record<string, "super_admin" | "area_admin">;
+  participantAreas?: Record<string, string | null> | null;
+  lastMessageText?: string | null;
+  lastMessageSenderUid?: string | null;
+  lastMessageSenderName?: string | null;
+  lastMessageAt?: Timestamp | null;
+  lastReadAt?: Record<string, Timestamp | null> | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AdminDirectMessage {
+  id: string;
+  threadId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: "super_admin" | "area_admin";
+  text: string;
+  imageUrl?: string | null;
+  deleted: boolean;
+  createdAt?: Timestamp | null;
+}
+
 export interface BrandingSettings {
   appName?: string | null;
   tagline?: string | null;
@@ -592,6 +631,7 @@ export type SuperTab =
   | "notifications"
   | "banners"
   | "community"
+  | "personal_chat"
   | "themes"
   | "branding"
   | "app_update"

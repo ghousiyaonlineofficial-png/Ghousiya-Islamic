@@ -98,19 +98,25 @@ export function CommunityPanel({ profile, communities, groups, lang, onNotify }:
   }, [communities, selectedCommunity]);
 
   useEffect(() => {
-    if (selectedCommunity && commGroups.length > 0 && !commGroups.some((g) => g.id === selectedGroupId)) {
+    if (!selectedCommunity || commGroups.length === 0) {
+      if (selectedGroupId !== null) setSelectedGroupId(null);
+      return;
+    }
+    if (!commGroups.some((g) => g.id === selectedGroupId)) {
       setSelectedGroupId(commGroups[0].id);
     }
   }, [selectedCommunity, commGroups, selectedGroupId]);
 
+  const activeGroupId = selectedGroup?.id || null;
+
   useEffect(() => {
-    if (!db || !selectedGroup) {
+    if (!db || !activeGroupId) {
       setMessages([]);
       return;
     }
     const q = query(
       collection(db, "community_messages"),
-      where("groupId", "==", selectedGroup.id),
+      where("groupId", "==", activeGroupId),
       where("deleted", "==", false)
     );
     const unsub = onSnapshot(
@@ -125,7 +131,7 @@ export function CommunityPanel({ profile, communities, groups, lang, onNotify }:
       () => setMessages([])
     );
     return () => unsub();
-  }, [selectedGroup]);
+  }, [activeGroupId]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });

@@ -1,21 +1,24 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Bell, BookOpenCheck, CalendarDays, Edit3, ImagePlus, Save, Send, ShieldCheck, Trash2, X } from "lucide-react";
+import { Bell, BookOpenCheck, CalendarDays, Edit3, ImagePlus, Megaphone, Save, Send, ShieldCheck, Trash2, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { SuperStrings } from "../i18n";
 import type {
   AreaItem,
   AuditLogEntry,
+  BrandingSettings,
   GlobalHijriSettings,
   GlobalNotificationSettings,
   IslamicLibraryItem,
   Language,
+  Masjid,
   QuranSourceSettings,
   SystemNotificationRecord,
 } from "../types";
 import { uploadImage } from "../utils/imageUpload";
 import { IslamicLibraryManager } from "./IslamicLibraryManager";
+import { MasjidPosterModal } from "./MasjidPosterModal";
 
 const HIJRI_MONTHS_EN = [
   "Muharram", "Safar", "Rabi' al-Awwal", "Rabi' al-Thani",
@@ -188,6 +191,8 @@ export function NotificationsView({
   notifications,
   sentList,
   areas,
+  masjids = [],
+  branding,
   actorUid,
   actorEmail,
   onNotify,
@@ -196,6 +201,8 @@ export function NotificationsView({
   notifications: GlobalNotificationSettings;
   sentList: SystemNotificationRecord[];
   areas: AreaItem[];
+  masjids?: Masjid[];
+  branding?: BrandingSettings;
   actorUid: string;
   actorEmail: string;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -211,6 +218,7 @@ export function NotificationsView({
   const [imageUrl, setImageUrl] = useState("");
   const [deliveryStatus, setDeliveryStatus] = useState<"queued" | "published" | "sent" | "failed">("published");
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [showPosterStudio, setShowPosterStudio] = useState(false);
   const [busy, setBusy] = useState(false);
   const formCardRef = useRef<HTMLDivElement | null>(null);
 
@@ -572,6 +580,14 @@ export function NotificationsView({
                   <ImagePlus size={15} /> {uploadingImg ? "Uploading..." : "Upload Image"}
                   <input type="file" accept="image/*" hidden onChange={handleImageUpload} disabled={uploadingImg || busy} />
                 </label>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setShowPosterStudio(true)}
+                  disabled={uploadingImg || busy}
+                >
+                  <Megaphone size={15} /> Create Masjid Aelan Poster
+                </button>
                 {imageUrl && (
                   <button type="button" className="btn btn-outline btn-sm" onClick={() => setImageUrl("")}>
                     <X size={14} /> Clear
@@ -582,7 +598,7 @@ export function NotificationsView({
                 <img
                   src={imageUrl}
                   alt="Notification attachment preview"
-                  style={{ marginTop: 8, maxHeight: 120, borderRadius: 10, objectFit: "cover", border: "1px solid var(--border)" }}
+                  style={{ marginTop: 8, maxHeight: 160, borderRadius: 10, objectFit: "contain", border: "1px solid var(--border)", background: "var(--emerald-950)" }}
                 />
               )}
             </div>
@@ -604,6 +620,28 @@ export function NotificationsView({
           </div>
         </form>
       </div>
+
+      {showPosterStudio && (
+        <MasjidPosterModal
+          masjid={masjids[0] || null}
+          masjids={masjids}
+          areas={areas}
+          branding={branding}
+          initialMode="announcement"
+          onUsePosterImage={(payload) => {
+            setImageUrl(payload.imageUrl);
+            if (!title.trim()) setTitle(payload.title);
+            if (!body.trim()) setBody(payload.body);
+            setCategory(payload.category);
+            if (payload.areaId) {
+              setAudience("area");
+              setAreaId(payload.areaId);
+            }
+          }}
+          onClose={() => setShowPosterStudio(false)}
+          onNotify={onNotify}
+        />
+      )}
 
       <div className="card">
         <h3>{t.deliveryHistory} ({sentList.length})</h3>

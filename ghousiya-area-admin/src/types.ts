@@ -259,7 +259,49 @@ export type AreaTab =
   | "area_notices"
   | "area_library"
   | "custom_page"
-  | "community";
+  | "community"
+  | "personal_chat";
+
+export type AdminChatRole = "super_admin" | "area_admin";
+
+export interface AdminChatContact {
+  id: string;
+  userId: string;
+  displayName: string;
+  email?: string | null;
+  role: AdminChatRole;
+  areaId?: string | null;
+  areaName?: string | null;
+  active: boolean;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AdminDirectThread {
+  id: string;
+  participantUids: string[];
+  participantNames?: Record<string, string>;
+  participantRoles?: Record<string, AdminChatRole>;
+  participantAreas?: Record<string, string | null>;
+  lastMessageText?: string | null;
+  lastMessageSenderUid?: string | null;
+  lastMessageSenderName?: string | null;
+  lastMessageAt?: Timestamp | null;
+  lastReadAt?: Record<string, Timestamp | null | undefined>;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AdminDirectMessage {
+  id: string;
+  threadId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: AdminChatRole;
+  text: string;
+  imageUrl?: string | null;
+  deleted: boolean;
+  createdAt?: Timestamp | null;
+}
 
 export type CommunitySenderRole = "super_admin" | "community_admin" | "member";
 
