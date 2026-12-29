@@ -315,9 +315,12 @@ service cloud.firestore {
         (!('ramadanNotificationsAllowed' in data) || data.ramadanNotificationsAllowed is bool) &&
         (!('sourceId' in data) || (data.sourceId is string && data.sourceId.size() <= 80)) &&
         (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 240)) &&
-        (!('surahCount' in data) || data.surahCount == 114) &&
-        (!('paraCount' in data) || data.paraCount == 30) &&
-        (!('ayahCount' in data) || data.ayahCount == 6236) &&
+        (!('surahCount' in data) || (data.surahCount is int && data.surahCount >= 1 && data.surahCount <= 114)) &&
+        (!('paraCount' in data) || (data.paraCount is int && data.paraCount >= 1 && data.paraCount <= 30)) &&
+        (!('ayahCount' in data) || (data.ayahCount is int && data.ayahCount >= 1 && data.ayahCount <= 7000)) &&
+        (!('surahsJsonUrl' in data) || data.surahsJsonUrl == null || data.surahsJsonUrl == '' || (data.surahsJsonUrl is string && data.surahsJsonUrl.size() <= 500 && data.surahsJsonUrl.matches('^https://.*'))) &&
+        (!('surahsFileName' in data) || data.surahsFileName == null || (data.surahsFileName is string && data.surahsFileName.size() <= 180)) &&
+        (!('surahsUploadedAt' in data) || data.surahsUploadedAt == null || (data.surahsUploadedAt is string && data.surahsUploadedAt.size() <= 60)) &&
         (!('arabicOnlyVerified' in data) || data.arabicOnlyVerified is bool) &&
         (!('checksumSha256' in data) || (data.checksumSha256 is string && data.checksumSha256.size() <= 128)) &&
         (!('published' in data) || data.published is bool) &&
@@ -651,7 +654,7 @@ service cloud.firestore {
 
     // --- Global App Settings (Super Admin write only; public read for global Hijri, notifications, branding, app_update & feature_controls) ---
     match /app_settings/{settingId} {
-      allow get: if isValidId(settingId) && (settingId in ['hijri_global', 'notifications_global', 'branding', 'app_update', 'feature_controls'] || isSignedIn());
+      allow get: if isValidId(settingId) && (settingId in ['hijri_global', 'notifications_global', 'branding', 'app_update', 'feature_controls', 'quran_source'] || isSignedIn());
       allow list: if isSuperAdmin();
       allow create, update: if isValidId(settingId) && isSuperAdmin() && (
         (settingId == 'feature_controls' &&
@@ -683,7 +686,8 @@ service cloud.firestore {
           incoming().keys().hasOnly([
             'globalOffset', 'maxPersonalOffset',
             'notificationsEnabled', 'fajrAllowed', 'zuhrAllowed', 'asrAllowed', 'maghribAllowed', 'ishaAllowed', 'ramadanNotificationsAllowed',
-            'sourceId', 'sourceUrl', 'surahCount', 'paraCount', 'ayahCount', 'arabicOnlyVerified', 'checksumSha256', 'published',
+            'sourceId', 'sourceUrl', 'surahCount', 'paraCount', 'ayahCount', 'surahsJsonUrl', 'surahsFileName', 'surahsUploadedAt',
+            'arabicOnlyVerified', 'checksumSha256', 'published',
             'updatedBy', 'updatedAt'
           ]) &&
           isValidSimpleAppSetting(incoming()))

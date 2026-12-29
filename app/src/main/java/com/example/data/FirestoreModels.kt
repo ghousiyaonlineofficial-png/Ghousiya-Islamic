@@ -462,6 +462,23 @@ data class IslamicLibraryItem(
 
 @Keep
 @IgnoreExtraProperties
+data class QuranSourceSettings(
+    val sourceId: String? = null,
+    val sourceUrl: String? = null,
+    val surahCount: Int = 114,
+    val paraCount: Int = 30,
+    val ayahCount: Int = 6236,
+    val arabicOnlyVerified: Boolean = true,
+    val checksumSha256: String? = null,
+    val surahsJsonUrl: String? = null,
+    val surahsFileName: String? = null,
+    val surahsUploadedAt: String? = null,
+    val published: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class FeatureControlsSettings(
     val enableMasjidDirectory: Boolean = true,
     val enableMasjidSubmission: Boolean = true,

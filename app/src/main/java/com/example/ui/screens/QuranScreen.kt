@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +76,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.IslamicLibraryItem
 import com.example.data.QuranParaInfo
 import com.example.data.QuranRepository
+import com.example.data.QuranSourceSettings
 import com.example.data.QuranSurah
 import com.example.ui.components.DriveViewerDialog
 import com.example.ui.components.GhousiyaTopBar
@@ -93,6 +95,7 @@ fun QuranScreen(
     driveItems: List<IslamicLibraryItem> = emptyList(),
     surahs: List<QuranSurah> = emptyList(),
     paras: List<QuranParaInfo> = emptyList(),
+    quranSource: QuranSourceSettings = QuranSourceSettings(),
     quranLoading: Boolean = false,
     lastReadSurah: Int = 1,
     lastReadAyah: Int = 1,
@@ -125,7 +128,7 @@ fun QuranScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(quranSource.surahsJsonUrl, quranSource.checksumSha256) {
         onLoadQuran()
     }
 
@@ -262,7 +265,70 @@ fun QuranScreen(
             )
 
             if (activeTab == 0) {
+                if (!quranSource.published) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(38.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = if (strings.isUrdu) {
+                                    "سپر ایڈمن کی جانب سے 114 سورتیں عارضی طور پر بند ہیں۔"
+                                } else {
+                                    "Read 114 Surahs is currently unpublished by Super Admin."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
                 // Surahs Tab
+                if (!quranSource.surahsJsonUrl.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Verified,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (strings.isUrdu) {
+                                    "آفیشل ${surahs.size.takeIf { it > 0 } ?: quranSource.surahCount} سورتیں — سپر ایڈمن"
+                                } else {
+                                    "Official ${surahs.size.takeIf { it > 0 } ?: quranSource.surahCount} Surahs — Super Admin"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -447,6 +513,7 @@ fun QuranScreen(
                             }
                         }
                     }
+                }
                 }
             } else {
                 // Uploaded Library Tab

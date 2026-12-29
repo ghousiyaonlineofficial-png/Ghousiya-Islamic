@@ -85,6 +85,7 @@ import {
   type Language,
   type LiveBannerRecord,
   type Masjid,
+  type QuranSourceSettings,
   type RamadanCalendar,
   type SystemNotificationRecord,
   type TasbeehZikrItem,
@@ -201,6 +202,7 @@ export default function App() {
   const [aboutSections, setAboutSections] = useState<AboutSectionRecord[]>([]);
   const [termsSections, setTermsSections] = useState<AboutSectionRecord[]>([]);
   const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
+  const [quranSource, setQuranSource] = useState<QuranSourceSettings | null>(null);
   const [defaultSchedules, setDefaultSchedules] = useState<DefaultPrayerSchedule[]>([]);
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>("");
   const [tasbeehZikrs, setTasbeehZikrs] = useState<TasbeehZikrItem[]>([]);
@@ -501,6 +503,11 @@ export default function App() {
           setLibraryItems(rows);
         },
         () => setLibraryItems([])
+      ),
+      onSnapshot(
+        doc(db, "app_settings", "quran_source"),
+        (snap) => setQuranSource(snap.exists() ? (snap.data() as QuranSourceSettings) : null),
+        () => setQuranSource(null)
       ),
       onSnapshot(
         query(collection(db, "default_prayer_times"), where("active", "==", true)),
@@ -1620,6 +1627,7 @@ export default function App() {
             <QuranTab
               ur={ur}
               branding={branding}
+              quranSource={quranSource}
               libraryItems={libraryItems.filter(
                 (item) => item.category === "quran_arabic" || item.category === "quran_translation"
               )}

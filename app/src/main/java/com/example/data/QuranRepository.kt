@@ -45,47 +45,109 @@ class QuranRepository(private val appContext: Context) {
     @Volatile
     private var cachedSurahs: List<QuranSurah>? = null
     @Volatile
+    private var cachedSourceKey: String? = null
+    @Volatile
     private var cachedParas: List<QuranParaInfo>? = null
 
-    suspend fun getAllSurahs(): List<QuranSurah> = withContext(Dispatchers.IO) {
-        cachedSurahs?.let { return@withContext it }
+    suspend fun getAllSurahs(
+        remoteJsonUrl: String? = null,
+        checksumSha256: String? = null
+    ): List<QuranSurah> = withContext(Dispatchers.IO) {
+        val cleanRemoteUrl = remoteJsonUrl?.trim()?.takeIf { it.startsWith("https://") }
+        val sourceKey = if (cleanRemoteUrl != null) "$cleanRemoteUrl|${checksumSha256 ?: ""}" else "bundled"
+        if (cachedSourceKey == sourceKey && cachedSurahs != null) {
+            return@withContext cachedSurahs!!
+        }
         mutex.withLock {
-            cachedSurahs?.let { return@withContext it }
-            val jsonText = appContext.assets.open("quran_uthmani.json")
-                .bufferedReader(Charsets.UTF_8)
-                .use { it.readText() }
-            val root = JSONObject(jsonText)
-            val arr = root.getJSONArray("surahs")
-            val result = ArrayList<QuranSurah>(arr.length())
-            for (i in 0 until arr.length()) {
-                val s = arr.getJSONObject(i)
-                val sNum = s.getInt("n")
-                val sAr = s.getString("ar")
-                val sEn = s.getString("en")
-                val rt = s.getString("rt")
-                val aArr = s.getJSONArray("ayahs")
-                val ayahs = ArrayList<QuranAyah>(aArr.length())
-                for (j in 0 until aArr.length()) {
-                    val a = aArr.getJSONObject(j)
-                    val ayahNum = a.getInt("n")
-                    // Strip only UTF-8 BOM and redundant Bismillah prefix prepended by alquran.cloud to Ayah 1 (Surahs 2..114 except 9)
-                    val arabicText = stripRedundantBismillah(
-                        text = a.getString("t").removePrefix("\uFEFF"),
-                        surahNumber = sNum,
-                        numberInSurah = ayahNum
-                    )
-                    ayahs.add(
-                        QuranAyah(
-                            numberInSurah = ayahNum,
-                            globalNumber = a.getInt("g"),
-                            juz = a.getInt("j"),
-                            page = a.getInt("p"),
-                            text = arabicText,
-                            surahNumber = sNum,
-                            surahNameAr = sAr
-                        )
-                    )
+            if (cachedSourceKey == sourceKey && cachedSurahs != null) {
+                return@withContext cachedSurahs!!
+            }
+            val jsonText = if (cleanRemoteUrl != null) {
+                fetchAndCacheRemoteJson(cleanRemoteUrl, sourceKey)
+                    ?: readBundledJson()
+            } else {
+                readBundledJson()
+            }
+            val parsed = runCatching { parseSurahsJson(jsonText) }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: parseSurahsJson(readBundledJson())
+
+            cachedSurahs = parsed
+            cachedParas = null
+            cachedSourceKey = sourceKey
+            parsed
+        }
+    }
+
+    private fun readBundledJson(): String =
+        appContext.assets.open("quran_uthmani.json")
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+
+    private fun fetchAndCacheRemoteJson(url: String, sourceKey: String): String? {
+        val safeHash = sourceKey.hashCode().toUInt().toString(16)
+        val cacheFile = java.io.File(appContext.filesDir, "quran_remote_$safeHash.json")
+        if (cacheFile.exists() && cacheFile.length() > 100L) {
+            return runCatching { cacheFile.readText(Charsets.UTF_8) }.getOrNull()
+        }
+        return runCatching {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            conn.instanceFollowRedirects = true
+            try {
+                if (conn.responseCode !in 200..299) return null
+                val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (text.length > 100) {
+                    runCatching { cacheFile.writeText(text, Charsets.UTF_8) }
                 }
+                text
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun parseSurahsJson(jsonText: String): List<QuranSurah> {
+        val root = JSONObject(jsonText)
+        val arr = when {
+            root.has("surahs") -> root.getJSONArray("surahs")
+            root.has("data") && root.getJSONObject("data").has("surahs") ->
+                root.getJSONObject("data").getJSONArray("surahs")
+            else -> return emptyList()
+        }
+        val result = ArrayList<QuranSurah>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.getJSONObject(i)
+            val sNum = if (s.has("n")) s.getInt("n") else s.optInt("number", i + 1)
+            val sAr = s.optString("ar").ifBlank { s.optString("name") }
+            val sEn = s.optString("en").ifBlank { s.optString("englishName", "Surah $sNum") }
+            val rt = s.optString("rt").ifBlank { s.optString("revelationType", "Meccan") }
+            val aArr = s.optJSONArray("ayahs") ?: continue
+            val ayahs = ArrayList<QuranAyah>(aArr.length())
+            for (j in 0 until aArr.length()) {
+                val a = aArr.getJSONObject(j)
+                val ayahNum = if (a.has("n")) a.getInt("n") else a.optInt("numberInSurah", j + 1)
+                val rawText = if (a.has("t")) a.getString("t") else a.optString("text", "")
+                val arabicText = stripRedundantBismillah(
+                    text = rawText.removePrefix("\uFEFF"),
+                    surahNumber = sNum,
+                    numberInSurah = ayahNum
+                )
+                ayahs.add(
+                    QuranAyah(
+                        numberInSurah = ayahNum,
+                        globalNumber = if (a.has("g")) a.getInt("g") else a.optInt("number", j + 1),
+                        juz = (if (a.has("j")) a.getInt("j") else a.optInt("juz", 1)).coerceIn(1, 30),
+                        page = if (a.has("p")) a.getInt("p") else a.optInt("page", 1),
+                        text = arabicText,
+                        surahNumber = sNum,
+                        surahNameAr = sAr
+                    )
+                )
+            }
+            if (sNum in 1..114 && ayahs.isNotEmpty()) {
                 result.add(
                     QuranSurah(
                         number = sNum,
@@ -96,14 +158,13 @@ class QuranRepository(private val appContext: Context) {
                     )
                 )
             }
-            cachedSurahs = result
-            result
         }
+        return result.sortedBy { it.number }
     }
 
     suspend fun getParaIndex(): List<QuranParaInfo> = withContext(Dispatchers.IO) {
         cachedParas?.let { return@withContext it }
-        val surahs = getAllSurahs()
+        val surahs = cachedSurahs ?: getAllSurahs()
         val grouped = surahs.flatMap { it.ayahs }.groupBy { it.juz }
         val list = (1..30).mapNotNull { juzNum ->
             val ayahs = grouped[juzNum] ?: return@mapNotNull null

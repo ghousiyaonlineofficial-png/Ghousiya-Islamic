@@ -691,6 +691,28 @@ class GhousiyaRepository(
         )
     }
 
+    fun observeQuranSource(userId: String?): Flow<QuranSourceSettings> = flow {
+        val path = "app_settings/quran_source"
+        emitAll(
+            db.collection("app_settings").document("quran_source")
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            QuranSourceSettings::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: QuranSourceSettings()
+                    } else {
+                        QuranSourceSettings()
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
     // --- Super Admin Dynamic Feature Toggles & Custom Pages ---
     fun observeFeatureControls(userId: String?): Flow<FeatureControlsSettings> = flow {
         val path = "app_settings/feature_controls"

@@ -464,3 +464,150 @@ export async function uploadLibraryFile(
     storageProvider: "cloudinary",
   };
 }
+
+export interface SurahsUploadResult {
+  url: string;
+  fileName: string;
+  fileSize: number;
+  surahCount: number;
+  paraCount: number;
+  ayahCount: number;
+  checksumSha256: string;
+}
+
+interface RawAyahInput {
+  n?: number;
+  numberInSurah?: number;
+  g?: number;
+  number?: number;
+  j?: number;
+  juz?: number;
+  p?: number;
+  page?: number;
+  t?: string;
+  text?: string;
+}
+
+interface RawSurahInput {
+  n?: number;
+  number?: number;
+  ar?: string;
+  name?: string;
+  nameArabic?: string;
+  en?: string;
+  englishName?: string;
+  nameEnglish?: string;
+  tr?: string;
+  englishNameTranslation?: string;
+  rt?: string;
+  revelationType?: string;
+  ayahs?: RawAyahInput[];
+}
+
+async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const digest = await crypto.subtle.digest("SHA-256", ab);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return "";
+}
+
+/**
+ * Validates and normalizes a complete Quran JSON (supports both compact app format
+ * `{ surahs: [{ n, ar, en, rt, ayahs: [{ n, g, j, p, t }] }] }` and standard
+ * api.alquran.cloud `{ data: { surahs: [...] } }` format), computes SHA-256, and
+ * uploads it directly to Cloudinary raw storage so Web & Android load Super Admin's
+ * official 114 Surahs in one cached request.
+ */
+export async function normalizeAndUploadSurahsJson(
+  parsedJson: unknown,
+  originalFileName: string,
+  onProgress?: (label: string) => void
+): Promise<SurahsUploadResult> {
+  onProgress?.("Validating Surahs JSON...");
+  const root = parsedJson as { surahs?: RawSurahInput[]; data?: { surahs?: RawSurahInput[] } };
+  const rawSurahs = Array.isArray(root?.surahs)
+    ? root.surahs
+    : Array.isArray(root?.data?.surahs)
+      ? root.data.surahs
+      : [];
+
+  if (rawSurahs.length === 0) {
+    throw new Error("Invalid Quran JSON: could not find a 'surahs' array.");
+  }
+
+  const juzSet = new Set<number>();
+  let ayahCount = 0;
+
+  const compactSurahs = rawSurahs
+    .map((s, sIdx) => {
+      const n = Number(s.n ?? s.number ?? sIdx + 1);
+      const ar = String(s.ar ?? s.name ?? s.nameArabic ?? "").trim();
+      const en = String(s.en ?? s.englishName ?? s.nameEnglish ?? `Surah ${n}`).trim();
+      const tr = String(s.tr ?? s.englishNameTranslation ?? "").trim();
+      const rt = String(s.rt ?? s.revelationType ?? "Meccan").trim();
+      const rawAyahs = Array.isArray(s.ayahs) ? s.ayahs : [];
+      const ayahs = rawAyahs.map((a, aIdx) => {
+        const ayahNum = Number(a.n ?? a.numberInSurah ?? aIdx + 1);
+        const globalNum = Number(a.g ?? a.number ?? ayahCount + 1);
+        const juz = Math.max(1, Math.min(30, Number(a.j ?? a.juz ?? 1)));
+        const page = Number(a.p ?? a.page ?? 1);
+        const text = String(a.t ?? a.text ?? "").replace(/^\uFEFF/, "");
+        juzSet.add(juz);
+        ayahCount += 1;
+        return { n: ayahNum, g: globalNum, j: juz, p: page, t: text };
+      });
+      return { n, ar, en, ...(tr ? { tr } : {}), rt, ayahs };
+    })
+    .filter((s) => s.n >= 1 && s.n <= 114 && s.ayahs.length > 0)
+    .sort((a, b) => a.n - b.n);
+
+  if (compactSurahs.length === 0 || ayahCount === 0) {
+    throw new Error("Invalid Quran JSON: no valid Surahs or Ayahs found.");
+  }
+
+  const serialized = JSON.stringify({ surahs: compactSurahs });
+  const bytes = new TextEncoder().encode(serialized);
+  if (bytes.byteLength > MAX_DOC_BYTES) {
+    throw new Error("Quran JSON file is too large (max 25 MB).");
+  }
+
+  onProgress?.("Computing SHA-256 checksum...");
+  const checksumSha256 = await computeSha256Hex(bytes);
+
+  onProgress?.("Uploading 114 Surahs to live storage...");
+  const safeName = sanitizeFileName(
+    originalFileName.toLowerCase().endsWith(".json") ? originalFileName : "quran_114_surahs.json",
+    "json"
+  );
+  const blob = new Blob([bytes], { type: "application/json" });
+  const endpoint = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/raw/upload`;
+  const formData = new FormData();
+  formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+  formData.append("file", blob, safeName);
+
+  const response = await fetch(endpoint, { method: "POST", body: formData });
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`Upload failed (HTTP ${response.status}). ${errText.slice(0, 140)}`);
+  }
+
+  const data = (await response.json()) as { secure_url?: string; bytes?: number };
+  if (!data.secure_url || !data.secure_url.startsWith("https://")) {
+    throw new Error("Upload succeeded but returned an invalid URL.");
+  }
+
+  return {
+    url: data.secure_url,
+    fileName: originalFileName.slice(0, 180),
+    fileSize: Math.max(0, Math.round(data.bytes ?? bytes.byteLength)),
+    surahCount: Math.min(114, compactSurahs.length),
+    paraCount: Math.min(30, Math.max(1, juzSet.size)),
+    ayahCount: Math.min(7000, ayahCount),
+    checksumSha256,
+  };
+}
+

@@ -27,6 +27,7 @@ import com.example.data.Masjid
 import com.example.data.MasjidSubmission
 import com.example.data.QuranParaInfo
 import com.example.data.QuranRepository
+import com.example.data.QuranSourceSettings
 import com.example.data.QuranSurah
 import com.example.data.RamadanCalendar
 import com.example.data.SystemNotification
@@ -340,6 +341,19 @@ class GhousiyaViewModel(
             initialValue = 0
         )
 
+    val quranSource: StateFlow<QuranSourceSettings> =
+        repository.observeQuranSource(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(QuranSourceSettings())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = QuranSourceSettings()
+            )
+
     private val _surahs = MutableStateFlow<List<QuranSurah>>(emptyList())
     val surahs: StateFlow<List<QuranSurah>> = _surahs.asStateFlow()
 
@@ -348,6 +362,8 @@ class GhousiyaViewModel(
 
     private val _quranLoading = MutableStateFlow(true)
     val quranLoading: StateFlow<Boolean> = _quranLoading.asStateFlow()
+
+    private var lastLoadedQuranKey: String? = null
 
     init {
         // Enqueue background sync worker (WorkManager) for periodic community announcements
@@ -596,13 +612,17 @@ class GhousiyaViewModel(
         }
     }
 
-    fun loadQuranIfNeeded() {
-        if (_surahs.value.isNotEmpty()) return
+    fun loadQuranIfNeeded(forceSource: QuranSourceSettings? = null) {
+        val source = forceSource ?: quranSource.value
+        val remoteUrl = source.surahsJsonUrl?.trim()?.takeIf { it.startsWith("https://") }
+        val key = "${remoteUrl ?: "bundled"}|${source.checksumSha256 ?: ""}"
+        if (_surahs.value.isNotEmpty() && lastLoadedQuranKey == key) return
         viewModelScope.launch {
             _quranLoading.value = true
             try {
-                _surahs.value = quranRepository.getAllSurahs()
+                _surahs.value = quranRepository.getAllSurahs(remoteUrl, source.checksumSha256)
                 _paras.value = quranRepository.getParaIndex()
+                lastLoadedQuranKey = key
             } finally {
                 _quranLoading.value = false
             }

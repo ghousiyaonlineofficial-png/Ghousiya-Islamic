@@ -534,19 +534,21 @@ private fun GhousiyaMainContent(
                     val surahs by vm.surahs.collectAsStateWithLifecycle()
                     val paras by vm.paras.collectAsStateWithLifecycle()
                     val quranLoading by vm.quranLoading.collectAsStateWithLifecycle()
+                    val quranSource by vm.quranSource.collectAsStateWithLifecycle()
                     QuranScreen(
                         driveItems = islamicLibrary.filter {
                             it.category == "quran_arabic" || it.category == "quran_translation"
                         },
                         surahs = surahs,
                         paras = paras,
+                        quranSource = quranSource,
                         quranLoading = quranLoading,
                         lastReadSurah = localPrefs.lastReadSurah,
                         lastReadAyah = localPrefs.lastReadAyah,
                         quranFontSizeSp = localPrefs.quranFontSizeSp,
                         brandingLogoUrl = brandingSettings.resolvedPosterLogoUrl(),
                         appName = brandingSettings.appName?.takeIf { it.isNotBlank() } ?: strings.appTitle,
-                        onLoadQuran = { vm.loadQuranIfNeeded() },
+                        onLoadQuran = { vm.loadQuranIfNeeded(quranSource) },
                         onSaveBookmark = { s, a -> vm.saveQuranBookmark(s, a) },
                         onChangeFontSize = { sz -> vm.setQuranFontSize(sz) },
                         onBack = { navController.popBackStack() }

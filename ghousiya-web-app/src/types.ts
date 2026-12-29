@@ -216,6 +216,21 @@ export interface IslamicLibraryItem {
   createdAt?: Timestamp | null;
 }
 
+export interface QuranSourceSettings {
+  sourceId?: string | null;
+  sourceUrl?: string | null;
+  surahCount?: number | null;
+  paraCount?: number | null;
+  ayahCount?: number | null;
+  arabicOnlyVerified?: boolean | null;
+  checksumSha256?: string | null;
+  surahsJsonUrl?: string | null;
+  surahsFileName?: string | null;
+  surahsUploadedAt?: string | null;
+  published?: boolean | null;
+  updatedAt?: Timestamp | null;
+}
+
 export interface DefaultPrayerSchedule {
   id: string;
   titleEn: string;

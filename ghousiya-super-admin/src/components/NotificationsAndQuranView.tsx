@@ -1,7 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { Bell, BookOpenCheck, CalendarDays, Edit3, ImagePlus, Megaphone, Save, Send, ShieldCheck, Trash2, X } from "lucide-react";
+import { Bell, BookOpenCheck, CalendarDays, Download, Edit3, ImagePlus, Megaphone, RefreshCw, Save, Send, ShieldCheck, Trash2, UploadCloud, X } from "lucide-react";
 import { db, functions, isFunctionUnavailableError } from "../firebase";
 import type { SuperStrings } from "../i18n";
 import type {
@@ -17,6 +17,7 @@ import type {
   SystemNotificationRecord,
 } from "../types";
 import { uploadImage } from "../utils/imageUpload";
+import { normalizeAndUploadSurahsJson } from "../utils/libraryUpload";
 import { IslamicLibraryManager } from "./IslamicLibraryManager";
 import { MasjidPosterModal } from "./MasjidPosterModal";
 
@@ -727,17 +728,200 @@ export function QuranManagementView({
   const [sourceId, setSourceId] = useState(quran.sourceId || "quran-uthmani");
   const [sourceUrl, setSourceUrl] = useState(quran.sourceUrl || "https://api.alquran.cloud/v1/quran/quran-uthmani");
   const [checksum, setChecksum] = useState(quran.checksumSha256 || "");
+  const [surahsJsonUrl, setSurahsJsonUrl] = useState(quran.surahsJsonUrl || "");
+  const [surahsFileName, setSurahsFileName] = useState(quran.surahsFileName || "");
+  const [surahsUploadedAt, setSurahsUploadedAt] = useState(quran.surahsUploadedAt || "");
+  const [surahCount, setSurahCount] = useState(quran.surahCount || 114);
+  const [paraCount, setParaCount] = useState(quran.paraCount || 30);
+  const [ayahCount, setAyahCount] = useState(quran.ayahCount || 6236);
   const [arabicVerified, setArabicVerified] = useState(quran.arabicOnlyVerified ?? true);
   const [published, setPublished] = useState(quran.published ?? true);
   const [busy, setBusy] = useState(false);
+  const [uploadingSurahs, setUploadingSurahs] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
+  const surahsFileRef = useRef<HTMLInputElement | null>(null);
+  const ur = lang === "ur";
 
   useEffect(() => {
     setSourceId(quran.sourceId || "quran-uthmani");
     setSourceUrl(quran.sourceUrl || "https://api.alquran.cloud/v1/quran/quran-uthmani");
     setChecksum(quran.checksumSha256 || "");
+    setSurahsJsonUrl(quran.surahsJsonUrl || "");
+    setSurahsFileName(quran.surahsFileName || "");
+    setSurahsUploadedAt(quran.surahsUploadedAt || "");
+    setSurahCount(quran.surahCount || 114);
+    setParaCount(quran.paraCount || 30);
+    setAyahCount(quran.ayahCount || 6236);
     setArabicVerified(quran.arabicOnlyVerified ?? true);
     setPublished(quran.published ?? true);
   }, [quran]);
+
+  const persistQuranSource = async (overrides?: {
+    surahsJsonUrl?: string | null;
+    surahsFileName?: string | null;
+    surahsUploadedAt?: string | null;
+    surahCount?: number;
+    paraCount?: number;
+    ayahCount?: number;
+    checksumSha256?: string;
+    published?: boolean;
+  }) => {
+    if (!db) return;
+    const nextUrl = overrides?.surahsJsonUrl !== undefined ? (overrides.surahsJsonUrl || "") : surahsJsonUrl;
+    const nextFile = overrides?.surahsFileName !== undefined ? (overrides.surahsFileName || "") : surahsFileName;
+    const nextUploadedAt = overrides?.surahsUploadedAt !== undefined ? (overrides.surahsUploadedAt || "") : surahsUploadedAt;
+    const nextSurahCount = overrides?.surahCount ?? surahCount;
+    const nextParaCount = overrides?.paraCount ?? paraCount;
+    const nextAyahCount = overrides?.ayahCount ?? ayahCount;
+    const nextChecksum = (overrides?.checksumSha256 ?? checksum).trim().slice(0, 128);
+    const nextPublished = overrides?.published ?? published;
+
+    await setDoc(doc(db, "app_settings", "quran_source"), {
+      sourceId: sourceId.trim().slice(0, 80) || "quran-uthmani",
+      sourceUrl: sourceUrl.trim().slice(0, 240),
+      surahCount: Math.max(1, Math.min(114, Math.round(nextSurahCount))),
+      paraCount: Math.max(1, Math.min(30, Math.round(nextParaCount))),
+      ayahCount: Math.max(1, Math.min(7000, Math.round(nextAyahCount))),
+      surahsJsonUrl: nextUrl.trim().slice(0, 500) || null,
+      surahsFileName: nextFile.trim().slice(0, 180) || null,
+      surahsUploadedAt: nextUploadedAt.trim().slice(0, 60) || null,
+      arabicOnlyVerified: arabicVerified,
+      checksumSha256: nextChecksum,
+      published: nextPublished,
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+
+    await addDoc(collection(db, "audit_logs"), {
+      actorUid,
+      actorRole: "super_admin",
+      actorEmail,
+      action: overrides?.surahsJsonUrl ? "UPLOAD_114_SURAHS" : "VERIFY_QURAN_SOURCE",
+      targetCollection: "app_settings",
+      targetId: "quran_source",
+      summary: `${overrides?.surahsJsonUrl ? "Published uploaded 114 Surahs" : "Updated Quran source"} (${nextSurahCount} Surahs, ${nextAyahCount} Ayahs, published=${nextPublished})`,
+      newValues: { sourceId, surahCount: nextSurahCount, paraCount: nextParaCount, ayahCount: nextAyahCount, published: nextPublished },
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+  };
+
+  const handleUploadSurahsFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".json") && file.type !== "application/json") {
+      onNotify(ur ? "براہِ کرم صرف .json فائل منتخب کریں۔" : "Please choose a valid .json Quran file.", true);
+      e.target.value = "";
+      return;
+    }
+    setUploadingSurahs(true);
+    setUploadStatus(ur ? "فائل پڑھی جا رہی ہے..." : "Reading JSON file...");
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText) as unknown;
+      const result = await normalizeAndUploadSurahsJson(parsed, file.name, (label) => setUploadStatus(label));
+      const uploadedAt = new Date().toISOString();
+      setSurahsJsonUrl(result.url);
+      setSurahsFileName(result.fileName);
+      setSurahsUploadedAt(uploadedAt);
+      setSurahCount(result.surahCount);
+      setParaCount(result.paraCount);
+      setAyahCount(result.ayahCount);
+      setChecksum(result.checksumSha256);
+      await persistQuranSource({
+        surahsJsonUrl: result.url,
+        surahsFileName: result.fileName,
+        surahsUploadedAt: uploadedAt,
+        surahCount: result.surahCount,
+        paraCount: result.paraCount,
+        ayahCount: result.ayahCount,
+        checksumSha256: result.checksumSha256,
+        published: true,
+      });
+      setPublished(true);
+      setUploadStatus("");
+      onNotify(
+        ur
+          ? `${result.surahCount} سورتیں (${result.ayahCount} آیات) کامیابی سے اپ لوڈ اور لائیو شائع ہو گئیں!`
+          : `Uploaded & published ${result.surahCount} Surahs (${result.ayahCount} Ayahs) live for Web & Android!`
+      );
+    } catch (err: unknown) {
+      setUploadStatus("");
+      onNotify(err instanceof Error ? err.message : "Failed to upload Surahs JSON.", true);
+    } finally {
+      setUploadingSurahs(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleFetchAndPublish114 = async () => {
+    const targetUrl = sourceUrl.trim() || "https://api.alquran.cloud/v1/quran/quran-uthmani";
+    if (!targetUrl.startsWith("https://")) {
+      onNotify(ur ? "درست HTTPS لنک درج کریں۔" : "Source URL must start with https://", true);
+      return;
+    }
+    setUploadingSurahs(true);
+    setUploadStatus(ur ? "114 سورتیں ڈاؤنلوڈ ہو رہی ہیں..." : "Fetching 114 Surahs...");
+    try {
+      const res = await fetch(targetUrl);
+      if (!res.ok) throw new Error(`Source fetch failed (HTTP ${res.status}).`);
+      const parsed = (await res.json()) as unknown;
+      const result = await normalizeAndUploadSurahsJson(
+        parsed,
+        `${(sourceId.trim() || "quran_uthmani").replace(/[^a-zA-Z0-9_-]+/g, "_")}_114_surahs.json`,
+        (label) => setUploadStatus(label)
+      );
+      const uploadedAt = new Date().toISOString();
+      setSurahsJsonUrl(result.url);
+      setSurahsFileName(result.fileName);
+      setSurahsUploadedAt(uploadedAt);
+      setSurahCount(result.surahCount);
+      setParaCount(result.paraCount);
+      setAyahCount(result.ayahCount);
+      setChecksum(result.checksumSha256);
+      await persistQuranSource({
+        surahsJsonUrl: result.url,
+        surahsFileName: result.fileName,
+        surahsUploadedAt: uploadedAt,
+        surahCount: result.surahCount,
+        paraCount: result.paraCount,
+        ayahCount: result.ayahCount,
+        checksumSha256: result.checksumSha256,
+        published: true,
+      });
+      setPublished(true);
+      setUploadStatus("");
+      onNotify(
+        ur
+          ? `آفیشل ${result.surahCount} سورتیں (${result.ayahCount} آیات) لائیو اپ لوڈ کر دی گئیں!`
+          : `Official ${result.surahCount} Surahs (${result.ayahCount} Ayahs) uploaded & published live!`
+      );
+    } catch (err: unknown) {
+      setUploadStatus("");
+      onNotify(err instanceof Error ? err.message : "Failed to fetch & publish 114 Surahs.", true);
+    } finally {
+      setUploadingSurahs(false);
+    }
+  };
+
+  const handleClearSurahsFile = async () => {
+    if (!window.confirm(ur ? "اپ لوڈ کی گئی 114 سورتوں کی فائل ہٹائیں؟" : "Remove the uploaded 114 Surahs JSON file?")) return;
+    setBusy(true);
+    try {
+      await persistQuranSource({
+        surahsJsonUrl: null,
+        surahsFileName: null,
+        surahsUploadedAt: null,
+      });
+      setSurahsJsonUrl("");
+      setSurahsFileName("");
+      setSurahsUploadedAt("");
+      onNotify(ur ? "اپ لوڈ فائل ہٹا دی گئی۔" : "Uploaded 114 Surahs file removed.");
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to remove file.", true);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -748,30 +932,8 @@ export function QuranManagementView({
     }
     setBusy(true);
     try {
-      await setDoc(doc(db, "app_settings", "quran_source"), {
-        sourceId: sourceId.trim().slice(0, 80),
-        sourceUrl: sourceUrl.trim().slice(0, 240),
-        surahCount: 114,
-        paraCount: 30,
-        ayahCount: 6236,
-        arabicOnlyVerified: arabicVerified,
-        checksumSha256: checksum.trim().slice(0, 128),
-        published,
-        updatedBy: actorUid,
-        updatedAt: serverTimestamp(),
-      });
-      await addDoc(collection(db, "audit_logs"), {
-        actorUid,
-        actorRole: "super_admin",
-        actorEmail,
-        action: "VERIFY_QURAN_SOURCE",
-        targetCollection: "app_settings",
-        targetId: "quran_source",
-        summary: `Verified Quran source ${sourceId} (arabicOnly=${arabicVerified}, published=${published})`,
-        newValues: { sourceId, surahCount: 114, paraCount: 30, ayahCount: 6236, arabicOnlyVerified: arabicVerified, published },
-        createdAt: serverTimestamp(),
-      });
-      onNotify("Arabic-only Quran source governance record saved.");
+      await persistQuranSource();
+      onNotify(ur ? "قرآن 114 سورتوں کی سیٹنگ محفوظ ہو گئی۔" : "Quran 114 Surahs settings saved live.");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to save Quran source record.", true);
     } finally {
@@ -810,13 +972,107 @@ export function QuranManagementView({
       />
 
       <div className="stats-grid" style={{ marginTop: 20 }}>
-        <div className="stat-card"><div className="stat-label">{t.surahsLabel}</div><div className="stat-value">114</div></div>
-        <div className="stat-card"><div className="stat-label">{t.parasLabel}</div><div className="stat-value">30</div></div>
-        <div className="stat-card gold"><div className="stat-label">{t.ayahsLabel}</div><div className="stat-value">6,236</div></div>
+        <div className="stat-card"><div className="stat-label">{t.surahsLabel}</div><div className="stat-value">{surahCount}</div></div>
+        <div className="stat-card"><div className="stat-label">{t.parasLabel}</div><div className="stat-value">{paraCount}</div></div>
+        <div className="stat-card gold"><div className="stat-label">{t.ayahsLabel}</div><div className="stat-value">{ayahCount.toLocaleString()}</div></div>
       </div>
 
-      <div className="card">
-        <h3><BookOpenCheck size={18} style={{ verticalAlign: "middle", marginInlineEnd: 8 }} />Source Verification (Governance Record)</h3>
+      <div className="card" style={{ border: "1px solid var(--gold-500, #c89b3c)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+              <BookOpenCheck size={18} />
+              {ur ? "مکمل 114 سورتیں اپ لوڈ اور پبلش کریں (Super Admin)" : "Read 114 Surahs — Super Admin Upload"}
+            </h3>
+            <p style={{ margin: "4px 0 0", fontSize: "0.84rem", color: "var(--muted)" }}>
+              {ur
+                ? "اپنی 114 سورتوں کی JSON فائل اپ لوڈ کریں یا ایک کلک پر آفیشل عثمانی عربی 114 سورتیں ویب اور اینڈرائیڈ ایپ پر لائیو شائع کریں۔"
+                : "Upload your own 114 Surahs JSON file, or fetch & publish the verified Arabic Uthmani edition live to both Web & Android."}
+            </p>
+          </div>
+          <span className={`pill ${surahsJsonUrl && published ? "pill-approved" : published ? "pill-warn" : "pill-neutral"}`}>
+            {surahsJsonUrl && published
+              ? ur ? "لائیو اپ لوڈ شدہ ✓" : "Published Live ✓"
+              : !published
+                ? ur ? "خفیہ (Unpublished)" : "Unpublished / Hidden"
+                : ur ? "ڈیفالٹ فعال" : "Using Default Fallback"}
+          </span>
+        </div>
+
+        <div
+          style={{
+            border: "2px dashed var(--emerald-800)",
+            background: "rgba(15, 81, 50, 0.04)",
+            borderRadius: 14,
+            padding: 16,
+            marginBottom: 16,
+            display: "grid",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+            <label className="btn btn-primary" style={{ cursor: uploadingSurahs ? "wait" : "pointer" }}>
+              <UploadCloud size={16} />
+              {uploadingSurahs
+                ? uploadStatus || (ur ? "اپ لوڈ ہو رہا ہے..." : "Uploading...")
+                : ur
+                  ? "114 سورتیں JSON اپ لوڈ کریں"
+                  : "Upload 114 Surahs JSON"}
+              <input
+                ref={surahsFileRef}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                disabled={uploadingSurahs || busy}
+                onChange={handleUploadSurahsFile}
+              />
+            </label>
+
+            <button
+              type="button"
+              className="btn btn-gold"
+              disabled={uploadingSurahs || busy}
+              onClick={() => void handleFetchAndPublish114()}
+            >
+              <RefreshCw size={15} />
+              {ur ? "آفیشل 114 سورتیں خودکار اپ لوڈ کریں" : "Fetch & Publish Official 114 Surahs"}
+            </button>
+
+            {surahsJsonUrl && (
+              <>
+                <a
+                  href={surahsJsonUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-outline btn-sm"
+                >
+                  <Download size={14} /> {ur ? "JSON ڈاؤنلوڈ" : "Download JSON"}
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={busy || uploadingSurahs}
+                  onClick={() => void handleClearSurahsFile()}
+                >
+                  <Trash2 size={14} /> {ur ? "ہٹائیں" : "Remove"}
+                </button>
+              </>
+            )}
+          </div>
+
+          {surahsJsonUrl && (
+            <div style={{ fontSize: "0.82rem", color: "var(--muted)", display: "flex", flexWrap: "wrap", gap: 10 }}>
+              <strong style={{ color: "var(--emerald-900)" }}>
+                {surahsFileName || "quran_114_surahs.json"}
+              </strong>
+              <span>• {surahCount} Surahs, {paraCount} Paras, {ayahCount.toLocaleString()} Ayahs</span>
+              {surahsUploadedAt && (
+                <span>• {new Date(surahsUploadedAt).toLocaleString()}</span>
+              )}
+            </div>
+          )}
+        </div>
+
         <form onSubmit={handleSave}>
           <div className="form-grid">
             <div className="field">
@@ -827,23 +1083,23 @@ export function QuranManagementView({
               <label>Verified Source URL</label>
               <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} required />
             </div>
-            <div className="field" style={{ gridColumn: "span 2" }}>
-              <label>Asset Integrity SHA-256 Checksum (optional)</label>
-              <input value={checksum} onChange={(e) => setChecksum(e.target.value)} placeholder="SHA-256 hash of assets/quran_uthmani.json" />
+            <div className="field" style={{ gridColumn: "1 / -1" }}>
+              <label>Asset Integrity SHA-256 Checksum (auto-computed on upload)</label>
+              <input value={checksum} onChange={(e) => setChecksum(e.target.value)} placeholder="SHA-256 hash of 114 Surahs JSON" />
             </div>
           </div>
           <div className="checkbox-row">
             <label className="check-label">
               <input type="checkbox" checked={arabicVerified} onChange={(e) => setArabicVerified(e.target.checked)} />
-              Arabic-Only Text Verified (no translation, no alterations)
+              Arabic-Only Text Verified (no alterations)
             </label>
             <label className="check-label">
               <input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} />
-              Approved &amp; Published for Android App
+              {ur ? "ویب اور اینڈرائیڈ ایپ پر 114 سورتیں دکھائیں (Published)" : "Published & Visible on Web App & Android App"}
             </label>
           </div>
           <div style={{ marginTop: 16 }}>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" disabled={busy || uploadingSurahs}>
               <Save size={16} /> {t.verifyPublish}
             </button>
           </div>

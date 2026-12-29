@@ -264,6 +264,9 @@ export interface QuranSourceSettings {
   ayahCount: number;
   arabicOnlyVerified: boolean;
   checksumSha256: string;
+  surahsJsonUrl?: string | null;
+  surahsFileName?: string | null;
+  surahsUploadedAt?: string | null;
   published: boolean;
   updatedAt?: Timestamp | null;
 }

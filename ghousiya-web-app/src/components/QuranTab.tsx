@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Bookmark, BookOpen, Download, Eye, FileText, Image as ImageIcon, Minus, Music, Plus, Search, Share2, Star } from "lucide-react";
-import type { BrandingSettings, IslamicLibraryItem } from "../types";
+import { ArrowLeft, Bookmark, BookOpen, Download, Eye, FileText, Image as ImageIcon, Minus, Music, Plus, Search, Share2, ShieldCheck, Star } from "lucide-react";
+import type { BrandingSettings, IslamicLibraryItem, QuranSourceSettings } from "../types";
 import { isImageUrl, shareLibraryItem, toDriveDownloadUrl, toDrivePreviewUrl } from "../utils/driveUrl";
 import { LibraryViewerModal, resolveBrandingLogo } from "./LibraryViewerModal";
 
@@ -20,16 +20,79 @@ interface AyahItem {
   juz: number;
 }
 
+interface CompactSurahAyah {
+  n?: number;
+  numberInSurah?: number;
+  j?: number;
+  juz?: number;
+  g?: number;
+  number?: number;
+  t?: string;
+  text?: string;
+}
+
+interface CompactSurah {
+  n?: number;
+  number?: number;
+  ar?: string;
+  name?: string;
+  en?: string;
+  englishName?: string;
+  tr?: string;
+  englishNameTranslation?: string;
+  rt?: string;
+  revelationType?: string;
+  ayahs?: CompactSurahAyah[];
+}
+
+interface FullSurahData extends SurahSummary {
+  ayahs: AyahItem[];
+}
+
 const BOOKMARK_KEY = "ghousiya_web_quran_bookmark";
+
+function parseUploadedSurahsPayload(raw: unknown): FullSurahData[] {
+  const root = raw as { surahs?: CompactSurah[]; data?: { surahs?: CompactSurah[] } };
+  const list = Array.isArray(root?.surahs)
+    ? root.surahs
+    : Array.isArray(root?.data?.surahs)
+      ? root.data.surahs
+      : [];
+  return list
+    .map((s, idx) => {
+      const number = Number(s.n ?? s.number ?? idx + 1);
+      const ayahs: AyahItem[] = Array.isArray(s.ayahs)
+        ? s.ayahs.map((a, aIdx) => ({
+            number: Number(a.g ?? a.number ?? aIdx + 1),
+            numberInSurah: Number(a.n ?? a.numberInSurah ?? aIdx + 1),
+            text: String(a.t ?? a.text ?? "").replace(/^\uFEFF/, ""),
+            juz: Number(a.j ?? a.juz ?? 1),
+          }))
+        : [];
+      return {
+        number,
+        name: String(s.ar ?? s.name ?? "").trim(),
+        englishName: String(s.en ?? s.englishName ?? `Surah ${number}`).trim(),
+        englishNameTranslation: String(s.tr ?? s.englishNameTranslation ?? "").trim(),
+        numberOfAyahs: ayahs.length,
+        revelationType: String(s.rt ?? s.revelationType ?? "Meccan").trim(),
+        ayahs,
+      };
+    })
+    .filter((s) => s.number >= 1 && s.number <= 114 && s.ayahs.length > 0)
+    .sort((a, b) => a.number - b.number);
+}
 
 export function QuranTab({
   ur,
   libraryItems = [],
   branding,
+  quranSource,
 }: {
   ur: boolean;
   libraryItems?: IslamicLibraryItem[];
   branding?: BrandingSettings;
+  quranSource?: QuranSourceSettings | null;
 }) {
   const [section, setSection] = useState<"library" | "surahs">("library");
   const [driveFilter, setDriveFilter] = useState<"all" | "quran_arabic" | "quran_translation">("all");
@@ -44,7 +107,12 @@ export function QuranTab({
     window.setTimeout(() => setShareNotice(null), 2600);
   };
 
-  // Built-in 114 Surah Quran Reader state
+  const remoteSurahsUrl = quranSource?.surahsJsonUrl?.trim() || "";
+  const isSurahsPublished = quranSource?.published !== false;
+  const [loadedFromAdmin, setLoadedFromAdmin] = useState<boolean>(false);
+  const [adminSurahMap, setAdminSurahMap] = useState<Record<number, AyahItem[]>>({});
+
+  // Built-in / Super Admin-uploaded 114 Surah Quran Reader state
   const [surahs, setSurahs] = useState<SurahSummary[]>(() => {
     try {
       const cached = localStorage.getItem("ghousiya_web_surahs_list");
@@ -71,7 +139,57 @@ export function QuranTab({
   });
 
   useEffect(() => {
-    if (section !== "surahs" || surahs.length > 0) return;
+    if (section !== "surahs" || !isSurahsPublished) return;
+
+    // Prioritize Super Admin's uploaded 114 Surahs JSON when provided
+    if (remoteSurahsUrl.startsWith("https://")) {
+      let cancelled = false;
+      setLoadingSurahs(true);
+      setReaderError(null);
+      fetch(remoteSurahsUrl)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((json: unknown) => {
+          if (cancelled) return;
+          const parsed = parseUploadedSurahsPayload(json);
+          if (parsed.length === 0) throw new Error("Uploaded Quran JSON has no valid Surahs.");
+          const map: Record<number, AyahItem[]> = {};
+          const summaries: SurahSummary[] = parsed.map((s) => {
+            map[s.number] = s.ayahs;
+            return {
+              number: s.number,
+              name: s.name,
+              englishName: s.englishName,
+              englishNameTranslation: s.englishNameTranslation,
+              numberOfAyahs: s.numberOfAyahs,
+              revelationType: s.revelationType,
+            };
+          });
+          setAdminSurahMap(map);
+          setSurahs(summaries);
+          setLoadedFromAdmin(true);
+          try {
+            localStorage.setItem("ghousiya_web_surahs_list", JSON.stringify(summaries));
+          } catch {
+            // ignore quota errors
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) {
+            setReaderError(err instanceof Error ? err.message : "Failed to load Super Admin Quran JSON.");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingSurahs(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (surahs.length > 0) return;
     let cancelled = false;
     setLoadingSurahs(true);
     setReaderError(null);
@@ -84,6 +202,7 @@ export function QuranTab({
         if (cancelled) return;
         const list = Array.isArray(json.data) ? json.data : [];
         setSurahs(list);
+        setLoadedFromAdmin(false);
         try {
           localStorage.setItem("ghousiya_web_surahs_list", JSON.stringify(list));
         } catch {
@@ -99,7 +218,7 @@ export function QuranTab({
     return () => {
       cancelled = true;
     };
-  }, [section, surahs.length]);
+  }, [section, remoteSurahsUrl, isSurahsPublished]);
 
   useEffect(() => {
     if (loadingAyahs || pendingScrollAyah == null || ayahs.length === 0) return;
@@ -114,6 +233,10 @@ export function QuranTab({
     setSelectedSurah(surah);
     setPendingScrollAyah(targetAyah && targetAyah > 1 ? targetAyah : null);
     setReaderError(null);
+    if (loadedFromAdmin && adminSurahMap[surah.number]?.length) {
+      setAyahs(adminSurahMap[surah.number]);
+      return;
+    }
     const cacheKey = `ghousiya_web_surah_${surah.number}`;
     try {
       const cached = localStorage.getItem(cacheKey);
@@ -126,7 +249,8 @@ export function QuranTab({
     }
     setLoadingAyahs(true);
     try {
-      const res = await fetch(`https://api.alquran.cloud/v1/surah/${surah.number}/quran-uthmani`);
+      const edition = quranSource?.sourceId?.trim() || "quran-uthmani";
+      const res = await fetch(`https://api.alquran.cloud/v1/surah/${surah.number}/${encodeURIComponent(edition)}`);
       if (!res.ok) throw new Error("Failed to load Surah text.");
       const json = (await res.json()) as { data?: { ayahs?: AyahItem[] } };
       const list = Array.isArray(json.data?.ayahs) ? json.data.ayahs : [];
@@ -230,7 +354,13 @@ export function QuranTab({
       </div>
 
       {section === "surahs" ? (
-        selectedSurah ? (
+        !isSurahsPublished ? (
+          <div className="card empty-state">
+            {ur
+              ? "سپر ایڈمن کی جانب سے 114 سورتیں عارضی طور پر بند ہیں۔"
+              : "Read 114 Surahs is currently unpublished by Super Admin."}
+          </div>
+        ) : selectedSurah ? (
           <div className="card" style={{ display: "grid", gap: 14 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
               <button
@@ -349,6 +479,35 @@ export function QuranTab({
                 >
                   {ur ? "تلاوت جاری رکھیں" : "Resume"}
                 </button>
+              </div>
+            )}
+
+            {(loadedFromAdmin || remoteSurahsUrl) && (
+              <div
+                className="card"
+                style={{
+                  marginBottom: 12,
+                  padding: "10px 14px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  background: "rgba(15, 81, 50, 0.06)",
+                  border: "1px solid var(--gold-400, #c89b3c)",
+                }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.85rem", fontWeight: 600, color: "var(--emerald-900)" }}>
+                  <ShieldCheck size={16} />
+                  {ur
+                    ? `آفیشل ${surahs.length || quranSource?.surahCount || 114} سورتیں — سپر ایڈمن (${quranSource?.sourceId || "official"})`
+                    : `Official ${surahs.length || quranSource?.surahCount || 114} Surahs uploaded by Super Admin (${quranSource?.sourceId || "official"})`}
+                </span>
+                {remoteSurahsUrl && (
+                  <a href={remoteSurahsUrl} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
+                    <Download size={13} /> {ur ? "ڈاؤنلوڈ" : "Download JSON"}
+                  </a>
+                )}
               </div>
             )}
 
