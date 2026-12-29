@@ -189,6 +189,9 @@ export function QuranTab({
       };
     }
 
+    setLoadedFromAdmin(false);
+    setAdminSurahMap({});
+
     if (surahs.length > 0) return;
     let cancelled = false;
     setLoadingSurahs(true);
@@ -237,7 +240,8 @@ export function QuranTab({
       setAyahs(adminSurahMap[surah.number]);
       return;
     }
-    const cacheKey = `ghousiya_web_surah_${surah.number}`;
+    const edition = quranSource?.sourceId?.trim() || "quran-uthmani";
+    const cacheKey = `ghousiya_web_surah_${edition}_${surah.number}`;
     try {
       const cached = localStorage.getItem(cacheKey);
       if (cached) {
@@ -249,7 +253,6 @@ export function QuranTab({
     }
     setLoadingAyahs(true);
     try {
-      const edition = quranSource?.sourceId?.trim() || "quran-uthmani";
       const res = await fetch(`https://api.alquran.cloud/v1/surah/${surah.number}/${encodeURIComponent(edition)}`);
       if (!res.ok) throw new Error("Failed to load Surah text.");
       const json = (await res.json()) as { data?: { ayahs?: AyahItem[] } };
