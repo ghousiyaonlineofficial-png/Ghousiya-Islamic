@@ -2,7 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,16 +19,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,7 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -49,10 +58,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.IslamicLibraryItem
 import com.example.ui.components.DriveViewerDialog
 import com.example.ui.components.GhousiyaTopBar
+import com.example.ui.components.isLibraryImageFile
 import com.example.ui.components.openDriveExternalUrl
+import com.example.ui.components.shareLibraryItem
 import com.example.ui.components.toDriveDownloadUrl
 import com.example.ui.components.toDrivePreviewUrl
 import com.example.ui.i18n.LocalAppStrings
@@ -61,6 +73,8 @@ import com.example.ui.theme.AmiriArabicFamily
 @Composable
 fun MasnoonDuasScreen(
     items: List<IslamicLibraryItem>,
+    brandingLogoUrl: String? = null,
+    appName: String = "Ghousiya Islamic",
     onBack: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
@@ -68,12 +82,15 @@ fun MasnoonDuasScreen(
     val context = LocalContext.current
 
     var searchQuery by remember { mutableStateOf("") }
+    var categoryFilter by remember { mutableStateOf("all") }
     var readerItem by remember { mutableStateOf<IslamicLibraryItem?>(null) }
 
-    val filtered = remember(items, searchQuery) {
+    val filtered = remember(items, searchQuery, categoryFilter) {
         val q = searchQuery.trim().lowercase()
         items
-            .filter { it.category == "masnoon_duain" && it.active }
+            .filter { it.active }
+            .filter { it.category == "masnoon_duain" || it.category == "islamic_books" || it.category == "islamic_images" }
+            .filter { categoryFilter == "all" || it.category == categoryFilter }
             .sortedBy { it.order }
             .filter { item ->
                 q.isEmpty() ||
@@ -90,6 +107,11 @@ fun MasnoonDuasScreen(
             title = if (isUrdu && !item.titleUr.isNullOrBlank()) item.titleUr else item.titleEn,
             driveUrl = item.driveUrl,
             isUrdu = isUrdu,
+            fileType = item.fileType,
+            description = item.description,
+            brandingLogoUrl = brandingLogoUrl,
+            appName = appName,
+            logoStamped = item.logoStamped == true,
             onDismiss = { readerItem = null }
         )
     }
@@ -97,7 +119,7 @@ fun MasnoonDuasScreen(
     Scaffold(
         topBar = {
             GhousiyaTopBar(
-                title = if (isUrdu) "مسنون دعائیں" else "Masnoon Duain",
+                title = if (isUrdu) "دعائیں، کتب و تصاویر" else "Duas, Books & Pictures",
                 onBack = onBack
             )
         }
@@ -125,9 +147,9 @@ fun MasnoonDuasScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isUrdu) {
-                            "سپر ایڈمن کی جانب سے گوگل ڈرائیو پر اپ لوڈ کی گئی مسنون دعائیں اور کتب"
+                            "سپر ایڈمن کی جانب سے اپ لوڈ کردہ مسنون دعائیں، اسلامی کتب اور تصاویر"
                         } else {
-                            "Authentic Masnoon Duain & Google Drive Library uploaded by Super Admin"
+                            "Masnoon Duain, Islamic Books & Pictures uploaded by Super Admin"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -138,15 +160,44 @@ fun MasnoonDuasScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text(if (isUrdu) "مسنون دعا تلاش کریں..." else "Search Masnoon Duain...") },
+                placeholder = { Text(if (isUrdu) "دعا، کتاب یا تصویر تلاش کریں..." else "Search Duas, Books, or Pictures...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("masnoon_duas_search")
             )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = categoryFilter == "all",
+                    onClick = { categoryFilter = "all" },
+                    label = { Text(if (isUrdu) "سب" else "All") }
+                )
+                FilterChip(
+                    selected = categoryFilter == "masnoon_duain",
+                    onClick = { categoryFilter = "masnoon_duain" },
+                    label = { Text(if (isUrdu) "مسنون دعائیں" else "Duas") }
+                )
+                FilterChip(
+                    selected = categoryFilter == "islamic_books",
+                    onClick = { categoryFilter = "islamic_books" },
+                    label = { Text(if (isUrdu) "اسلامی کتب" else "Books") }
+                )
+                FilterChip(
+                    selected = categoryFilter == "islamic_images",
+                    onClick = { categoryFilter = "islamic_images" },
+                    label = { Text(if (isUrdu) "تصاویر" else "Pictures") }
+                )
+            }
 
             if (filtered.isEmpty()) {
                 Surface(
@@ -170,9 +221,9 @@ fun MasnoonDuasScreen(
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = if (isUrdu) {
-                                "ابھی تک کوئی مسنون دعا شائع نہیں ہوئی۔ سپر ایڈمن پینل سے گوگل ڈرائیو لنک شامل کرنے پر یہاں خودکار نظر آئے گی۔"
+                                "ابھی تک کوئی فائل شائع نہیں ہوئی۔ سپر ایڈمن پینل سے اپ لوڈ کرنے پر یہاں خودکار نظر آئے گی۔"
                             } else {
-                                "No Masnoon Duain published yet. Entries added by Super Admin via Google Drive will appear here live."
+                                "No entries published yet. Files uploaded by Super Admin will appear here live."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
@@ -191,6 +242,12 @@ fun MasnoonDuasScreen(
                         val subtitle = if (isUrdu && !item.titleUr.isNullOrBlank()) item.titleEn else item.titleUr
                         val previewUrl = toDrivePreviewUrl(item.driveUrl)
                         val downloadUrl = toDriveDownloadUrl(item.driveUrl)
+                        val isImage = isLibraryImageFile(item.driveUrl, item.fileType)
+                        val catLabel = when (item.category) {
+                            "islamic_books" -> if (isUrdu) "کتاب" else "Book"
+                            "islamic_images" -> if (isUrdu) "تصویر" else "Picture"
+                            else -> item.fileType.uppercase()
+                        }
 
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -201,6 +258,38 @@ fun MasnoonDuasScreen(
                                 .testTag("dua_card_${item.id}")
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
+                                if (isImage && previewUrl != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(190.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { readerItem = item }
+                                    ) {
+                                        AsyncImage(
+                                            model = item.driveUrl,
+                                            contentDescription = title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (item.logoStamped != true && !brandingLogoUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = brandingLogoUrl,
+                                                contentDescription = appName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(8.dp)
+                                                    .size(32.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White)
+                                                    .border(1.5.dp, Color(0xFFC89B3C), CircleShape)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -211,7 +300,7 @@ fun MasnoonDuasScreen(
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Text(
-                                            text = item.fileType.uppercase(),
+                                            text = "$catLabel • ${item.fileType.uppercase()}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             fontWeight = FontWeight.Bold,
@@ -291,7 +380,7 @@ fun MasnoonDuasScreen(
                                         ) {
                                             Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(if (isUrdu) "پڑھیں" else "Read")
+                                            Text(if (isImage) (if (isUrdu) "دیکھیں" else "View") else if (isUrdu) "پڑھیں" else "Open")
                                         }
                                     }
                                     if (downloadUrl != null) {
@@ -304,16 +393,16 @@ fun MasnoonDuasScreen(
                                             Text(if (isUrdu) "ڈاؤنلوڈ" else "Download")
                                         }
                                     }
-                                    if (previewUrl != null) {
-                                        OutlinedButton(
-                                            onClick = { openDriveExternalUrl(context, previewUrl) }
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = if (isUrdu) "ڈرائیو میں کھولیں" else "Open in Drive",
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                    OutlinedButton(
+                                        onClick = {
+                                            shareLibraryItem(context, title, item.driveUrl, item.description, appName)
                                         }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Share,
+                                            contentDescription = if (isUrdu) "شیئر کریں" else "Share",
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
                             }

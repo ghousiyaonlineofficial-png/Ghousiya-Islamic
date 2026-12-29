@@ -25,6 +25,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LayoutTemplate,
+  Library,
   Lock,
   LogOut,
   MapPin,
@@ -638,6 +639,7 @@ export default function App() {
     { id: "personal_chat", label: t.navPersonalChat, icon: <MessageCircle size={18} />, badge: unreadPersonalChats },
     { id: "quran", label: t.navQuran, icon: <BookOpenCheck size={18} /> },
     { id: "duas", label: lang === "ur" ? "مسنون دعائیں" : "Masnoon Duain", icon: <Heart size={18} /> },
+    { id: "library", label: lang === "ur" ? "کتب و تصاویر" : "Books & Pictures", icon: <Library size={18} /> },
     { id: "defaults", label: lang === "ur" ? "ڈیفالٹ (نماز و تسبیح)" : "Defaults (Namaz & Zikr)", icon: <SlidersHorizontal size={18} /> },
     { id: "themes", label: lang === "ur" ? "تھیم ٹیمپلیٹس (12)" : "Themes (12)", icon: <LayoutTemplate size={18} /> },
     { id: "branding", label: t.navBranding, icon: <Palette size={18} /> },
@@ -967,7 +969,10 @@ export default function App() {
           {tab === "quran" && (
             <QuranManagementView
               quran={quranSettings}
-              libraryItems={libraryItems.filter((item) => item.category !== "masnoon_duain")}
+              libraryItems={libraryItems.filter(
+                (item) => item.category === "quran_arabic" || item.category === "quran_translation"
+              )}
+              branding={branding}
               lang={lang}
               actorUid={user.uid}
               actorEmail={user.email || SUPER_ADMIN_EMAIL}
@@ -980,6 +985,21 @@ export default function App() {
             <IslamicLibraryManager
               mode="duas"
               items={libraryItems.filter((item) => item.category === "masnoon_duain")}
+              branding={branding}
+              actorUid={user.uid}
+              actorEmail={user.email || SUPER_ADMIN_EMAIL}
+              lang={lang}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === "library" && (
+            <IslamicLibraryManager
+              mode="library"
+              items={libraryItems.filter(
+                (item) => item.category === "islamic_books" || item.category === "islamic_images"
+              )}
+              branding={branding}
               actorUid={user.uid}
               actorEmail={user.email || SUPER_ADMIN_EMAIL}
               lang={lang}

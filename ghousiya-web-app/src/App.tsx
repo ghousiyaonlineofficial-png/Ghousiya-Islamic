@@ -32,6 +32,7 @@ import {
   ImagePlus,
   Info,
   Landmark,
+  Library,
   LocateFixed,
   LogIn,
   LogOut,
@@ -55,6 +56,7 @@ import {
 import { AboutTab } from "./components/AboutTab";
 import { CustomPageTab } from "./components/CustomPageTab";
 import { DuasTab } from "./components/DuasTab";
+import { LibraryTab } from "./components/LibraryTab";
 import { MasjidPosterModal, type PosterMode } from "./components/MasjidPosterModal";
 import { PublicOsmMap } from "./components/PublicOsmMap";
 import { QuranTab } from "./components/QuranTab";
@@ -147,6 +149,7 @@ const VALID_TABS: readonly WebTab[] = [
   "masjids",
   "quran",
   "duas",
+  "library",
   "qibla",
   "tasbeeh",
   "hijri",
@@ -1110,6 +1113,7 @@ export default function App() {
               { id: "masjids", label: ur ? "مساجد اور اوقات" : "Masjids", icon: <Building2 size={16} /> },
               { id: "quran", label: ur ? "قرآن پاک" : "Quran", icon: <BookOpen size={16} /> },
               { id: "duas", label: ur ? "مسنون دعائیں" : "Masnoon Duain", icon: <Heart size={16} /> },
+              { id: "library", label: ur ? "کتب و تصاویر" : "Books & Pictures", icon: <Library size={16} /> },
               { id: "qibla", label: ur ? "قبلہ کمپاس" : "Qibla", icon: <Compass size={16} /> },
               { id: "tasbeeh", label: ur ? "تسبیح" : "Tasbeeh", icon: <CircleDot size={16} /> },
               { id: "hijri", label: ur ? "ہجری کیلنڈر" : "Hijri Calendar", icon: <CalendarDays size={16} /> },
@@ -1615,6 +1619,7 @@ export default function App() {
           fc.enableQuran ? (
             <QuranTab
               ur={ur}
+              branding={branding}
               libraryItems={libraryItems.filter(
                 (item) => item.category === "quran_arabic" || item.category === "quran_translation"
               )}
@@ -1630,6 +1635,7 @@ export default function App() {
           fc.enableMasnoonDuas ? (
             <DuasTab
               items={libraryItems.filter((item) => item.category === "masnoon_duain")}
+              branding={branding}
               ur={ur}
             />
           ) : (
@@ -1637,6 +1643,16 @@ export default function App() {
               {ur ? "مسنون دعائیں عارضی طور پر بند ہیں۔" : "Masnoon Duain is temporarily paused by Super Admin."}
             </div>
           )
+        )}
+
+        {tab === "library" && (
+          <LibraryTab
+            items={libraryItems.filter(
+              (item) => item.category === "islamic_books" || item.category === "islamic_images"
+            )}
+            branding={branding}
+            ur={ur}
+          />
         )}
 
         {tab === "qibla" && (

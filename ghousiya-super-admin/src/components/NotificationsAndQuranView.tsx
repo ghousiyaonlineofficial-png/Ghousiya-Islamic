@@ -708,6 +708,7 @@ export function NotificationsView({
 export function QuranManagementView({
   quran,
   libraryItems,
+  branding,
   lang,
   actorUid,
   actorEmail,
@@ -716,6 +717,7 @@ export function QuranManagementView({
 }: {
   quran: QuranSourceSettings;
   libraryItems: IslamicLibraryItem[];
+  branding?: BrandingSettings;
   lang: Language;
   actorUid: string;
   actorEmail: string;
@@ -800,6 +802,7 @@ export function QuranManagementView({
       <IslamicLibraryManager
         mode="quran"
         items={libraryItems}
+        branding={branding}
         actorUid={actorUid}
         actorEmail={actorEmail}
         lang={lang}

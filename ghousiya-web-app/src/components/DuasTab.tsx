@@ -1,11 +1,34 @@
 import { useMemo, useState } from "react";
-import { Download, ExternalLink, Eye, FileText, Heart, Search, X } from "lucide-react";
-import type { IslamicLibraryItem } from "../types";
-import { toDriveDownloadUrl, toDrivePreviewUrl } from "../utils/driveUrl";
+import { Download, Eye, FileText, Heart, Image as ImageIcon, Music, Search, Share2 } from "lucide-react";
+import type { BrandingSettings, IslamicLibraryItem } from "../types";
+import {
+  isImageUrl,
+  shareLibraryItem,
+  toDriveDownloadUrl,
+  toDrivePreviewUrl,
+} from "../utils/driveUrl";
+import { LibraryViewerModal, resolveBrandingLogo } from "./LibraryViewerModal";
 
-export function DuasTab({ items, ur }: { items: IslamicLibraryItem[]; ur: boolean }) {
+export function DuasTab({
+  items,
+  branding,
+  ur,
+}: {
+  items: IslamicLibraryItem[];
+  branding?: BrandingSettings;
+  ur: boolean;
+}) {
   const [search, setSearch] = useState("");
   const [previewItem, setPreviewItem] = useState<IslamicLibraryItem | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const logoUrl = resolveBrandingLogo(branding);
+  const brandName = (branding?.appName || "Ghousiya Islamic").trim();
+
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => setNotice(null), 2600);
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -22,8 +45,17 @@ export function DuasTab({ items, ur }: { items: IslamicLibraryItem[]; ur: boolea
       });
   }, [items, search]);
 
-  const previewUrl = previewItem ? toDrivePreviewUrl(previewItem.driveUrl) : null;
-  const downloadUrl = previewItem ? toDriveDownloadUrl(previewItem.driveUrl) : null;
+  const handleShare = async (item: IslamicLibraryItem) => {
+    const title = ur && item.titleUr?.trim() ? item.titleUr : item.titleEn;
+    const res = await shareLibraryItem({
+      title,
+      description: item.description || item.translationText,
+      url: item.driveUrl,
+      appName: brandName,
+    });
+    if (res === "copied") showNotice(ur ? "لنک کاپی کر لیا گیا، اب شیئر کریں!" : "Share link copied!");
+    else if (res === "failed") showNotice(ur ? "شیئر نہیں ہو سکا۔" : "Unable to share link.");
+  };
 
   return (
     <>
@@ -35,6 +67,21 @@ export function DuasTab({ items, ur }: { items: IslamicLibraryItem[]; ur: boolea
           {filtered.length} {ur ? "دعائیں / کتب" : "Duas & Books"}
         </span>
       </div>
+
+      {notice && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 12,
+            padding: "10px 14px",
+            background: "var(--emerald-900)",
+            color: "#fff",
+            fontSize: "0.86rem",
+          }}
+        >
+          {notice}
+        </div>
+      )}
 
       <div className="toolbar">
         <div style={{ position: "relative", flex: 1, minWidth: 220, display: "flex", alignItems: "center" }}>
@@ -53,8 +100,8 @@ export function DuasTab({ items, ur }: { items: IslamicLibraryItem[]; ur: boolea
       {filtered.length === 0 ? (
         <div className="card empty-state">
           {ur
-            ? "ابھی تک کوئی مسنون دعا شامل نہیں کی گئی۔ سپر ایڈمن پینل سے گوگل ڈرائیو کے ذریعے اپ لوڈ کی گئی دعائیں یہاں لائیو نظر آئیں گی۔"
-            : "No Masnoon Duain published yet. Entries uploaded from Google Drive by Super Admin will appear here live."}
+            ? "ابھی تک کوئی مسنون دعا شامل نہیں کی گئی۔ سپر ایڈمن پینل سے اپ لوڈ کی گئی دعائیں یہاں لائیو نظر آئیں گی۔"
+            : "No Masnoon Duain published yet. Entries uploaded by Super Admin will appear here live."}
         </div>
       ) : (
         <div className="grid-2" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(310px, 1fr))", gap: 16 }}>
@@ -63,13 +110,51 @@ export function DuasTab({ items, ur }: { items: IslamicLibraryItem[]; ur: boolea
             const subTitle = ur && item.titleUr?.trim() ? item.titleEn : item.titleUr;
             const itemPreview = toDrivePreviewUrl(item.driveUrl);
             const itemDownload = toDriveDownloadUrl(item.driveUrl);
+            const isImg = isImageUrl(item.driveUrl, item.fileType);
 
             return (
               <article key={item.id} className="card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
                 <div>
+                  {isImg && itemPreview && (
+                    <div
+                      onClick={() => setPreviewItem(item)}
+                      style={{
+                        position: "relative",
+                        borderRadius: 12,
+                        overflow: "hidden",
+                        marginBottom: 10,
+                        background: "#101815",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <img
+                        src={itemPreview}
+                        alt={title}
+                        style={{ width: "100%", height: 190, objectFit: "cover", display: "block" }}
+                      />
+                      {logoUrl && !item.logoStamped && (
+                        <img
+                          src={logoUrl}
+                          alt={brandName}
+                          style={{
+                            position: "absolute",
+                            top: 8,
+                            right: 8,
+                            width: 34,
+                            height: 34,
+                            borderRadius: "50%",
+                            background: "#fff",
+                            padding: 2,
+                            border: "2px solid #c89b3c",
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
+
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                    <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem" }}>
-                      <FileText size={12} style={{ marginInlineEnd: 4 }} />
+                    <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      {item.fileType === "image" ? <ImageIcon size={12} /> : item.fileType === "audio" ? <Music size={12} /> : <FileText size={12} />}
                       {item.fileType.toUpperCase()}
                     </span>
                     <span style={{ fontSize: "0.76rem", color: "var(--muted)" }}>#{item.order}</span>
@@ -119,19 +204,23 @@ export function DuasTab({ items, ur }: { items: IslamicLibraryItem[]; ur: boolea
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
                   {itemPreview && (
                     <button type="button" className="btn btn-emerald btn-sm" onClick={() => setPreviewItem(item)}>
-                      <Eye size={14} /> {ur ? "پڑھیں / دیکھیں" : "Read / Preview"}
+                      <Eye size={14} /> {isImg ? (ur ? "دیکھیں" : "View") : ur ? "پڑھیں / کھولیں" : "Open"}
                     </button>
                   )}
                   {itemDownload && (
-                    <a href={itemDownload} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
+                    <a
+                      href={itemDownload}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download={item.fileName || undefined}
+                      className="btn btn-gold btn-sm"
+                    >
                       <Download size={14} /> {ur ? "ڈاؤنلوڈ" : "Download"}
                     </a>
                   )}
-                  {itemPreview && (
-                    <a href={itemPreview} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
-                      <ExternalLink size={13} /> {ur ? "ڈرائیو" : "Drive"}
-                    </a>
-                  )}
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => void handleShare(item)}>
+                    <Share2 size={14} /> {ur ? "شیئر" : "Share"}
+                  </button>
                 </div>
               </article>
             );
@@ -139,56 +228,14 @@ export function DuasTab({ items, ur }: { items: IslamicLibraryItem[]; ur: boolea
         </div>
       )}
 
-      {previewItem && previewUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.68)",
-            zIndex: 1200,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 16,
-          }}
-        >
-          <div
-            className="card"
-            style={{
-              width: "100%",
-              maxWidth: 920,
-              height: "86vh",
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-              padding: 16,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-              <strong style={{ fontSize: "1rem", color: "var(--emerald-900)" }}>
-                {ur && previewItem.titleUr?.trim() ? previewItem.titleUr : previewItem.titleEn}
-              </strong>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                {downloadUrl && (
-                  <a href={downloadUrl} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
-                    <Download size={14} /> {ur ? "ڈاؤنلوڈ" : "Download"}
-                  </a>
-                )}
-                <button type="button" className="btn btn-outline btn-sm" aria-label="Close reader" onClick={() => setPreviewItem(null)}>
-                  <X size={16} /> {ur ? "بند کریں" : "Close"}
-                </button>
-              </div>
-            </div>
-            <iframe
-              title={previewItem.titleEn}
-              src={previewUrl}
-              sandbox="allow-scripts allow-same-origin allow-popups"
-              style={{ flex: 1, width: "100%", border: "1px solid var(--border)", borderRadius: 12, background: "#fff" }}
-            />
-          </div>
-        </div>
+      {previewItem && (
+        <LibraryViewerModal
+          item={previewItem}
+          branding={branding}
+          ur={ur}
+          onClose={() => setPreviewItem(null)}
+          onShareNotice={showNotice}
+        />
       )}
     </>
   );

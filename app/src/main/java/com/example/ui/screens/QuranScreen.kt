@@ -80,6 +80,11 @@ import com.example.ui.components.GhousiyaTopBar
 import com.example.ui.components.openDriveExternalUrl
 import com.example.ui.components.toDriveDownloadUrl
 import com.example.ui.components.toDrivePreviewUrl
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import com.example.ui.components.isLibraryImageFile
+import com.example.ui.components.shareLibraryItem
 import com.example.ui.i18n.LocalAppStrings
 
 @Composable
@@ -91,6 +96,8 @@ fun QuranScreen(
     lastReadSurah: Int = 1,
     lastReadAyah: Int = 1,
     quranFontSizeSp: Int = 26,
+    brandingLogoUrl: String? = null,
+    appName: String = "Ghousiya Islamic",
     onLoadQuran: () -> Unit = {},
     onSaveBookmark: (surah: Int, ayah: Int) -> Unit = { _, _ -> },
     onChangeFontSize: (Int) -> Unit = {},
@@ -99,13 +106,23 @@ fun QuranScreen(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = 114 Surahs, 1 = Uploaded Library
+    val hasOfficialQuran = remember(driveItems) {
+        driveItems.any { it.active && (it.category == "quran_arabic" || it.category == "quran_translation") }
+    }
+    var userSelectedTab by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableIntStateOf(if (hasOfficialQuran) 1 else 0) } // 1 = Official Quran, 0 = 114 Surahs
     var subTabSurahOrPara by remember { mutableIntStateOf(0) } // 0 = Surahs, 1 = Paras
     var searchQuery by remember { mutableStateOf("") }
     var driveFilter by remember { mutableStateOf("all") }
     var readerDriveItem by remember { mutableStateOf<IslamicLibraryItem?>(null) }
     var activeSurahToRead by remember { mutableStateOf<QuranSurah?>(null) }
     var activeSurahInitialAyah by remember { mutableIntStateOf(1) }
+
+    LaunchedEffect(hasOfficialQuran) {
+        if (hasOfficialQuran && !userSelectedTab) {
+            activeTab = 1
+        }
+    }
 
     LaunchedEffect(Unit) {
         onLoadQuran()
@@ -117,6 +134,11 @@ fun QuranScreen(
             title = if (strings.isUrdu && !item.titleUr.isNullOrBlank()) item.titleUr else item.titleEn,
             driveUrl = item.driveUrl,
             isUrdu = strings.isUrdu,
+            fileType = item.fileType,
+            description = item.description,
+            brandingLogoUrl = brandingLogoUrl,
+            appName = appName,
+            logoStamped = item.logoStamped == true,
             onDismiss = { readerDriveItem = null }
         )
     }
@@ -188,18 +210,24 @@ fun QuranScreen(
                 contentColor = MaterialTheme.colorScheme.primary
             ) {
                 Tab(
+                    selected = activeTab == 1,
+                    onClick = {
+                        userSelectedTab = true
+                        activeTab = 1
+                    },
+                    text = { Text(if (strings.isUrdu) "آفیشل قرآن" else "Official Quran") },
+                    icon = { Icon(Icons.Default.LibraryBooks, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("tab_quran_library")
+                )
+                Tab(
                     selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
+                    onClick = {
+                        userSelectedTab = true
+                        activeTab = 0
+                    },
                     text = { Text(if (strings.isUrdu) "114 سورتیں" else "114 Surahs") },
                     icon = { Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("tab_quran_surahs")
-                )
-                Tab(
-                    selected = activeTab == 1,
-                    onClick = { activeTab = 1 },
-                    text = { Text(if (strings.isUrdu) "ڈرائیو لائبریری" else "Drive Library") },
-                    icon = { Icon(Icons.Default.LibraryBooks, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.testTag("tab_quran_library")
                 )
             }
 
@@ -488,8 +516,10 @@ fun QuranScreen(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                                modifier = Modifier.fillMaxWidth()
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = previewUrl != null) { readerDriveItem = item }
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     Row(
@@ -497,14 +527,30 @@ fun QuranScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
-                                            Text(
-                                                text = catBadge,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (!brandingLogoUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = brandingLogoUrl,
+                                                    contentDescription = appName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                )
+                                            }
+                                            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+                                                Text(
+                                                    text = (if (strings.isUrdu) "آفیشل • " else "Official • ") + catBadge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                         Text(
                                             text = item.fileType.uppercase(),
@@ -534,6 +580,23 @@ fun QuranScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    if (isLibraryImageFile(item.driveUrl, item.fileType) && previewUrl != null) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(170.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { readerDriveItem = item }
+                                        ) {
+                                            AsyncImage(
+                                                model = item.driveUrl,
+                                                contentDescription = title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.height(12.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -547,7 +610,7 @@ fun QuranScreen(
                                             ) {
                                                 Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(if (strings.isUrdu) "پڑھیں" else "Read")
+                                                Text(if (strings.isUrdu) "پڑھیں" else "Open")
                                             }
                                         }
                                         if (downloadUrl != null) {
@@ -560,14 +623,16 @@ fun QuranScreen(
                                                 Text(if (strings.isUrdu) "ڈاؤنلوڈ" else "Download")
                                             }
                                         }
-                                        if (previewUrl != null) {
-                                            OutlinedButton(onClick = { openDriveExternalUrl(context, previewUrl) }) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Filled.OpenInNew,
-                                                    contentDescription = if (strings.isUrdu) "ڈرائیو میں کھولیں" else "Open in Drive",
-                                                    modifier = Modifier.size(16.dp)
-                                                )
+                                        OutlinedButton(
+                                            onClick = {
+                                                shareLibraryItem(context, title, item.driveUrl, item.description, appName)
                                             }
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Share,
+                                                contentDescription = if (strings.isUrdu) "شیئر کریں" else "Share",
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 }

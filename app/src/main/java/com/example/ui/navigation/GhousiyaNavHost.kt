@@ -544,6 +544,8 @@ private fun GhousiyaMainContent(
                         lastReadSurah = localPrefs.lastReadSurah,
                         lastReadAyah = localPrefs.lastReadAyah,
                         quranFontSizeSp = localPrefs.quranFontSizeSp,
+                        brandingLogoUrl = brandingSettings.resolvedPosterLogoUrl(),
+                        appName = brandingSettings.appName?.takeIf { it.isNotBlank() } ?: strings.appTitle,
                         onLoadQuran = { vm.loadQuranIfNeeded() },
                         onSaveBookmark = { s, a -> vm.saveQuranBookmark(s, a) },
                         onChangeFontSize = { sz -> vm.setQuranFontSize(sz) },
@@ -553,7 +555,11 @@ private fun GhousiyaMainContent(
 
                 composable(Routes.MASNOON_DUAS) {
                     MasnoonDuasScreen(
-                        items = islamicLibrary.filter { it.category == "masnoon_duain" },
+                        items = islamicLibrary.filter {
+                            it.category == "masnoon_duain" || it.category == "islamic_books" || it.category == "islamic_images"
+                        },
+                        brandingLogoUrl = brandingSettings.resolvedPosterLogoUrl(),
+                        appName = brandingSettings.appName?.takeIf { it.isNotBlank() } ?: strings.appTitle,
                         onBack = { navController.popBackStack() }
                     )
                 }

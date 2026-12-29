@@ -6,6 +6,7 @@ export type WebTab =
   | "masjids"
   | "quran"
   | "duas"
+  | "library"
   | "qibla"
   | "tasbeeh"
   | "hijri"
@@ -184,8 +185,13 @@ export interface AppUpdateSettings {
   updatedAt?: Timestamp | null;
 }
 
-export type IslamicLibraryCategory = "quran_arabic" | "quran_translation" | "masnoon_duain";
-export type IslamicLibraryFileType = "pdf" | "audio" | "doc" | "link";
+export type IslamicLibraryCategory =
+  | "quran_arabic"
+  | "quran_translation"
+  | "masnoon_duain"
+  | "islamic_books"
+  | "islamic_images";
+export type IslamicLibraryFileType = "pdf" | "image" | "audio" | "doc" | "link";
 export type IslamicLibraryLanguage = "ar" | "ur" | "en" | "ar_ur" | "ar_en";
 
 export interface IslamicLibraryItem {
@@ -199,6 +205,11 @@ export interface IslamicLibraryItem {
   driveUrl: string;
   fileType: IslamicLibraryFileType;
   language?: IslamicLibraryLanguage | null;
+  fileName?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  logoStamped?: boolean | null;
+  storageProvider?: "cloudinary" | "drive" | "external" | null;
   order: number;
   active: boolean;
   createdAt?: Timestamp | null;

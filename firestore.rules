@@ -740,10 +740,10 @@ service cloud.firestore {
       allow delete: if isValidId(sectionId) && isSuperAdmin();
     }
 
-    // --- Islamic Library: Quran Arabic/Translation & Masnoon Duain (Google Drive links, Super Admin CRUD; public read active) ---
+    // --- Islamic Library: Quran Arabic/Translation, Masnoon Duain, Books & Pictures (Direct uploads + Google Drive links) ---
     function isValidIslamicLibraryItem(data) {
       return containsNoSecrets(data) &&
-        data.category in ['quran_arabic', 'quran_translation', 'masnoon_duain'] &&
+        data.category in ['quran_arabic', 'quran_translation', 'masnoon_duain', 'islamic_books', 'islamic_images'] &&
         data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 120 &&
         (!('titleUr' in data) || data.titleUr == null || (data.titleUr is string && data.titleUr.size() <= 120)) &&
         (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 600)) &&
@@ -751,8 +751,13 @@ service cloud.firestore {
         (!('translationText' in data) || data.translationText == null || (data.translationText is string && data.translationText.size() <= 2500)) &&
         data.driveUrl is string && data.driveUrl.size() >= 8 && data.driveUrl.size() <= 500 &&
         data.driveUrl.matches('^https://.*') &&
-        data.fileType in ['pdf', 'audio', 'doc', 'link'] &&
+        data.fileType in ['pdf', 'image', 'audio', 'doc', 'link'] &&
         (!('language' in data) || data.language == null || data.language in ['ar', 'ur', 'en', 'ar_ur', 'ar_en']) &&
+        (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 180)) &&
+        (!('mimeType' in data) || data.mimeType == null || (data.mimeType is string && data.mimeType.size() <= 100)) &&
+        (!('fileSize' in data) || data.fileSize == null || (data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 104857600)) &&
+        (!('logoStamped' in data) || data.logoStamped == null || data.logoStamped is bool) &&
+        (!('storageProvider' in data) || data.storageProvider == null || data.storageProvider in ['cloudinary', 'drive', 'external']) &&
         data.order is int && data.order >= 0 && data.order <= 1000 &&
         data.active is bool &&
         (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&

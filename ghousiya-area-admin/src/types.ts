@@ -405,15 +405,20 @@ export interface SystemNotificationRecord {
 
 export interface IslamicLibraryItem {
   id: string;
-  category: "quran_arabic" | "quran_translation" | "masnoon_duain";
+  category: "quran_arabic" | "quran_translation" | "masnoon_duain" | "islamic_books" | "islamic_images";
   titleEn: string;
   titleUr?: string | null;
   description?: string | null;
   arabicText?: string | null;
   translationText?: string | null;
   driveUrl: string;
-  fileType: "pdf" | "audio" | "doc" | "link";
+  fileType: "pdf" | "image" | "audio" | "doc" | "link";
   language?: "ar" | "ur" | "en" | "ar_ur" | "ar_en" | null;
+  fileName?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  logoStamped?: boolean | null;
+  storageProvider?: "cloudinary" | "drive" | "external" | null;
   order: number;
   active: boolean;
   updatedBy?: string | null;

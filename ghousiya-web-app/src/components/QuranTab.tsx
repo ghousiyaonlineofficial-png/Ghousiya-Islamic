@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Bookmark, BookOpen, Download, ExternalLink, Eye, FileText, Minus, Plus, Search, X } from "lucide-react";
-import type { IslamicLibraryItem } from "../types";
-import { toDriveDownloadUrl, toDrivePreviewUrl } from "../utils/driveUrl";
+import { ArrowLeft, Bookmark, BookOpen, Download, Eye, FileText, Image as ImageIcon, Minus, Music, Plus, Search, Share2 } from "lucide-react";
+import type { BrandingSettings, IslamicLibraryItem } from "../types";
+import { isImageUrl, shareLibraryItem, toDriveDownloadUrl, toDrivePreviewUrl } from "../utils/driveUrl";
+import { LibraryViewerModal, resolveBrandingLogo } from "./LibraryViewerModal";
 
 interface SurahSummary {
   number: number;
@@ -24,14 +25,24 @@ const BOOKMARK_KEY = "ghousiya_web_quran_bookmark";
 export function QuranTab({
   ur,
   libraryItems = [],
+  branding,
 }: {
   ur: boolean;
   libraryItems?: IslamicLibraryItem[];
+  branding?: BrandingSettings;
 }) {
   const [section, setSection] = useState<"library" | "surahs">("library");
   const [driveFilter, setDriveFilter] = useState<"all" | "quran_arabic" | "quran_translation">("all");
   const [driveSearch, setDriveSearch] = useState("");
   const [previewItem, setPreviewItem] = useState<IslamicLibraryItem | null>(null);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+
+  const logoUrl = resolveBrandingLogo(branding);
+  const brandName = (branding?.appName || "Ghousiya Islamic").trim();
+  const showNotice = (msg: string) => {
+    setShareNotice(msg);
+    window.setTimeout(() => setShareNotice(null), 2600);
+  };
 
   // Built-in 114 Surah Quran Reader state
   const [surahs, setSurahs] = useState<SurahSummary[]>(() => {
@@ -170,8 +181,17 @@ export function QuranTab({
     );
   }, [surahs, surahSearch]);
 
-  const modalPreviewUrl = previewItem ? toDrivePreviewUrl(previewItem.driveUrl) : null;
-  const modalDownloadUrl = previewItem ? toDriveDownloadUrl(previewItem.driveUrl) : null;
+  const handleShareLibrary = async (item: IslamicLibraryItem) => {
+    const title = ur && item.titleUr?.trim() ? item.titleUr : item.titleEn;
+    const res = await shareLibraryItem({
+      title,
+      description: item.description,
+      url: item.driveUrl,
+      appName: brandName,
+    });
+    if (res === "copied") showNotice(ur ? "لنک کاپی کر لیا گیا، اب شیئر کریں!" : "Share link copied!");
+    else if (res === "failed") showNotice(ur ? "شیئر نہیں ہو سکا۔" : "Unable to share link.");
+  };
 
   return (
     <>
@@ -185,7 +205,7 @@ export function QuranTab({
             className={`btn btn-sm ${section === "library" ? "btn-emerald" : "btn-outline"}`}
             onClick={() => setSection("library")}
           >
-            {ur ? `کتب و فائلیں (${filteredDriveItems.length})` : `Uploaded Library (${filteredDriveItems.length})`}
+            {ur ? `آفیشل قرآن (${filteredDriveItems.length})` : `Official Quran (${filteredDriveItems.length})`}
           </button>
           <button
             type="button"
@@ -388,30 +408,131 @@ export function QuranTab({
             </select>
           </div>
 
+          {shareNotice && (
+            <div
+              className="card"
+              style={{
+                marginBottom: 12,
+                padding: "10px 14px",
+                background: "var(--emerald-900)",
+                color: "#fff",
+                fontSize: "0.86rem",
+              }}
+            >
+              {shareNotice}
+            </div>
+          )}
+
           {filteredDriveItems.length === 0 ? (
             <div className="card empty-state">
               {ur
-                ? "سپر ایڈمن کی جانب سے شامل کردہ قرآن عربی یا ترجمہ کی فائلیں یہاں نظر آئیں گی۔ آپ اوپر 'مکمل قرآن (114 سورتیں)' بھی کھول سکتے ہیں۔"
-                : "Quran Arabic & Translation files uploaded by Super Admin will appear here. You can also switch to 'Read 114 Surahs' above."}
+                ? "سپر ایڈمن کی جانب سے شامل کردہ آفیشل قرآن عربی یا ترجمہ کی فائلیں یہاں نظر آئیں گی۔ آپ اوپر 'مکمل قرآن (114 سورتیں)' بھی کھول سکتے ہیں۔"
+                : "Official Quran Arabic & Translation files uploaded by Super Admin will appear here. You can also switch to 'Read 114 Surahs' above."}
             </div>
           ) : (
-            <div className="grid-3">
+            <>
+              {filteredDriveItems[0] && (
+                <div
+                  className="card"
+                  onClick={() => setPreviewItem(filteredDriveItems[0])}
+                  style={{
+                    marginBottom: 16,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 14,
+                    background: "linear-gradient(135deg, var(--emerald-900), var(--emerald-800))",
+                    color: "#fff",
+                    border: "1px solid var(--gold-400, #c89b3c)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                    {logoUrl && (
+                      <img
+                        src={logoUrl}
+                        alt={brandName}
+                        style={{
+                          width: 48,
+                          height: 48,
+                          borderRadius: 12,
+                          objectFit: "cover",
+                          background: "#fff",
+                          border: "2px solid var(--gold-400, #c89b3c)",
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: "0.75rem", color: "#f2d68a", fontWeight: 700, letterSpacing: "0.02em" }}>
+                        {ur ? "آفیشل قرآن — سپر ایڈمن" : `OFFICIAL QURAN — ${brandName.toUpperCase()}`}
+                      </div>
+                      <strong style={{ fontSize: "1.1rem", display: "block", marginTop: 2 }}>
+                        {ur && filteredDriveItems[0].titleUr?.trim()
+                          ? filteredDriveItems[0].titleUr
+                          : filteredDriveItems[0].titleEn}
+                      </strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-gold btn-sm"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPreviewItem(filteredDriveItems[0]);
+                    }}
+                  >
+                    <Eye size={15} /> {ur ? "ابھی پڑھیں" : "Read Now"}
+                  </button>
+                </div>
+              )}
+              <div className="grid-3">
               {filteredDriveItems.map((item) => {
                 const title = ur && item.titleUr?.trim() ? item.titleUr : item.titleEn;
                 const subTitle = ur && item.titleUr?.trim() ? item.titleEn : item.titleUr;
                 const itemPreview = toDrivePreviewUrl(item.driveUrl);
                 const itemDownload = toDriveDownloadUrl(item.driveUrl);
+                const isImg = isImageUrl(item.driveUrl, item.fileType);
                 const catLabel =
                   item.category === "quran_arabic"
-                    ? ur ? "قرآن عربی" : "Quran Arabic"
-                    : ur ? "قرآن مع ترجمہ" : "Quran Translation";
+                    ? ur ? "آفیشل • قرآن عربی" : "Official • Arabic"
+                    : ur ? "آفیشل • مع ترجمہ" : "Official • Translation";
 
                 return (
-                  <article key={item.id} className="card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+                  <article
+                    key={item.id}
+                    className="card"
+                    onClick={() => {
+                      if (itemPreview) setPreviewItem(item);
+                    }}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      cursor: itemPreview ? "pointer" : "default",
+                    }}
+                  >
                     <div>
+                      {isImg && itemPreview && (
+                        <div
+                          style={{ position: "relative", borderRadius: 12, overflow: "hidden", marginBottom: 10, background: "#101815" }}
+                        >
+                          <img src={itemPreview} alt={title} style={{ width: "100%", height: 180, objectFit: "cover", display: "block" }} />
+                          {logoUrl && !item.logoStamped && (
+                            <img
+                              src={logoUrl}
+                              alt={brandName}
+                              style={{ position: "absolute", top: 8, right: 8, width: 32, height: 32, borderRadius: "50%", background: "#fff", padding: 2, border: "2px solid #c89b3c" }}
+                            />
+                          )}
+                        </div>
+                      )}
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                        <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem" }}>
-                          <FileText size={12} style={{ marginInlineEnd: 4 }} /> {catLabel}
+                        <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          {item.fileType === "image" ? <ImageIcon size={12} /> : item.fileType === "audio" ? <Music size={12} /> : <FileText size={12} />}
+                          {catLabel}
                         </span>
                         <span style={{ fontSize: "0.74rem", color: "var(--muted)" }}>{item.fileType.toUpperCase()}</span>
                       </div>
@@ -419,81 +540,47 @@ export function QuranTab({
                       {subTitle ? <div style={{ fontSize: "0.84rem", color: "var(--muted)" }}>{subTitle}</div> : null}
                       {item.description ? <p style={{ margin: "6px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>{item.description}</p> : null}
                     </div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                    <div
+                      style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--border)" }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {itemPreview && (
                         <button type="button" className="btn btn-emerald btn-sm" onClick={() => setPreviewItem(item)}>
-                          <Eye size={14} /> {ur ? "پڑھیں" : "Read"}
+                          <Eye size={14} /> {ur ? "پڑھیں" : "Open"}
                         </button>
                       )}
                       {itemDownload && (
-                        <a href={itemDownload} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
+                        <a
+                          href={itemDownload}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download={item.fileName || undefined}
+                          className="btn btn-gold btn-sm"
+                        >
                           <Download size={14} /> {ur ? "ڈاؤنلوڈ" : "Download"}
                         </a>
                       )}
-                      {itemPreview && (
-                        <a href={itemPreview} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
-                          <ExternalLink size={13} /> Drive
-                        </a>
-                      )}
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => void handleShareLibrary(item)}>
+                        <Share2 size={14} /> {ur ? "شیئر" : "Share"}
+                      </button>
                     </div>
                   </article>
                 );
               })}
-            </div>
+              </div>
+            </>
           )}
         </>
       )}
 
-      {previewItem && modalPreviewUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.68)",
-            zIndex: 1200,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 16,
-          }}
-        >
-          <div
-            className="card"
-            style={{
-              width: "100%",
-              maxWidth: 920,
-              height: "86vh",
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-              padding: 16,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-              <strong style={{ fontSize: "1rem", color: "var(--emerald-900)" }}>
-                {ur && previewItem.titleUr?.trim() ? previewItem.titleUr : previewItem.titleEn}
-              </strong>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                {modalDownloadUrl && (
-                  <a href={modalDownloadUrl} target="_blank" rel="noopener noreferrer" className="btn btn-gold btn-sm">
-                    <Download size={14} /> {ur ? "ڈاؤنلوڈ" : "Download"}
-                  </a>
-                )}
-                <button type="button" className="btn btn-outline btn-sm" aria-label="Close reader" onClick={() => setPreviewItem(null)}>
-                  <X size={16} /> {ur ? "بند کریں" : "Close"}
-                </button>
-              </div>
-            </div>
-            <iframe
-              title={previewItem.titleEn}
-              src={modalPreviewUrl}
-              sandbox="allow-scripts allow-same-origin allow-popups"
-              style={{ flex: 1, width: "100%", border: "1px solid var(--border)", borderRadius: 12, background: "#fff" }}
-            />
-          </div>
-        </div>
+      {previewItem && (
+        <LibraryViewerModal
+          item={previewItem}
+          branding={branding}
+          ur={ur}
+          onClose={() => setPreviewItem(null)}
+          onShareNotice={showNotice}
+        />
       )}
     </>
   );

@@ -342,13 +342,15 @@ export function AreaLibraryModule({
 }) {
   const isUr = lang === "ur";
   const [editing, setEditing] = useState<IslamicLibraryItem | null>(null);
-  const [category, setCategory] = useState<"quran_arabic" | "quran_translation" | "masnoon_duain">("masnoon_duain");
+  const [category, setCategory] = useState<
+    "quran_arabic" | "quran_translation" | "masnoon_duain" | "islamic_books" | "islamic_images"
+  >("masnoon_duain");
   const [titleEn, setTitleEn] = useState("");
   const [titleUr, setTitleUr] = useState("");
   const [arabicText, setArabicText] = useState("");
   const [translationText, setTranslationText] = useState("");
   const [driveUrl, setDriveUrl] = useState("");
-  const [fileType, setFileType] = useState<"pdf" | "audio" | "doc" | "link">("link");
+  const [fileType, setFileType] = useState<"pdf" | "image" | "audio" | "doc" | "link">("link");
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -421,19 +423,32 @@ export function AreaLibraryModule({
               <select
                 value={category}
                 onChange={(e) =>
-                  setCategory(e.target.value as "quran_arabic" | "quran_translation" | "masnoon_duain")
+                  setCategory(
+                    e.target.value as
+                      | "quran_arabic"
+                      | "quran_translation"
+                      | "masnoon_duain"
+                      | "islamic_books"
+                      | "islamic_images"
+                  )
                 }
               >
                 <option value="masnoon_duain">Masnoon Duain</option>
                 <option value="quran_arabic">Quran (Arabic)</option>
                 <option value="quran_translation">Quran Translation</option>
+                <option value="islamic_books">Islamic Books</option>
+                <option value="islamic_images">Pictures / Posters</option>
               </select>
             </div>
             <div className="field">
               <label>Resource Type</label>
-              <select value={fileType} onChange={(e) => setFileType(e.target.value as "pdf" | "audio" | "doc" | "link")}>
+              <select
+                value={fileType}
+                onChange={(e) => setFileType(e.target.value as "pdf" | "image" | "audio" | "doc" | "link")}
+              >
                 <option value="link">Web / Text Link</option>
                 <option value="pdf">PDF</option>
+                <option value="image">Picture / Image</option>
                 <option value="audio">Audio</option>
                 <option value="doc">Document</option>
               </select>
