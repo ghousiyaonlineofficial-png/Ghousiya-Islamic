@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Bookmark, BookOpen, Download, Eye, FileText, Image as ImageIcon, Minus, Music, Plus, Search, Share2 } from "lucide-react";
+import { ArrowLeft, Bookmark, BookOpen, Download, Eye, FileText, Image as ImageIcon, Minus, Music, Plus, Search, Share2, Star } from "lucide-react";
 import type { BrandingSettings, IslamicLibraryItem } from "../types";
 import { isImageUrl, shareLibraryItem, toDriveDownloadUrl, toDrivePreviewUrl } from "../utils/driveUrl";
 import { LibraryViewerModal, resolveBrandingLogo } from "./LibraryViewerModal";
@@ -166,8 +166,20 @@ export function QuranTab({
           (item.description || "").toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      .sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || (a.order ?? 0) - (b.order ?? 0));
   }, [libraryItems, driveFilter, driveSearch]);
+
+  const defaultQuranItem = useMemo(() => {
+    const allQuran = libraryItems.filter(
+      (item) => item.category === "quran_arabic" || item.category === "quran_translation"
+    );
+    return (
+      allQuran.find((i) => i.isDefault) ||
+      filteredDriveItems[0] ||
+      allQuran.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))[0] ||
+      null
+    );
+  }, [libraryItems, filteredDriveItems]);
 
   const filteredSurahs = useMemo(() => {
     const q = surahSearch.trim().replace(/^#/, "").toLowerCase();
@@ -431,10 +443,10 @@ export function QuranTab({
             </div>
           ) : (
             <>
-              {filteredDriveItems[0] && (
+              {defaultQuranItem && (
                 <div
                   className="card"
-                  onClick={() => setPreviewItem(filteredDriveItems[0])}
+                  onClick={() => setPreviewItem(defaultQuranItem)}
                   style={{
                     marginBottom: 16,
                     cursor: "pointer",
@@ -465,13 +477,16 @@ export function QuranTab({
                       />
                     )}
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: "0.75rem", color: "#f2d68a", fontWeight: 700, letterSpacing: "0.02em" }}>
-                        {ur ? "آفیشل قرآن — سپر ایڈمن" : `OFFICIAL QURAN — ${brandName.toUpperCase()}`}
+                      <div style={{ fontSize: "0.75rem", color: "#f2d68a", fontWeight: 700, letterSpacing: "0.02em", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Star size={13} fill="currentColor" />
+                        {defaultQuranItem.isDefault
+                          ? ur ? "ڈیفالٹ قرآن — سپر ایڈمن" : `DEFAULT QURAN — ${brandName.toUpperCase()}`
+                          : ur ? "آفیشل قرآن — سپر ایڈمن" : `OFFICIAL QURAN — ${brandName.toUpperCase()}`}
                       </div>
                       <strong style={{ fontSize: "1.1rem", display: "block", marginTop: 2 }}>
-                        {ur && filteredDriveItems[0].titleUr?.trim()
-                          ? filteredDriveItems[0].titleUr
-                          : filteredDriveItems[0].titleEn}
+                        {ur && defaultQuranItem.titleUr?.trim()
+                          ? defaultQuranItem.titleUr
+                          : defaultQuranItem.titleEn}
                       </strong>
                     </div>
                   </div>
@@ -480,7 +495,7 @@ export function QuranTab({
                     className="btn btn-gold btn-sm"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setPreviewItem(filteredDriveItems[0]);
+                      setPreviewItem(defaultQuranItem);
                     }}
                   >
                     <Eye size={15} /> {ur ? "ابھی پڑھیں" : "Read Now"}
@@ -529,11 +544,29 @@ export function QuranTab({
                           )}
                         </div>
                       )}
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                        <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          {item.fileType === "image" ? <ImageIcon size={12} /> : item.fileType === "audio" ? <Music size={12} /> : <FileText size={12} />}
-                          {catLabel}
-                        </span>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          {item.isDefault && (
+                            <span
+                              className="pill"
+                              style={{
+                                background: "var(--gold-500, #c89b3c)",
+                                color: "#10281d",
+                                fontWeight: 700,
+                                fontSize: "0.72rem",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 3,
+                              }}
+                            >
+                              <Star size={11} fill="currentColor" /> {ur ? "ڈیفالٹ" : "Default"}
+                            </span>
+                          )}
+                          <span className="pill" style={{ background: "var(--gold-100)", color: "var(--emerald-900)", fontSize: "0.74rem", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                            {item.fileType === "image" ? <ImageIcon size={12} /> : item.fileType === "audio" ? <Music size={12} /> : <FileText size={12} />}
+                            {catLabel}
+                          </span>
+                        </div>
                         <span style={{ fontSize: "0.74rem", color: "var(--muted)" }}>{item.fileType.toUpperCase()}</span>
                       </div>
                       <h3 style={{ margin: "4px 0", color: "var(--emerald-900)", fontSize: "1.05rem" }}>{title}</h3>

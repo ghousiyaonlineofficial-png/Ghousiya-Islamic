@@ -695,11 +695,11 @@ body,
 }
 
 .page-enter {
-  animation: ghFadeUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ghFadeUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .hero {
-  animation: ghFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ghFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .brand-logo,
@@ -708,13 +708,13 @@ body,
 }
 
 .announcement-bar {
-  animation: ghFadeUp 0.3s ease both;
+  animation: ghFadeUp 0.3s ease backwards;
 }
 
 .card,
 .masjid-card,
 .portal-card {
-  animation: ghFadeUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ghFadeUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .card:hover,
@@ -965,4 +965,95 @@ body,
   padding: 5px 11px;
   border-radius: 999px;
 }
+
+/* === Full-Screen Branded Quran / Library Viewer Modal === */
+.library-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  background: rgba(4, 18, 13, 0.82);
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.library-viewer-shell {
+  width: 100%;
+  max-width: 980px;
+  height: 100%;
+  max-height: calc(100dvh - 28px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px;
+  gap: 8px;
+}
+
+.library-viewer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.library-viewer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.library-viewer-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .library-viewer-backdrop {
+    padding: 0;
+  }
+
+  .library-viewer-shell {
+    max-width: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    padding: 10px 10px 8px;
+  }
+
+  .library-viewer-header {
+    gap: 8px;
+  }
+
+  .library-viewer-body {
+    border-radius: 8px;
+  }
+}
+
+@keyframes ghSpin {
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: ghSpin 0.9s linear infinite;
+}
+
 

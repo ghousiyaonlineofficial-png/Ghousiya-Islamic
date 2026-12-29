@@ -1,4 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   addDoc,
   collection,
@@ -24,6 +25,7 @@ import {
   Save,
   Search,
   Share2,
+  Star,
   Trash2,
   UploadCloud,
   X,
@@ -129,6 +131,7 @@ export function IslamicLibraryManager({
 
   const [order, setOrder] = useState<number>(items.length + 1);
   const [active, setActive] = useState<boolean>(true);
+  const [isDefault, setIsDefault] = useState<boolean>(mode === "quran" && !items.some((i) => i.isDefault));
   const [saving, setSaving] = useState(false);
 
   const [search, setSearch] = useState("");
@@ -158,6 +161,11 @@ export function IslamicLibraryManager({
     }
   }, [mode, defaultCategory, editingId, items.length]);
 
+  const currentDefaultQuran = useMemo(
+    () => (mode === "quran" ? items.find((i) => i.isDefault && i.active) || items.find((i) => i.isDefault) || null : null),
+    [mode, items]
+  );
+
   const sortedItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return [...items]
@@ -172,7 +180,12 @@ export function IslamicLibraryManager({
           (item.fileName || "").toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+      .sort(
+        (a, b) =>
+          (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) ||
+          (a.order ?? 0) - (b.order ?? 0) ||
+          (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)
+      );
   }, [items, catFilter, search]);
 
   const detectedDriveId = useMemo(() => extractDriveFileId(driveUrl), [driveUrl]);
@@ -196,6 +209,7 @@ export function IslamicLibraryManager({
     setUploadStatus("");
     setOrder(nextOrder ?? items.length + 1);
     setActive(true);
+    setIsDefault(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -217,6 +231,7 @@ export function IslamicLibraryManager({
     setStorageProvider(item.storageProvider || null);
     setOrder(typeof item.order === "number" ? item.order : 1);
     setActive(Boolean(item.active));
+    setIsDefault(Boolean(item.isDefault));
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -313,6 +328,9 @@ export function IslamicLibraryManager({
           ? "drive"
           : "external");
 
+    const shouldBeDefault = mode === "quran" && isDefault;
+    const effectiveActive = shouldBeDefault ? true : active;
+
     setSaving(true);
     try {
       const payload = {
@@ -330,11 +348,25 @@ export function IslamicLibraryManager({
         fileSize: typeof fileSize === "number" && fileSize >= 0 ? Math.round(fileSize) : null,
         logoStamped,
         storageProvider: inferredProvider,
+        ...(mode === "quran" ? { isDefault: shouldBeDefault } : {}),
         order: safeOrder,
-        active,
+        active: effectiveActive,
         updatedBy: actorUid,
         updatedAt: serverTimestamp(),
       };
+
+      if (shouldBeDefault) {
+        const prevDefaults = items.filter((other) => other.isDefault && other.id !== editingId);
+        await Promise.all(
+          prevDefaults.map((other) =>
+            updateDoc(doc(db!, "islamic_library", other.id), {
+              isDefault: false,
+              updatedBy: actorUid,
+              updatedAt: serverTimestamp(),
+            })
+          )
+        );
+      }
 
       if (editingId) {
         await updateDoc(doc(db, "islamic_library", editingId), payload);
@@ -345,10 +377,18 @@ export function IslamicLibraryManager({
           action: "UPDATE_ISLAMIC_LIBRARY",
           targetCollection: "islamic_library",
           targetId: editingId,
-          summary: `Updated ${targetCategory}: ${payload.titleEn}`,
+          summary: `Updated ${targetCategory}: ${payload.titleEn}${shouldBeDefault ? " (Default Quran)" : ""}`,
           createdAt: serverTimestamp(),
         }).catch(() => {});
-        onNotify(ur ? "لائیو لائبریری کامیابی سے اپ ڈیٹ ہو گئی!" : "Library item updated live for Web & Android App!");
+        onNotify(
+          shouldBeDefault
+            ? ur
+              ? "ڈیفالٹ قرآن کامیابی سے اپ ڈیٹ اور لائیو ہو گیا!"
+              : "Default Quran updated live for Web & Android App!"
+            : ur
+              ? "لائیو لائبریری کامیابی سے اپ ڈیٹ ہو گئی!"
+              : "Library item updated live for Web & Android App!"
+        );
         resetForm(items.length + 1);
       } else {
         const ref = await addDoc(collection(db, "islamic_library"), {
@@ -362,10 +402,18 @@ export function IslamicLibraryManager({
           action: "CREATE_ISLAMIC_LIBRARY",
           targetCollection: "islamic_library",
           targetId: ref.id,
-          summary: `Added ${targetCategory}: ${payload.titleEn}`,
+          summary: `Added ${targetCategory}: ${payload.titleEn}${shouldBeDefault ? " (Default Quran)" : ""}`,
           createdAt: serverTimestamp(),
         }).catch(() => {});
-        onNotify(ur ? "فائل لائیو شائع کر دی گئی!" : "File published live to Web & Android App!");
+        onNotify(
+          shouldBeDefault
+            ? ur
+              ? "ڈیفالٹ قرآن لائیو شائع کر دیا گیا!"
+              : "Default Quran published live to Web & Android App!"
+            : ur
+              ? "فائل لائیو شائع کر دی گئی!"
+              : "File published live to Web & Android App!"
+        );
         resetForm(items.length + 2);
       }
     } catch (err: unknown) {
@@ -375,11 +423,51 @@ export function IslamicLibraryManager({
     }
   };
 
+  const handleSetDefault = async (item: IslamicLibraryItem) => {
+    if (!db || mode !== "quran") return;
+    try {
+      const others = items.filter((other) => other.isDefault && other.id !== item.id);
+      await Promise.all(
+        others.map((other) =>
+          updateDoc(doc(db!, "islamic_library", other.id), {
+            isDefault: false,
+            updatedBy: actorUid,
+            updatedAt: serverTimestamp(),
+          })
+        )
+      );
+      await updateDoc(doc(db, "islamic_library", item.id), {
+        isDefault: true,
+        active: true,
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+      await addDoc(collection(db, "audit_logs"), {
+        actorUid,
+        actorRole: "super_admin",
+        actorEmail,
+        action: "SET_DEFAULT_QURAN",
+        targetCollection: "islamic_library",
+        targetId: item.id,
+        summary: `Set Default Quran: ${item.titleEn}`,
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+      onNotify(
+        ur
+          ? `"${item.titleUr || item.titleEn}" کو ڈیفالٹ قرآن سیٹ کر دیا گیا۔`
+          : `"${item.titleEn}" is now the Default Quran for all users!`
+      );
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : "Failed to set Default Quran.", true);
+    }
+  };
+
   const handleToggleActive = async (item: IslamicLibraryItem) => {
     if (!db) return;
     try {
       await updateDoc(doc(db, "islamic_library", item.id), {
         active: !item.active,
+        ...(item.active && item.isDefault ? { isDefault: false } : {}),
         updatedBy: actorUid,
         updatedAt: serverTimestamp(),
       });
@@ -489,6 +577,66 @@ export function IslamicLibraryManager({
                 : "Upload Islamic books (PDF), pictures/posters, audio, and documents directly with your app logo and website URL auto-stamped."}
             </p>
           </div>
+        </div>
+      )}
+
+      {mode === "quran" && (
+        <div
+          className="card"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 12,
+            border: "1px solid var(--gold-500, #c89b3c)",
+            background: currentDefaultQuran
+              ? "linear-gradient(135deg, rgba(15,81,50,0.08), rgba(200,155,60,0.16))"
+              : "rgba(200,155,60,0.08)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <div
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                background: currentDefaultQuran ? "var(--gold-500, #c89b3c)" : "var(--emerald-900)",
+                color: currentDefaultQuran ? "#10281d" : "#fff",
+                display: "grid",
+                placeItems: "center",
+                flexShrink: 0,
+              }}
+            >
+              <Star size={20} fill={currentDefaultQuran ? "currentColor" : "none"} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "#7a5b14", textTransform: "uppercase" }}>
+                {ur ? "موجودہ ڈیفالٹ قرآن (تمام صارفین کے لیے)" : "Current Default Quran (All Users)"}
+              </div>
+              <strong style={{ fontSize: "1rem", color: "var(--emerald-900)", display: "block" }}>
+                {currentDefaultQuran
+                  ? ur && currentDefaultQuran.titleUr?.trim()
+                    ? currentDefaultQuran.titleUr
+                    : currentDefaultQuran.titleEn
+                  : ur
+                    ? "ابھی کوئی ڈیفالٹ قرآن منتخب نہیں — نیچے کسی قرآن کو ڈیفالٹ سیٹ کریں"
+                    : "No Default Quran selected yet — check 'Set as Default Quran' or click Set Default below."}
+              </strong>
+            </div>
+          </div>
+          {currentDefaultQuran && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                setUseDocsFallback(false);
+                setPreviewItem(currentDefaultQuran);
+              }}
+            >
+              <Eye size={14} /> {ur ? "کھولیں" : "Open Default"}
+            </button>
+          )}
         </div>
       )}
 
@@ -797,11 +945,31 @@ export function IslamicLibraryManager({
             )}
           </div>
 
-          <div className="checkbox-row" style={{ marginTop: 8 }}>
+          <div className="checkbox-row" style={{ marginTop: 8, display: "flex", gap: 18, flexWrap: "wrap" }}>
             <label className="check-label">
-              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={isDefault ? true : active}
+                disabled={mode === "quran" && isDefault}
+                onChange={(e) => setActive(e.target.checked)}
+              />
               {ur ? "فوری طور پر ویب اور ایپ پر دکھائیں (Active)" : "Active & Visible on Public Web Panel & Android App"}
             </label>
+            {mode === "quran" && (
+              <label className="check-label" style={{ fontWeight: 600, color: "#7a5b14" }}>
+                <input
+                  type="checkbox"
+                  checked={isDefault}
+                  onChange={(e) => {
+                    setIsDefault(e.target.checked);
+                    if (e.target.checked) setActive(true);
+                  }}
+                />
+                {ur
+                  ? "بطور ڈیفالٹ قرآن سیٹ کریں (تمام صارفین کے لیے سب سے پہلے کھلے گا)"
+                  : "Set as Default Quran (Opens first for all users)"}
+              </label>
+            )}
           </div>
 
           <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -896,6 +1064,22 @@ export function IslamicLibraryManager({
                           {item.titleUr ? <div dir="rtl" style={{ color: "var(--primary)", fontSize: "0.9rem" }}>{item.titleUr}</div> : null}
                           {item.description ? <div style={{ fontSize: "0.8rem", color: "var(--muted)", marginTop: 2 }}>{item.description}</div> : null}
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                            {mode === "quran" && item.isDefault && (
+                              <span
+                                className="pill"
+                                style={{
+                                  background: "var(--gold-500, #c89b3c)",
+                                  color: "#10281d",
+                                  fontWeight: 700,
+                                  fontSize: "0.7rem",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 3,
+                                }}
+                              >
+                                <Star size={11} fill="currentColor" /> {ur ? "ڈیفالٹ قرآن" : "Default Quran"}
+                              </span>
+                            )}
                             {item.logoStamped && (
                               <span className="pill" style={{ background: "rgba(200,155,60,0.16)", color: "#7a5b14", fontSize: "0.7rem" }}>
                                 Logo ✓
@@ -954,6 +1138,16 @@ export function IslamicLibraryManager({
                     </td>
                     <td>
                       <div className="actions-row">
+                        {mode === "quran" && !item.isDefault && (
+                          <button
+                            type="button"
+                            className="btn btn-gold btn-sm"
+                            onClick={() => void handleSetDefault(item)}
+                            title={ur ? "بطور ڈیفالٹ قرآن سیٹ کریں" : "Set as Default Quran"}
+                          >
+                            <Star size={13} /> {ur ? "ڈیفالٹ" : "Set Default"}
+                          </button>
+                        )}
                         <button type="button" className="btn btn-outline btn-sm" onClick={() => handleEdit(item)} title="Edit">
                           <Pencil size={13} /> {ur ? "ایڈٹ" : "Edit"}
                         </button>
@@ -979,31 +1173,41 @@ export function IslamicLibraryManager({
       </div>
 
       {/* Direct Branded Inline Preview Modal */}
-      {previewItem && (
+      {previewItem && typeof document !== "undefined" && createPortal(
         <div
           role="dialog"
           aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreviewItem(null);
+          }}
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(0,0,0,0.72)",
-            zIndex: 1300,
+            width: "100vw",
+            height: "100dvh",
+            background: "rgba(0,0,0,0.78)",
+            zIndex: 99999,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            padding: 16,
+            padding: 12,
           }}
         >
           <div
-            className="card"
             style={{
               width: "100%",
-              maxWidth: 960,
-              height: "88vh",
+              maxWidth: 980,
+              height: "100%",
+              maxHeight: "calc(100dvh - 24px)",
+              background: "#ffffff",
+              borderRadius: 16,
+              border: "1px solid var(--border)",
+              boxShadow: "0 20px 60px rgba(0,0,0,0.45)",
               display: "flex",
               flexDirection: "column",
+              overflow: "hidden",
               gap: 10,
-              padding: 16,
+              padding: 14,
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -1151,7 +1355,8 @@ export function IslamicLibraryManager({
               />
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

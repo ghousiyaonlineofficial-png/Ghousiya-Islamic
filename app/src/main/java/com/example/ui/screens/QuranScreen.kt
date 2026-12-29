@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -192,7 +193,15 @@ fun QuranScreen(
                         (item.description ?: "").lowercase().contains(q)
                 }
             }
-            .sortedBy { it.order }
+            .sortedWith(compareByDescending<IslamicLibraryItem> { it.isDefault }.thenBy { it.order })
+    }
+
+    val defaultQuranItem = remember(driveItems, filteredDrive) {
+        driveItems
+            .filter { it.active && (it.category == "quran_arabic" || it.category == "quran_translation") }
+            .sortedWith(compareByDescending<IslamicLibraryItem> { it.isDefault }.thenBy { it.order })
+            .firstOrNull { it.isDefault }
+            ?: filteredDrive.firstOrNull()
     }
 
     Scaffold(
@@ -502,6 +511,105 @@ fun QuranScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (defaultQuranItem != null && toDrivePreviewUrl(defaultQuranItem.driveUrl) != null) {
+                            item(key = "default_quran_hero") {
+                                val heroTitle = if (strings.isUrdu && !defaultQuranItem.titleUr.isNullOrBlank()) {
+                                    defaultQuranItem.titleUr
+                                } else {
+                                    defaultQuranItem.titleEn
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { readerDriveItem = defaultQuranItem }
+                                        .testTag("default_quran_hero_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        if (!brandingLogoUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = brandingLogoUrl,
+                                                contentDescription = appName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color.White)
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Star,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Star,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFF2D68A),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = if (defaultQuranItem.isDefault) {
+                                                        if (strings.isUrdu) "ڈیفالٹ قرآن — سپر ایڈمن" else "DEFAULT QURAN — $appName"
+                                                    } else {
+                                                        if (strings.isUrdu) "آفیشل قرآن — سپر ایڈمن" else "OFFICIAL QURAN — $appName"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFF2D68A)
+                                                )
+                                            }
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = heroTitle,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { readerDriveItem = defaultQuranItem },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFC89B3C),
+                                                contentColor = Color(0xFF10281D)
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = if (strings.isUrdu) "پڑھیں" else "Read",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         items(filteredDrive, key = { it.id }) { item ->
                             val title = if (strings.isUrdu && !item.titleUr.isNullOrBlank()) item.titleUr else item.titleEn
                             val subTitle = if (strings.isUrdu && !item.titleUr.isNullOrBlank()) item.titleEn else item.titleUr
@@ -516,7 +624,10 @@ fun QuranScreen(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                border = BorderStroke(
+                                    if (item.isDefault) 1.5.dp else 1.dp,
+                                    if (item.isDefault) Color(0xFFC89B3C) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = previewUrl != null) { readerDriveItem = item }
@@ -541,6 +652,28 @@ fun QuranScreen(
                                                         .clip(RoundedCornerShape(6.dp))
                                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                                 )
+                                            }
+                                            if (item.isDefault) {
+                                                Surface(color = Color(0xFFC89B3C), shape = RoundedCornerShape(8.dp)) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Star,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF10281D),
+                                                            modifier = Modifier.size(11.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (strings.isUrdu) "ڈیفالٹ" else "Default",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Color(0xFF10281D),
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
                                             }
                                             Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
                                                 Text(

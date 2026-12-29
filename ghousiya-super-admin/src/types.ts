@@ -498,6 +498,7 @@ export interface IslamicLibraryItem {
   fileSize?: number | null;
   logoStamped?: boolean | null;
   storageProvider?: "cloudinary" | "drive" | "external" | null;
+  isDefault?: boolean | null;
   order: number;
   active: boolean;
   updatedBy?: string | null;

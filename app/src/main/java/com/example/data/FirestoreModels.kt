@@ -453,6 +453,7 @@ data class IslamicLibraryItem(
     val fileSize: Long? = null,
     val logoStamped: Boolean? = null,
     val storageProvider: String? = null,
+    val isDefault: Boolean = false,
     val order: Int = 0,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,

@@ -497,7 +497,7 @@ export default function App() {
         (s) => {
           const rows = s.docs
             .map((d) => ({ id: d.id, ...(d.data() as Omit<IslamicLibraryItem, "id">) }))
-            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+            .sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || (a.order ?? 0) - (b.order ?? 0));
           setLibraryItems(rows);
         },
         () => setLibraryItems([])

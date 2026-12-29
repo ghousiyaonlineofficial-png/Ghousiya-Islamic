@@ -679,7 +679,10 @@ class GhousiyaRepository(
                     snapshot.toObjects(
                         IslamicLibraryItem::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.order }
+                    ).sortedWith(
+                        compareByDescending<IslamicLibraryItem> { it.isDefault }
+                            .thenBy { it.order }
+                    )
                 }
                 .catch { error ->
                     logStreamErrorIfActive(error, OperationType.LIST, path, userId)
