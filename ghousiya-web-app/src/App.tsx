@@ -86,6 +86,7 @@ import {
   type LiveBannerRecord,
   type Masjid,
   type QuranSourceSettings,
+  type QuranSurahRecord,
   type RamadanCalendar,
   type SystemNotificationRecord,
   type TasbeehZikrItem,
@@ -203,6 +204,7 @@ export default function App() {
   const [termsSections, setTermsSections] = useState<AboutSectionRecord[]>([]);
   const [libraryItems, setLibraryItems] = useState<IslamicLibraryItem[]>([]);
   const [quranSource, setQuranSource] = useState<QuranSourceSettings | null>(null);
+  const [customSurahs, setCustomSurahs] = useState<QuranSurahRecord[]>([]);
   const [defaultSchedules, setDefaultSchedules] = useState<DefaultPrayerSchedule[]>([]);
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>("");
   const [tasbeehZikrs, setTasbeehZikrs] = useState<TasbeehZikrItem[]>([]);
@@ -508,6 +510,16 @@ export default function App() {
         doc(db, "app_settings", "quran_source"),
         (snap) => setQuranSource(snap.exists() ? (snap.data() as QuranSourceSettings) : null),
         () => setQuranSource(null)
+      ),
+      onSnapshot(
+        query(collection(db, "quran_surahs"), where("active", "==", true)),
+        (s) => {
+          const rows = s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<QuranSurahRecord, "id">) }))
+            .sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+          setCustomSurahs(rows);
+        },
+        () => setCustomSurahs([])
       ),
       onSnapshot(
         query(collection(db, "default_prayer_times"), where("active", "==", true)),
@@ -1628,6 +1640,7 @@ export default function App() {
               ur={ur}
               branding={branding}
               quranSource={quranSource}
+              customSurahs={customSurahs}
               libraryItems={libraryItems.filter(
                 (item) => item.category === "quran_arabic" || item.category === "quran_translation"
               )}

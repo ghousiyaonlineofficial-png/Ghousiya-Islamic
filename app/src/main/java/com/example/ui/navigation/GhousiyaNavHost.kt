@@ -532,14 +532,25 @@ private fun GhousiyaMainContent(
                 composable(Routes.QURAN) {
                     LaunchedEffect(Unit) { vm.trackFeatureEvent("quranViews") }
                     val surahs by vm.surahs.collectAsStateWithLifecycle()
+                    val customSurahs by vm.customSurahs.collectAsStateWithLifecycle()
                     val paras by vm.paras.collectAsStateWithLifecycle()
                     val quranLoading by vm.quranLoading.collectAsStateWithLifecycle()
                     val quranSource by vm.quranSource.collectAsStateWithLifecycle()
+                    val mergedSurahs = remember(surahs, customSurahs) {
+                        val map = linkedMapOf<Int, com.example.data.QuranSurah>()
+                        surahs.forEach { map[it.number] = it }
+                        customSurahs.forEach { rec ->
+                            if (rec.active && rec.number in 1..114 && rec.ayahs.isNotEmpty()) {
+                                map[rec.number] = rec.toQuranSurah()
+                            }
+                        }
+                        map.values.sortedBy { it.number }
+                    }
                     QuranScreen(
                         driveItems = islamicLibrary.filter {
                             it.category == "quran_arabic" || it.category == "quran_translation"
                         },
-                        surahs = surahs,
+                        surahs = mergedSurahs,
                         paras = paras,
                         quranSource = quranSource,
                         quranLoading = quranLoading,

@@ -14,7 +14,8 @@ data class QuranAyah(
     val page: Int,
     val text: String,
     val surahNumber: Int,
-    val surahNameAr: String
+    val surahNameAr: String,
+    val translation: String? = null
 )
 
 data class QuranSurah(
@@ -22,7 +23,8 @@ data class QuranSurah(
     val nameArabic: String,
     val nameEnglish: String,
     val revelationType: String,
-    val ayahs: List<QuranAyah>
+    val ayahs: List<QuranAyah>,
+    val isCustomOfficial: Boolean = false
 )
 
 data class QuranParaInfo(

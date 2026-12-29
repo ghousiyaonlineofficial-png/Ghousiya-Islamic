@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Bookmark, BookOpen, Download, Eye, FileText, Image as ImageIcon, Minus, Music, Plus, Search, Share2, ShieldCheck, Star } from "lucide-react";
-import type { BrandingSettings, IslamicLibraryItem, QuranSourceSettings } from "../types";
+import type { BrandingSettings, IslamicLibraryItem, QuranSourceSettings, QuranSurahRecord } from "../types";
 import { isImageUrl, shareLibraryItem, toDriveDownloadUrl, toDrivePreviewUrl } from "../utils/driveUrl";
 import { LibraryViewerModal, resolveBrandingLogo } from "./LibraryViewerModal";
 
@@ -11,6 +11,7 @@ interface SurahSummary {
   englishNameTranslation: string;
   numberOfAyahs: number;
   revelationType: string;
+  isCustomOfficial?: boolean;
 }
 
 interface AyahItem {
@@ -18,6 +19,7 @@ interface AyahItem {
   numberInSurah: number;
   text: string;
   juz: number;
+  translation?: string | null;
 }
 
 interface CompactSurahAyah {
@@ -88,11 +90,13 @@ export function QuranTab({
   libraryItems = [],
   branding,
   quranSource,
+  customSurahs = [],
 }: {
   ur: boolean;
   libraryItems?: IslamicLibraryItem[];
   branding?: BrandingSettings;
   quranSource?: QuranSourceSettings | null;
+  customSurahs?: QuranSurahRecord[];
 }) {
   const [section, setSection] = useState<"library" | "surahs">("library");
   const [driveFilter, setDriveFilter] = useState<"all" | "quran_arabic" | "quran_translation">("all");
@@ -232,10 +236,52 @@ export function QuranTab({
     }
   }, [loadingAyahs, ayahs, pendingScrollAyah]);
 
+  const customSurahMap = useMemo(() => {
+    const map: Record<number, QuranSurahRecord> = {};
+    for (const s of customSurahs) {
+      if (s.active && s.number >= 1 && s.number <= 114 && Array.isArray(s.ayahs) && s.ayahs.length > 0) {
+        map[s.number] = s;
+      }
+    }
+    return map;
+  }, [customSurahs]);
+
+  const mergedSurahs = useMemo(() => {
+    const byNum = new Map<number, SurahSummary>();
+    for (const s of surahs) {
+      byNum.set(s.number, s);
+    }
+    for (const c of Object.values(customSurahMap)) {
+      byNum.set(c.number, {
+        number: c.number,
+        name: c.nameArabic,
+        englishName: c.nameEnglish,
+        englishNameTranslation: c.englishNameTranslation || "",
+        numberOfAyahs: c.ayahs.length,
+        revelationType: c.revelationType,
+        isCustomOfficial: true,
+      });
+    }
+    return Array.from(byNum.values()).sort((a, b) => a.number - b.number);
+  }, [surahs, customSurahMap]);
+
   const openSurah = async (surah: SurahSummary, targetAyah?: number) => {
     setSelectedSurah(surah);
     setPendingScrollAyah(targetAyah && targetAyah > 1 ? targetAyah : null);
     setReaderError(null);
+    const customMatch = customSurahMap[surah.number];
+    if (customMatch?.ayahs?.length) {
+      setAyahs(
+        customMatch.ayahs.map((a, idx) => ({
+          number: customMatch.number * 1000 + (a.numberInSurah || idx + 1),
+          numberInSurah: a.numberInSurah || idx + 1,
+          text: a.text,
+          juz: a.juz || 1,
+          translation: a.translation ?? null,
+        }))
+      );
+      return;
+    }
     if (loadedFromAdmin && adminSurahMap[surah.number]?.length) {
       setAyahs(adminSurahMap[surah.number]);
       return;
@@ -310,15 +356,15 @@ export function QuranTab({
 
   const filteredSurahs = useMemo(() => {
     const q = surahSearch.trim().replace(/^#/, "").toLowerCase();
-    if (!q) return surahs;
-    return surahs.filter(
+    if (!q) return mergedSurahs;
+    return mergedSurahs.filter(
       (s) =>
         s.englishName.toLowerCase().includes(q) ||
         s.name.includes(q) ||
         s.englishNameTranslation.toLowerCase().includes(q) ||
         String(s.number) === q
     );
-  }, [surahs, surahSearch]);
+  }, [mergedSurahs, surahSearch]);
 
   const handleShareLibrary = async (item: IslamicLibraryItem) => {
     const title = ur && item.titleUr?.trim() ? item.titleUr : item.titleEn;
@@ -377,9 +423,27 @@ export function QuranTab({
                 <ArrowLeft size={14} /> {ur ? "سورتوں کی فہرست" : "All Surahs"}
               </button>
               <div style={{ textAlign: "center" }}>
-                <strong style={{ fontSize: "1.15rem", color: "var(--emerald-900)" }}>
-                  {selectedSurah.name} — {selectedSurah.englishName}
-                </strong>
+                <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "1.15rem", color: "var(--emerald-900)" }}>
+                    {selectedSurah.name} — {selectedSurah.englishName}
+                  </strong>
+                  {selectedSurah.isCustomOfficial && (
+                    <span
+                      className="pill"
+                      style={{
+                        background: "var(--gold-500, #c89b3c)",
+                        color: "#10281d",
+                        fontWeight: 700,
+                        fontSize: "0.7rem",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 3,
+                      }}
+                    >
+                      <ShieldCheck size={11} /> {ur ? "آفیشل" : "Official"}
+                    </span>
+                  )}
+                </div>
                 <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
                   {selectedSurah.numberOfAyahs} Ayahs • {selectedSurah.revelationType}
                 </div>
@@ -415,7 +479,7 @@ export function QuranTab({
                     bookmark?.surahNumber === selectedSurah.number && bookmark?.ayah === ayah.numberInSurah;
                   return (
                     <div
-                      key={ayah.number}
+                      key={`${selectedSurah.number}-${ayah.numberInSurah}`}
                       id={`ayah-${ayah.numberInSurah}`}
                       style={{
                         padding: "14px 16px",
@@ -447,6 +511,21 @@ export function QuranTab({
                       >
                         {ayah.text}
                       </div>
+                      {ayah.translation && ayah.translation.trim() && (
+                        <div
+                          dir="auto"
+                          style={{
+                            marginTop: 10,
+                            paddingTop: 10,
+                            borderTop: "1px dashed var(--border)",
+                            fontSize: "0.95rem",
+                            lineHeight: 1.75,
+                            color: "var(--muted)",
+                          }}
+                        >
+                          {ayah.translation}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -476,7 +555,7 @@ export function QuranTab({
                   type="button"
                   className="btn btn-emerald btn-sm"
                   onClick={() => {
-                    const match = surahs.find((s) => s.number === bookmark.surahNumber);
+                    const match = mergedSurahs.find((s) => s.number === bookmark.surahNumber);
                     if (match) void openSurah(match, bookmark.ayah);
                   }}
                 >
@@ -542,8 +621,25 @@ export function QuranTab({
                     style={{ textAlign: "left", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}
                   >
                     <div>
-                      <div style={{ fontSize: "0.74rem", color: "var(--muted)" }}>
-                        #{s.number} • {s.numberOfAyahs} Ayahs
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: "0.74rem", color: "var(--muted)" }}>
+                        <span>#{s.number} • {s.numberOfAyahs} Ayahs</span>
+                        {s.isCustomOfficial && (
+                          <span
+                            className="pill"
+                            style={{
+                              background: "var(--gold-500, #c89b3c)",
+                              color: "#10281d",
+                              fontWeight: 700,
+                              fontSize: "0.66rem",
+                              padding: "1px 6px",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 2,
+                            }}
+                          >
+                            <ShieldCheck size={10} /> {ur ? "آفیشل" : "Official"}
+                          </span>
+                        )}
                       </div>
                       <strong style={{ color: "var(--emerald-900)" }}>{s.englishName}</strong>
                       <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{s.englishNameTranslation}</div>

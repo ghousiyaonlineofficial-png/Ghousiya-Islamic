@@ -14,12 +14,14 @@ import type {
   Language,
   Masjid,
   QuranSourceSettings,
+  QuranSurahRecord,
   SystemNotificationRecord,
 } from "../types";
 import { uploadImage } from "../utils/imageUpload";
 import { normalizeAndUploadSurahsJson } from "../utils/libraryUpload";
 import { IslamicLibraryManager } from "./IslamicLibraryManager";
 import { MasjidPosterModal } from "./MasjidPosterModal";
+import { SurahCopyPasteManager } from "./SurahCopyPasteManager";
 
 const HIJRI_MONTHS_EN = [
   "Muharram", "Safar", "Rabi' al-Awwal", "Rabi' al-Thani",
@@ -709,6 +711,7 @@ export function NotificationsView({
 export function QuranManagementView({
   quran,
   libraryItems,
+  customSurahs = [],
   branding,
   lang,
   actorUid,
@@ -718,6 +721,7 @@ export function QuranManagementView({
 }: {
   quran: QuranSourceSettings;
   libraryItems: IslamicLibraryItem[];
+  customSurahs?: QuranSurahRecord[];
   branding?: BrandingSettings;
   lang: Language;
   actorUid: string;
@@ -965,6 +969,14 @@ export function QuranManagementView({
         mode="quran"
         items={libraryItems}
         branding={branding}
+        actorUid={actorUid}
+        actorEmail={actorEmail}
+        lang={lang}
+        onNotify={onNotify}
+      />
+
+      <SurahCopyPasteManager
+        customSurahs={customSurahs}
         actorUid={actorUid}
         actorEmail={actorEmail}
         lang={lang}

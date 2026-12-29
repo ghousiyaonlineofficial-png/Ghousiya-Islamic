@@ -713,6 +713,25 @@ class GhousiyaRepository(
         )
     }
 
+    fun observeCustomSurahs(userId: String?): Flow<List<QuranSurahRecord>> = flow {
+        val path = "quran_surahs"
+        emitAll(
+            db.collection("quran_surahs")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        QuranSurahRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.number }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
     // --- Super Admin Dynamic Feature Toggles & Custom Pages ---
     fun observeFeatureControls(userId: String?): Flow<FeatureControlsSettings> = flow {
         val path = "app_settings/feature_controls"

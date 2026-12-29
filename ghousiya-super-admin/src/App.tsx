@@ -86,6 +86,7 @@ import type {
   MasjidSubmission,
   PlatformAnalyticsRecord,
   QuranSourceSettings,
+  QuranSurahRecord,
   RamadanCalendar,
   RamadanCalendarVersion,
   SuperAdminRecord,
@@ -170,6 +171,7 @@ export default function App() {
     checksumSha256: "",
     published: true,
   });
+  const [customSurahs, setCustomSurahs] = useState<QuranSurahRecord[]>([]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -364,6 +366,11 @@ export default function App() {
       onSnapshot(collection(db, "islamic_library"), (s) => {
         setLibraryItems(
           s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<IslamicLibraryItem, "id">) }))
+        );
+      }),
+      onSnapshot(collection(db, "quran_surahs"), (s) => {
+        setCustomSurahs(
+          s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<QuranSurahRecord, "id">) }))
         );
       }),
       onSnapshot(collection(db, "default_prayer_times"), (s) => {
@@ -972,6 +979,7 @@ export default function App() {
               libraryItems={libraryItems.filter(
                 (item) => item.category === "quran_arabic" || item.category === "quran_translation"
               )}
+              customSurahs={customSurahs}
               branding={branding}
               lang={lang}
               actorUid={user.uid}

@@ -783,6 +783,38 @@ service cloud.firestore {
       allow delete: if isValidId(itemId) && isSuperAdmin();
     }
 
+    // --- Custom Copy-Pasted Quran Surahs (Super Admin CRUD; public read for active Surahs) ---
+    function isValidQuranSurah(data) {
+      return containsNoSecrets(data) &&
+        data.number is int && data.number >= 1 && data.number <= 114 &&
+        data.nameArabic is string && data.nameArabic.size() >= 1 && data.nameArabic.size() <= 100 &&
+        data.nameEnglish is string && data.nameEnglish.size() >= 1 && data.nameEnglish.size() <= 100 &&
+        (!('englishNameTranslation' in data) || data.englishNameTranslation == null || (data.englishNameTranslation is string && data.englishNameTranslation.size() <= 120)) &&
+        data.revelationType in ['Meccan', 'Medinan'] &&
+        data.ayahs is list && data.ayahs.size() >= 1 && data.ayahs.size() <= 300 &&
+        data.ayahCount is int && data.ayahCount >= 1 && data.ayahCount <= 300 &&
+        data.active is bool &&
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /quran_surahs/{surahId} {
+      allow get, list: if resource.data.active == true || isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+        surahId.matches('^([1-9]|[1-9][0-9]|10[0-9]|11[0-4])$') &&
+        incoming().keys().hasAll(['number', 'nameArabic', 'nameEnglish', 'revelationType', 'ayahs', 'ayahCount', 'active', 'createdAt', 'updatedAt']) &&
+        isValidQuranSurah(incoming()) &&
+        string(incoming().number) == surahId;
+      allow update: if isSuperAdmin() &&
+        surahId.matches('^([1-9]|[1-9][0-9]|10[0-9]|11[0-4])$') &&
+        isValidQuranSurah(incoming()) &&
+        string(incoming().number) == surahId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isSuperAdmin() &&
+        surahId.matches('^([1-9]|[1-9][0-9]|10[0-9]|11[0-4])$');
+    }
+
     // --- System & Area Notifications (Super Admin full CRUD; permitted Area Admin area-scoped CRUD) ---
     function isValidSystemNotification(data) {
       return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&

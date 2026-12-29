@@ -479,6 +479,45 @@ data class QuranSourceSettings(
 
 @Keep
 @IgnoreExtraProperties
+data class QuranSurahRecord(
+    @DocumentId val id: String = "",
+    val number: Int = 1,
+    val nameArabic: String = "",
+    val nameEnglish: String = "",
+    val englishNameTranslation: String? = null,
+    val revelationType: String = "Meccan",
+    val ayahs: List<Map<String, Any>> = emptyList(),
+    val ayahCount: Int = 0,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toQuranSurah(): QuranSurah {
+        val parsedAyahs = ayahs.mapIndexed { idx, map ->
+            QuranAyah(
+                numberInSurah = (map["numberInSurah"] as? Number)?.toInt() ?: (idx + 1),
+                globalNumber = (map["numberInSurah"] as? Number)?.toInt() ?: (idx + 1),
+                juz = ((map["juz"] as? Number)?.toInt() ?: 1).coerceIn(1, 30),
+                page = 1,
+                text = (map["text"] as? String).orEmpty(),
+                surahNumber = number,
+                surahNameAr = nameArabic,
+                translation = (map["translation"] as? String)?.takeIf { it.isNotBlank() }
+            )
+        }.filter { it.text.isNotBlank() }.sortedBy { it.numberInSurah }
+        return QuranSurah(
+            number = number,
+            nameArabic = nameArabic,
+            nameEnglish = nameEnglish,
+            revelationType = revelationType,
+            ayahs = parsedAyahs,
+            isCustomOfficial = true
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class FeatureControlsSettings(
     val enableMasjidDirectory: Boolean = true,
     val enableMasjidSubmission: Boolean = true,

@@ -427,12 +427,43 @@ fun QuranScreen(
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = surah.nameEnglish,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = surah.nameEnglish,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (surah.isCustomOfficial) {
+                                                Surface(
+                                                    color = Color(0xFFC89B3C),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Verified,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF10281D),
+                                                            modifier = Modifier.size(11.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (strings.isUrdu) "آفیشل" else "Official",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFF10281D)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                         Text(
                                             text = "${if (surah.revelationType.equals("meccan", ignoreCase = true)) "Meccan" else "Medinan"} • ${surah.ayahs.size} Ayahs",
                                             style = MaterialTheme.typography.bodySmall,
@@ -891,11 +922,31 @@ private fun SurahReaderDialog(
                     title = {
                         Column {
                             Text("${surah.nameArabic} • ${surah.nameEnglish}", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "${if (surah.revelationType.equals("meccan", ignoreCase = true)) "Meccan" else "Medinan"} • ${surah.ayahs.size} Ayahs",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${if (surah.revelationType.equals("meccan", ignoreCase = true)) "Meccan" else "Medinan"} • ${surah.ayahs.size} Ayahs",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                                if (surah.isCustomOfficial) {
+                                    Surface(
+                                        color = Color(0xFFC89B3C),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isUrdu) "آفیشل" else "Official",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF10281D),
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     },
                     actions = {
@@ -1020,6 +1071,19 @@ private fun SurahReaderDialog(
                                 style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Rtl),
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            if (!ayah.translation.isNullOrBlank()) {
+                                HorizontalDivider(
+                                    color = Color(0xFFE2E8F0),
+                                    thickness = 1.dp
+                                )
+                                Text(
+                                    text = ayah.translation,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    lineHeight = 24.sp,
+                                    color = Color(0xFF475569),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }

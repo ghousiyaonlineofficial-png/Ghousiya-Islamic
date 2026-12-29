@@ -29,6 +29,7 @@ import com.example.data.QuranParaInfo
 import com.example.data.QuranRepository
 import com.example.data.QuranSourceSettings
 import com.example.data.QuranSurah
+import com.example.data.QuranSurahRecord
 import com.example.data.RamadanCalendar
 import com.example.data.SystemNotification
 import com.example.data.TasbeehZikrItem
@@ -352,6 +353,19 @@ class GhousiyaViewModel(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000L),
                 initialValue = QuranSourceSettings()
+            )
+
+    val customSurahs: StateFlow<List<QuranSurahRecord>> =
+        repository.observeCustomSurahs(currentUserId)
+            .catch { error ->
+                val fsErr = findFirestoreException(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
             )
 
     private val _surahs = MutableStateFlow<List<QuranSurah>>(emptyList())

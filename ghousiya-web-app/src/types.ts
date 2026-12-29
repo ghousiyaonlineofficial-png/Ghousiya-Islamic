@@ -231,6 +231,27 @@ export interface QuranSourceSettings {
   updatedAt?: Timestamp | null;
 }
 
+export interface QuranSurahAyah {
+  numberInSurah: number;
+  text: string;
+  juz: number;
+  translation?: string | null;
+}
+
+export interface QuranSurahRecord {
+  id: string;
+  number: number;
+  nameArabic: string;
+  nameEnglish: string;
+  englishNameTranslation?: string | null;
+  revelationType: "Meccan" | "Medinan";
+  ayahs: QuranSurahAyah[];
+  ayahCount: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export interface DefaultPrayerSchedule {
   id: string;
   titleEn: string;
