@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc } from "firebase/firestore";
+import { addDoc, collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
 import {
   AppWindow,
   Copy,
@@ -29,7 +29,13 @@ interface BrandingViewProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-type IconSlot = "logoUrl" | "mobileIconUrl" | "webAppIconUrl" | "faviconUrl";
+type IconSlot =
+  | "logoUrl"
+  | "mobileIconUrl"
+  | "webAppIconUrl"
+  | "faviconUrl"
+  | "homeHeroBannerUrl"
+  | "authBackgroundUrl";
 
 const isSafeHttps = (url: string) => !url.trim() || url.trim().startsWith("https://");
 const isSafeImageOrEmpty = (url: string | null) =>
@@ -220,6 +226,8 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
   const [mobileIconUrl, setMobileIconUrl] = useState<string | null>(branding.mobileIconUrl || null);
   const [webAppIconUrl, setWebAppIconUrl] = useState<string | null>(branding.webAppIconUrl || null);
   const [faviconUrl, setFaviconUrl] = useState<string | null>(branding.faviconUrl || null);
+  const [homeHeroBannerUrl, setHomeHeroBannerUrl] = useState<string | null>(branding.homeHeroBannerUrl || null);
+  const [authBackgroundUrl, setAuthBackgroundUrl] = useState<string | null>(branding.authBackgroundUrl || null);
   const [supportEmail, setSupportEmail] = useState(branding.supportEmail || "");
   const [supportPhone, setSupportPhone] = useState(branding.supportPhone || "");
   const [websiteUrl, setWebsiteUrl] = useState(branding.websiteUrl || "");
@@ -241,6 +249,8 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
     setMobileIconUrl(branding.mobileIconUrl || null);
     setWebAppIconUrl(branding.webAppIconUrl || null);
     setFaviconUrl(branding.faviconUrl || null);
+    setHomeHeroBannerUrl(branding.homeHeroBannerUrl || null);
+    setAuthBackgroundUrl(branding.authBackgroundUrl || null);
     setSupportEmail(branding.supportEmail || "");
     setSupportPhone(branding.supportPhone || "");
     setWebsiteUrl(branding.websiteUrl || "");
@@ -258,14 +268,25 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
     setUploadingSlot(slot);
     try {
       const isFavicon = slot === "faviconUrl";
-      const url = await uploadImage(file, isFavicon ? 128 : 384, isFavicon ? 60000 : 160000);
+      const isBackground = slot === "homeHeroBannerUrl" || slot === "authBackgroundUrl";
+      const url = await uploadImage(
+        file,
+        isBackground ? 1280 : isFavicon ? 128 : 384,
+        isBackground ? 200000 : isFavicon ? 60000 : 160000
+      );
       if (slot === "logoUrl") setLogoUrl(url);
       else if (slot === "mobileIconUrl") setMobileIconUrl(url);
       else if (slot === "webAppIconUrl") setWebAppIconUrl(url);
-      else setFaviconUrl(url);
-      onNotify("Icon uploaded! Click Save Branding to apply live.");
+      else if (slot === "faviconUrl") setFaviconUrl(url);
+      else if (slot === "homeHeroBannerUrl") setHomeHeroBannerUrl(url);
+      else setAuthBackgroundUrl(url);
+      onNotify(
+        isBackground
+          ? "Background image uploaded! Click Save Branding to apply live."
+          : "Icon uploaded! Click Save Branding to apply live."
+      );
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : "Failed to upload icon", true);
+      onNotify(err instanceof Error ? err.message : "Failed to upload image", true);
     } finally {
       setUploadingSlot(null);
     }
@@ -303,9 +324,11 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
       !isSafeImageOrEmpty(logoUrl) ||
       !isSafeImageOrEmpty(mobileIconUrl) ||
       !isSafeImageOrEmpty(webAppIconUrl) ||
-      !isSafeImageOrEmpty(faviconUrl)
+      !isSafeImageOrEmpty(faviconUrl) ||
+      !isSafeImageOrEmpty(homeHeroBannerUrl) ||
+      !isSafeImageOrEmpty(authBackgroundUrl)
     ) {
-      onNotify("All icon URLs must start with https:// or be an uploaded image.", true);
+      onNotify("All icon and background URLs must start with https:// or be an uploaded image.", true);
       return;
     }
 
@@ -318,6 +341,8 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
         mobileIconUrl: mobileIconUrl?.trim() || null,
         webAppIconUrl: webAppIconUrl?.trim() || null,
         faviconUrl: faviconUrl?.trim() || null,
+        homeHeroBannerUrl: homeHeroBannerUrl?.trim() || null,
+        authBackgroundUrl: authBackgroundUrl?.trim() || null,
         supportEmail: supportEmail.trim().slice(0, 160) || null,
         supportPhone: supportPhone.trim().slice(0, 40) || null,
         websiteUrl: websiteUrl.trim().slice(0, 300) || null,
@@ -353,11 +378,37 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
 
   const handleReset = async () => {
     if (!db) return;
-    if (!window.confirm("Reset all branding, icons, and links back to defaults?")) return;
+    if (!window.confirm("Reset all branding, icons, and links back to defaults? (Selected themes will be kept.)")) return;
     setSaving(true);
     try {
-      await deleteDoc(doc(db, "app_settings", "branding"));
-      onNotify("Branding & all icons reset to defaults.");
+      await setDoc(
+        doc(db, "app_settings", "branding"),
+        {
+          appName: "Ghousiya Islamic",
+          tagline: null,
+          logoUrl: null,
+          mobileIconUrl: null,
+          webAppIconUrl: null,
+          faviconUrl: null,
+          homeHeroBannerUrl: null,
+          authBackgroundUrl: null,
+          supportEmail: null,
+          supportPhone: null,
+          websiteUrl: null,
+          androidApkUrl: null,
+          playStoreUrl: null,
+          webAppUrl: null,
+          superAdminUrl: null,
+          areaAdminUrl: null,
+          termsUrl: null,
+          privacyUrl: null,
+          announcementBarText: null,
+          updatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      onNotify("Branding & all icons reset to defaults (themes preserved).");
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "Failed to reset branding", true);
     } finally {
@@ -396,12 +447,12 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.35fr) minmax(290px, 0.9fr)", gap: 18, alignItems: "start" }}>
         <form onSubmit={handleSave} className="card" style={{ padding: 20, display: "grid", gap: 14 }}>
           <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-            <LayoutGrid size={18} /> Platform Icons Manager (3 Dedicated Icons + Master Fallback)
+            <LayoutGrid size={18} /> Platform Icons &amp; Live Backgrounds Manager
           </h3>
 
           <IconSlotCard
             title="1. Android Mobile App Icon"
-            subtitle="Android app ke Home header, Login screen aur Guest profile mein show hoga."
+            subtitle="Android app ke Home header, Login screen, Profile, Quran aur PDF viewer mein live update hoga."
             badgeActive="✓ Custom Mobile Icon"
             badgeFallback="Uses Master Logo"
             value={mobileIconUrl}
@@ -411,7 +462,7 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
             onChangeUrl={setMobileIconUrl}
             onClear={() => setMobileIconUrl(null)}
             previewShape="circle"
-            note="Note: Android app ke andar tamam brand icons live update hote hain; mobile home screen (APK launcher) icon badalne ke liye APK rebuild karna parta hai."
+            note="Note: Android OS security ki wajah se mobile home screen wala APK launcher icon app ke chalte waqt remote change nahi hota — usay badalne ke liye APK rebuild zaroori hai, jabke app ke andar tamam icons & backgrounds foran live update hote hain."
           />
 
           <IconSlotCard
@@ -456,6 +507,36 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
             onClear={() => setLogoUrl(null)}
             onApplyToAll={() => applyIconToAllThree(logoUrl)}
             previewShape="squircle"
+          />
+
+          <IconSlotCard
+            title="4. Home Hero Background Banner (Live)"
+            subtitle="Android Home screen ke top Hero header aur Web App ke Hero section ka background live tabdeel karega."
+            badgeActive="✓ Custom Hero BG"
+            badgeFallback="Default Built-in"
+            value={homeHeroBannerUrl}
+            fallbackValue={null}
+            uploading={uploadingSlot === "homeHeroBannerUrl"}
+            onUpload={(f) => handleSlotUpload("homeHeroBannerUrl", f)}
+            onChangeUrl={setHomeHeroBannerUrl}
+            onClear={() => setHomeHeroBannerUrl(null)}
+            previewShape="squircle"
+            note="Landscape (1280×720 ya wide photo) sab se khoobsurat lagta hai. Khali rakhne par default Islamic background show hoga."
+          />
+
+          <IconSlotCard
+            title="5. Login / Splash Screen Background (Live)"
+            subtitle="Android app ke Sign-In / Welcome screen ka full background live tabdeel karega."
+            badgeActive="✓ Custom Login BG"
+            badgeFallback="Default Pattern"
+            value={authBackgroundUrl}
+            fallbackValue={null}
+            uploading={uploadingSlot === "authBackgroundUrl"}
+            onUpload={(f) => handleSlotUpload("authBackgroundUrl", f)}
+            onChangeUrl={setAuthBackgroundUrl}
+            onClear={() => setAuthBackgroundUrl(null)}
+            previewShape="squircle"
+            note="Portrait ya square dark/Islamic background photo best lagti hai."
           />
 
           <hr style={{ border: 0, borderTop: "1px solid rgba(15,23,42,0.08)", margin: "4px 0" }} />
@@ -652,17 +733,35 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
             </div>
             <div
               style={{
+                position: "relative",
+                overflow: "hidden",
                 background: "linear-gradient(140deg, #042F24 0%, #064E3B 55%, #0B5E42 100%)",
                 color: "#fff",
                 borderRadius: 18,
                 padding: 20,
                 border: "1px solid rgba(212,175,55,0.45)",
-                display: "grid",
-                gap: 12,
-                textAlign: "center",
-                justifyItems: "center",
               }}
             >
+              {safeIconUrl(homeHeroBannerUrl) && (
+                <>
+                  <img
+                    src={safeIconUrl(homeHeroBannerUrl)!}
+                    alt=""
+                    aria-hidden="true"
+                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", zIndex: 0 }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      background: "linear-gradient(140deg, rgba(4,47,36,0.78) 0%, rgba(6,78,59,0.72) 55%, rgba(11,94,66,0.88) 100%)",
+                      zIndex: 0,
+                    }}
+                  />
+                </>
+              )}
+              <div style={{ position: "relative", zIndex: 1, display: "grid", gap: 12, textAlign: "center", justifyItems: "center" }}>
               {previewMobileIcon ? (
                 <img src={previewMobileIcon} alt="Mobile icon preview" style={{ width: 74, height: 74, borderRadius: "999px", objectFit: "cover", border: "2px solid #FCD34D" }} />
               ) : (
@@ -727,6 +826,7 @@ export function BrandingView({ branding, actorUid, actorEmail, onNotify }: Brand
                   <Globe size={13} /> Open Web App <ExternalLink size={12} />
                 </a>
               )}
+              </div>
             </div>
             {announcementBarText.trim() && (
               <div style={{ padding: "8px 12px", borderRadius: 10, background: "#FEF3C7", color: "#92400E", fontSize: 12, fontWeight: 600 }}>

@@ -1175,7 +1175,18 @@ export default function App() {
         <div key={`${tab}_${selectedCustomPageId || ""}`} className="page-enter">
         {tab === "home" && (
           <>
-            <section className="hero">
+            <section
+              className="hero"
+              style={
+                safeImage(branding.homeHeroBannerUrl)
+                  ? {
+                      backgroundImage: `linear-gradient(135deg, rgba(4,47,36,0.82) 0%, rgba(6,78,59,0.72) 58%, rgba(11,94,66,0.88) 100%), url("${safeImage(branding.homeHeroBannerUrl)}")`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }
+                  : undefined
+              }
+            >
               <div className="hero-copy">
                 <h1>{brandName}</h1>
                 <p>{brandTagline}</p>
@@ -1204,7 +1215,7 @@ export default function App() {
               </div>
 
               {fc.enableWebApkDownload && (
-                <div className="download-card">
+                <div className="download-card" style={{ position: "relative", zIndex: 1 }}>
                   <h3>
                     <Smartphone size={18} />
                     {ur ? "اینڈرائیڈ ایپ حاصل کریں" : "Get the Android App"}

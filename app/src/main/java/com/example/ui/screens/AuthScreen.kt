@@ -90,6 +90,7 @@ fun AuthScreen(
     onToggleLanguage: () -> Unit,
     onAuthSuccess: () -> Unit,
     logoUrl: String? = null,
+    backgroundUrl: String? = null,
     promptMessage: String? = null,
     onDismiss: (() -> Unit)? = null
 ) {
@@ -123,6 +124,9 @@ fun AuthScreen(
             .fillMaxSize()
             .background(palette.onPrimaryContainer)
     ) {
+        val authBgUrl = backgroundUrl?.trim()?.takeIf {
+            it.startsWith("https://") || it.startsWith("data:image/")
+        }
         AsyncImage(
             model = R.drawable.img_splash_pattern,
             contentDescription = null,
@@ -131,6 +135,14 @@ fun AuthScreen(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+        if (authBgUrl != null) {
+            SmartImage(
+                model = authBgUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

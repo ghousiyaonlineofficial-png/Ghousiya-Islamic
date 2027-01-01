@@ -335,6 +335,8 @@ service cloud.firestore {
         isValidPhotoUrl(data, 'mobileIconUrl') &&
         isValidPhotoUrl(data, 'webAppIconUrl') &&
         isValidPhotoUrl(data, 'faviconUrl') &&
+        isValidPhotoUrl(data, 'homeHeroBannerUrl') &&
+        isValidPhotoUrl(data, 'authBackgroundUrl') &&
         isOptionalSmallStr(data, 'supportEmail', 160) &&
         isOptionalSmallStr(data, 'supportPhone', 40) &&
         isOptionalHttpsStr(data, 'websiteUrl', 300) &&
@@ -676,6 +678,7 @@ service cloud.firestore {
         (settingId == 'branding' &&
           incoming().keys().hasOnly([
             'appName', 'tagline', 'logoUrl', 'mobileIconUrl', 'webAppIconUrl', 'faviconUrl',
+            'homeHeroBannerUrl', 'authBackgroundUrl',
             'supportEmail', 'supportPhone', 'websiteUrl', 'androidApkUrl', 'playStoreUrl',
             'webAppUrl', 'superAdminUrl', 'areaAdminUrl', 'termsUrl', 'privacyUrl', 'announcementBarText',
             'themeTemplateId', 'superAdminThemeId', 'areaAdminThemeId', 'webAppThemeId', 'androidThemeId',

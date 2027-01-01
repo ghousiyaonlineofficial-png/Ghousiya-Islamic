@@ -198,6 +198,7 @@ fun GhousiyaAppRoot(
                 AuthScreen(
                     isUrdu = isUrdu,
                     logoUrl = preAuthPrefs.cachedBrandLogoUrl.takeIf { it.isNotBlank() },
+                    backgroundUrl = preAuthPrefs.cachedAuthBackgroundUrl.takeIf { it.isNotBlank() },
                     promptMessage = authPromptMessage,
                     onToggleLanguage = {
                         scope.launch { prefsStore.setLanguage(if (isUrdu) "en" else "ur") }

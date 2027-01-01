@@ -56,6 +56,7 @@ data class LocalUserPrefs(
     val dismissedUpdateVersionCode: Int = 0,
     val superAdminThemeId: String = "",
     val cachedBrandLogoUrl: String = "",
+    val cachedAuthBackgroundUrl: String = "",
     val customPageChecks: Set<String> = emptySet()
 )
 
@@ -103,6 +104,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val TRACKED_APP_INSTALL = booleanPreferencesKey("tracked_app_install")
         val SUPER_ADMIN_THEME_ID = stringPreferencesKey("super_admin_theme_id")
         val CACHED_BRAND_LOGO_URL = stringPreferencesKey("cached_brand_logo_url")
+        val CACHED_AUTH_BG_URL = stringPreferencesKey("cached_auth_bg_url")
         val CUSTOM_PAGE_CHECKS_JSON = stringPreferencesKey("custom_page_checks_json")
     }
 
@@ -149,6 +151,7 @@ class UserPreferencesDataStore(private val context: Context) {
             dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_VERSION] ?: 0,
             superAdminThemeId = p[Keys.SUPER_ADMIN_THEME_ID] ?: "",
             cachedBrandLogoUrl = p[Keys.CACHED_BRAND_LOGO_URL] ?: "",
+            cachedAuthBackgroundUrl = p[Keys.CACHED_AUTH_BG_URL] ?: "",
             customPageChecks = parseStringSet(p[Keys.CUSTOM_PAGE_CHECKS_JSON])
         )
     }
@@ -372,6 +375,17 @@ class UserPreferencesDataStore(private val context: Context) {
                 it.remove(Keys.CACHED_BRAND_LOGO_URL)
             } else if (it[Keys.CACHED_BRAND_LOGO_URL] != clean) {
                 it[Keys.CACHED_BRAND_LOGO_URL] = clean
+            }
+        }
+    }
+
+    suspend fun setCachedAuthBackgroundUrl(bgUrl: String) {
+        val clean = bgUrl.trim()
+        context.ghousiyaDataStore.edit {
+            if (clean.isEmpty()) {
+                it.remove(Keys.CACHED_AUTH_BG_URL)
+            } else if (it[Keys.CACHED_AUTH_BG_URL] != clean) {
+                it[Keys.CACHED_AUTH_BG_URL] = clean
             }
         }
     }

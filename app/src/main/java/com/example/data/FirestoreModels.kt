@@ -323,6 +323,8 @@ data class BrandingSettings(
     val mobileIconUrl: String? = null,
     val webAppIconUrl: String? = null,
     val faviconUrl: String? = null,
+    val homeHeroBannerUrl: String? = null,
+    val authBackgroundUrl: String? = null,
     val supportEmail: String? = null,
     val supportPhone: String? = null,
     val websiteUrl: String? = null,
@@ -339,6 +341,12 @@ data class BrandingSettings(
     fun resolvedMobileIconUrl(): String? =
         mobileIconUrl?.trim()?.takeIf { it.isNotEmpty() }
             ?: logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun resolvedHeroBannerUrl(): String? =
+        homeHeroBannerUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("data:image/") }
+
+    fun resolvedAuthBackgroundUrl(): String? =
+        authBackgroundUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("data:image/") }
 
     fun resolvedPosterLogoUrl(): String? =
         logoUrl?.trim()?.takeIf { it.isNotEmpty() }

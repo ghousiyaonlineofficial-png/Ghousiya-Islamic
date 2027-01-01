@@ -274,14 +274,23 @@ fun HomeScreen(
                     .height(276.dp)
                     .background(themePrimary)
             ) {
+                val heroBannerUrl = branding.resolvedHeroBannerUrl()
                 AsyncImage(
                     model = R.drawable.img_home_banner,
-                    contentDescription = "Ghousiya Islamic hero banner",
+                    contentDescription = if (heroBannerUrl == null) "${branding.appName ?: strings.appTitle} hero banner" else null,
                     placeholder = heroPreview,
                     error = heroPreview,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (heroBannerUrl != null) {
+                    SmartImage(
+                        model = heroBannerUrl,
+                        contentDescription = "${branding.appName ?: strings.appTitle} hero banner",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

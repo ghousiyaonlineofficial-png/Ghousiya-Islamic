@@ -372,6 +372,8 @@ export interface BrandingSettings {
   mobileIconUrl?: string | null;
   webAppIconUrl?: string | null;
   faviconUrl?: string | null;
+  homeHeroBannerUrl?: string | null;
+  authBackgroundUrl?: string | null;
   supportEmail?: string | null;
   supportPhone?: string | null;
   websiteUrl?: string | null;

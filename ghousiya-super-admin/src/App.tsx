@@ -200,6 +200,11 @@ export default function App() {
     cacheAndApplyBrowserIcons(ICON_CACHE_PREFIX, branding);
   }, [branding.faviconUrl, branding.webAppIconUrl, branding.logoUrl]);
 
+  useEffect(() => {
+    const titleName = branding.appName?.trim() || "Ghousiya Islamic";
+    document.title = `${titleName} – Super Admin Panel`;
+  }, [branding.appName]);
+
   const toggleLanguage = () => setLang((prev) => (prev === "en" ? "ur" : "en"));
 
   const notify = (msg: string, isError = false) => {

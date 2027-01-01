@@ -411,6 +411,8 @@ class GhousiyaViewModel(
                 }
                 val logo = branding.resolvedMobileIconUrl().orEmpty()
                 prefsStore.setCachedBrandLogoUrl(logo)
+                val authBg = branding.resolvedAuthBackgroundUrl().orEmpty()
+                prefsStore.setCachedAuthBackgroundUrl(authBg)
             }
         }
 
